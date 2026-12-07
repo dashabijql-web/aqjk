@@ -285,10 +285,10 @@ onBeforeUnmount(() => { chart && chart.dispose(); stopFlow && stopFlow() })
 .base { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
 .scs {
   position: absolute;
-  left: 1366px;
-  top: 862px;
-  width: 112px;
-  height: 172px;
+  left: 1366px; /* 不能再往左：台湾在 x≈1325～1350 */
+  top: 872px;
+  width: 96px; /* 右边到 1462，离右翼（x=1488）留 26px */
+  height: 158px;
   border: 1px solid rgba(110, 190, 250, 0.4);
   background: rgba(4, 16, 36, 0.6);
   z-index: 2;

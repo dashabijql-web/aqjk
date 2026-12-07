@@ -2,8 +2,8 @@
   <div class="roster">
     <div class="head">
       <span>矿井</span>
-      <span>甲烷 %</span>
-      <span>CO ppm</span>
+      <span :title="GAS_TIP">甲烷 %</span>
+      <span :title="GAS_TIP">CO ppm</span>
       <span>今日报警</span>
       <span>状态</span>
     </div>
@@ -11,13 +11,12 @@
       <div class="group">{{ g.name }}</div>
       <div v-for="m in g.mines" :key="m.code" class="row" :class="[m.status, { focus: m.code === focus }]" @click="$emit('select', m.code)">
         <span class="name"><i class="dot" />{{ m.name }}</span>
-        <span class="num" :class="{ over: over(m.ch4At) }">{{ m.ch4At ? m.ch4At.value.toFixed(2) : '—' }}</span>
-        <span class="num" :class="{ over: over(m.coAt) }">{{ m.coAt ? m.coAt.value : '—' }}</span>
-        <span class="num today">{{ m.alarmToday }}</span>
+        <span class="num" :class="{ over: over(m.ch4At), zero: !m.ch4At?.value }">{{ m.ch4At ? m.ch4At.value.toFixed(2) : '—' }}</span>
+        <span class="num" :class="{ over: over(m.coAt), zero: !m.coAt?.value }">{{ m.coAt ? m.coAt.value : '—' }}</span>
+        <span class="num today" :class="{ zero: !m.alarmToday }">{{ m.alarmToday }}</span>
         <span class="st">{{ stText(m) }}</span>
       </div>
     </template>
-    <div class="note">甲烷、CO：井下环境测点此刻最高值，超过该测点报警值才变红</div>
   </div>
 </template>
 
@@ -27,6 +26,7 @@ import { REGIONS } from '../../config/mines'
 
 const props = defineProps({ mines: { type: Array, required: true }, focus: String })
 defineEmits(['select'])
+const GAS_TIP = '井下环境测点此刻的最高值（不含抽采管道、正在标校和故障的测点）；超过该测点自己的报警值才变红'
 
 // 名册顺序固定（按片区），不随状态跳来跳去，领导找自己关心的矿位置不变；出问题的行靠颜色区分
 const groups = computed(() => Object.entries(REGIONS).map(([key, r]) => ({ key, name: r.name, mines: props.mines.filter((m) => m.region === key) })))
@@ -68,10 +68,10 @@ function stText(m) {
 .offline .dot { background: var(--offline); box-shadow: none; }
 .num { font-family: var(--num); font-size: 19px; font-weight: 500; color: #eaf4ff; font-variant-numeric: tabular-nums; }
 .num.today { color: #b9d3ec; }
+.num.zero { color: #56718f; } /* 0 值压暗：平时甲烷、CO 大多是 0，满屏亮白的 0 太吵 */
 .num.over { color: #ff6b7f; font-weight: 700; }
-.st { font-size: 14px; color: #6f8aa8; }
+.st { font-size: 14px; color: #56718f; }
 .alarm .st { color: #ff6b7f; }
 .fault .st { color: #ffa24a; }
 .offline .st, .offline .name { color: #7d8ba0; }
-.note { margin-top: 8px; font-size: 13px; line-height: 18px; color: #5f7d9e; }
 </style>

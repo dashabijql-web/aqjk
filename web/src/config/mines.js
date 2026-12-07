@@ -19,7 +19,7 @@ export const MINES = [
   { code: '652201028630', name: '哈密', fullName: '徐矿集团哈密能源有限公司', region: 'xj', lon: 93.4, lat: 42.6, label: 'right', located: true },
   { code: '652923021494', name: '天山俄矿', fullName: '俄霍布拉克煤矿', region: 'xj', lon: 83.6, lat: 42.4, label: 'right', located: true },
   { code: '652923021507', name: '夏阔坦', fullName: '榆树田煤矿', region: 'xj', lon: 82.0, lat: 41.4, label: 'bottom', located: true },
-  { code: '654226009814', name: '赛尔六矿', fullName: '赛尔能源六矿', region: 'xj', lon: 85.0, lat: 46.9, label: 'left', located: true },
+  { code: '654226009814', name: '赛尔六矿', fullName: '赛尔能源六矿', region: 'xj', lon: 85.0, lat: 46.9, label: 'top', located: true }, // 标签不能朝左：会伸进左翼（左侧暗幕 12-07 收窄后露出来了）
   { code: '654226019550', name: '赛尔红山', fullName: '赛尔能源红山煤矿', region: 'xj', lon: 86.8, lat: 46.0, label: 'right', located: true },
   // 陕甘片区（陕甘库）
   { code: '610301006605', name: '郭家河', fullName: '陕西郭家河煤业有限责任公司', region: 'sg', lon: 107.7, lat: 34.6, label: 'bottom', located: true },

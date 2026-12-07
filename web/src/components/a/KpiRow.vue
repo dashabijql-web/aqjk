@@ -23,7 +23,7 @@
       <div class="v"><CountUp :value="kpi.alarmToday" /><small>次</small></div>
       <div class="sub">
         <template v-if="diff != null">较昨日同时 <span class="num">{{ diff > 0 ? '↑' : diff < 0 ? '↓' : '' }}{{ Math.abs(diff) }}%</span> · </template>
-        设备故障 <span class="num">{{ kpi.faultToday }}</span> 次
+        故障 <span class="num">{{ kpi.faultToday }}</span> 次
       </div>
     </div>
   </div>
@@ -47,7 +47,7 @@ const diff = computed(() => {
 
 <style scoped>
 .kpis { display: flex; align-items: stretch; gap: 0; }
-.k { width: 196px; text-align: center; }
+.k { width: 212px; text-align: center; }
 .sep { width: 1px; margin: 6px 0; background: linear-gradient(180deg, transparent, rgba(140, 200, 255, 0.35), transparent); }
 .label { font-size: 14px; letter-spacing: 3px; color: #8fb0d2; padding-left: 3px; }
 .v {

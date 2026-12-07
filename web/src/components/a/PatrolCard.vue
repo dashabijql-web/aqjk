@@ -56,7 +56,7 @@ const stText = computed(() => ({ alarm: '报警', fault: '故障', offline: '离
 // 读数是 0 时不写位置（全矿都是 0，说不上哪个最高）
 // 超过这个测点自己的报警值才变红
 const over = (g) => g && g.alarm != null && g.value >= g.alarm
-const where = (g, unit) => (!g || !g.value || !g.address ? '全矿测点都是 0' : `${g.address} · 报警值 ${g.alarm}${unit}`)
+const where = (g, unit) => (!g || !g.value || !g.address ? '' : `${g.address} · 报警值 ${g.alarm}${unit}`)
 
 useChart(el, () => {
   const d = props.mine?.ch4Trend || []
@@ -97,7 +97,7 @@ useChart(el, () => {
 .v.over { color: #ff6b7f; }
 .v .red { color: #ff6b7f; }
 .v .org { color: #ffa24a; }
-.w { font-size: 13px; color: #6f8aa8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.w { min-height: 18px; font-size: 13px; color: #6f8aa8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .spark { margin-top: 10px; }
 .chart { height: 46px; }
 .ft { display: flex; justify-content: space-between; margin-top: 6px; font-size: 13px; color: #6f8aa8; }

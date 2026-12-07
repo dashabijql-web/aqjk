@@ -11,10 +11,9 @@
       <span class="name">{{ r.name }}</span>
       <span class="num" :class="{ warn: r.online < r.total }">{{ r.online }}<i>/{{ r.total }}</i></span>
       <span class="num">{{ rate(r) }}<i>%</i></span>
-      <span class="num" :class="{ red: r.alarmNow > 0 }">{{ r.alarmNow }}<em v-if="r.faultNow" class="f">+{{ r.faultNow }}</em></span>
+      <span class="num" :class="{ red: r.alarmNow > 0 }">{{ r.alarmNow }}<em v-if="r.faultNow" class="f" title="进行中的设备故障（断线、基站断电等），不算在报警里">故障 {{ r.faultNow }}</em></span>
       <span class="num">{{ r.alarmToday }}</span>
     </div>
-    <div class="note">"当前报警"后面的橙色小字是进行中的故障</div>
   </div>
 </template>
 
@@ -38,6 +37,17 @@ const rate = (r) => (r.sensors ? ((r.sensorsOnline / r.sensors) * 100).toFixed(1
 .row .num i { font-style: normal; font-size: 14px; font-weight: 500; color: #7f9cbd; margin-left: 1px; }
 .row .num.red { color: #ff6b7f; }
 .row .num.warn { color: #ffb066; }
-.row .num .f { font-style: normal; font-size: 15px; color: #ffa24a; margin-left: 3px; }
-.note { margin-top: 8px; font-size: 13px; color: #5f7d9e; }
+.row .num .f {
+  font-family: system-ui, sans-serif;
+  font-style: normal;
+  font-weight: normal;
+  font-size: 13px;
+  line-height: 18px;
+  padding: 0 5px;
+  margin-left: 5px;
+  vertical-align: 3px;
+  color: #ffb066;
+  border: 1px solid rgba(255, 154, 46, 0.45);
+  border-radius: 2px;
+}
 </style>
