@@ -130,6 +130,13 @@ function valueFor(type, st, alarmValue) {
 function makeEvent(code, src, start) {
   const [type, st, , median, places] = src
   const [address, alarmValue] = pick(places)
+  // CO 超限：按真实的峰值、时长来（读数先升后降），巡视卡的 CO 曲线和报警列表对得上
+  if (type === '001' && st === '0004') {
+    let co = CO_EVENTS.find((e) => e[0] === code && e[1] === address)
+    // 新安"一采区轨道上山回风"的大峰值几乎都在晚上 21～24 点；别的时段算到同矿"一采区回风巷"（峰值 25～48ppm）上
+    if (co === CO_EVENTS[0] && new Date(start).getHours() < 21) co = CO_EVENTS[1]
+    if (co) return makeCoEvent(co, start)
+  }
   const s = SENSOR[st] || { name: '测点' }
   return {
     id: `m${seq++}`,
@@ -162,7 +169,7 @@ function coValue(e, now) {
   return Math.max(e.alarmValue, Math.round(e.alarmValue + (e.peak - e.alarmValue) * shape))
 }
 
-const state = { events: [], nextCo: 0, last: 0, ch4: {}, ch4Trend: {} }
+const state = { events: [], nextCo: 0, last: 0, ch4: {}, ch4Trend: {}, coBase: {} }
 
 // 在 [t0, t1) 这段时间里按真实频率生成报警
 function simulate(t0, t1) {
@@ -212,6 +219,11 @@ for (const pair of (new URLSearchParams(location.search).get('states') || '').sp
   if (!src) continue
   state.events.push(Object.assign(makeEvent(m.code, src, now0 - 120000), { dur: 3600 }))
 }
+// 新安"一采区轨道上山回风"几乎每晚 21～24 点 CO 超限（真实情况，像放炮后的炮烟）：补上前两晚的
+for (let d = 1; d <= 2; d++) {
+  const t = new Date(now0 - d * 86400000).setHours(21, 0, 0, 0) + rand() * 3 * 3600000
+  if (t > now0 - 48 * 3600000 && t < now0 - 3600000) state.events.push(makeCoEvent(CO_EVENTS[0], t))
+}
 state.nextCo = now0 + between(...DEMO_CO_EVERY) * 1000
 state.last = now0
 for (const m of MINES) {
@@ -219,6 +231,9 @@ for (const m of MINES) {
   state.ch4[m.code] = round(between(lo, hi), 2)
   // 近 24 小时每小时的甲烷最高值（巡视卡上的小曲线用）
   state.ch4Trend[m.code] = Array.from({ length: 24 }, () => round(between(lo, hi), 2))
+  // 近 24 小时每小时 CO 的平时读数：大多是 0，CO_BLIP 里的几个矿偶尔有 1～6ppm（超限的峰值在 coTrendOf 里另加）
+  const blip = CO_BLIP[m.code]
+  state.coBase[m.code] = Array.from({ length: 24 }, () => (blip && rand() < 0.3 ? 1 + Math.floor(rand() * blip[2]) : 0))
 }
 
 // ---------- 每次刷新时往前推进 ----------
@@ -267,6 +282,32 @@ function toAlarm(e, now) {
   }
 }
 
+// 近 24 小时 CO 超限几次，和曲线上该画的报警值（取峰值最高那次超限的测点；没超限就取此刻读数所在测点的）
+function coOver24h(code, now, coNow) {
+  const evs = state.events.filter((e) => isCoOver(e) && e.mineCode === code && e.start > now - 86400000 && e.start <= now)
+  const top = evs.sort((a, b) => (b.peak || b.value || 0) - (a.peak || a.value || 0))[0]
+  return { coAlarm24h: evs.length, coTrendAlarm: top ? top.alarmValue : coNow.alarm }
+}
+
+// 近 24 小时每小时的 CO 最高值（巡视卡曲线用），第 23 个是当前这个小时：
+// 平时的小读数，加上这一小时里 CO 超限的最高读数（超限读数先升后降，取这一小时内的最大值）
+const isCoOver = (e) => e.type === '001' && e.sensorType === '0004'
+function coTrendOf(code, now) {
+  const hourStart = new Date(now).setMinutes(0, 0, 0)
+  const evs = state.events.filter((e) => e.gas && e.mineCode === code && e.start <= now && e.start + e.dur * 1000 > hourStart - 23 * 3600000)
+  return state.coBase[code].map((v, i) => {
+    const t0 = hourStart - (23 - i) * 3600000
+    for (const e of evs) {
+      const a = Math.max(t0, e.start)
+      const b = Math.min(t0 + 3600000, e.start + e.dur * 1000, now)
+      if (a >= b) continue
+      const tp = e.start + 0.35 * e.dur * 1000 // 读数最高的时刻
+      v = Math.max(v, tp >= a && tp <= b ? e.peak : Math.max(coValue(e, a), coValue(e, b)))
+    }
+    return v
+  })
+}
+
 function snapshot() {
   const now = Date.now()
   const dayStart = new Date(new Date(now).toDateString()).getTime()
@@ -313,6 +354,8 @@ function snapshot() {
       ch4At: offline ? null : { value: ch4, alarm: ch4Alarm, address: ch4 > 0 ? ch4Addr : null },
       coAt: offline ? null : co,
       ch4Trend: state.ch4Trend[m.code],
+      coTrend: coTrendOf(m.code, now),
+      ...coOver24h(m.code, now, co),
     }
   })
 

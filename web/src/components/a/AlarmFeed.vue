@@ -14,7 +14,6 @@
       </div>
       <div class="l3" v-if="typeof a.value === 'number' && a.alarmValue">报警值 <span class="num">{{ a.alarmValue }}</span>{{ unitText(a.unit) }} · {{ hhmmss(a.start) }} 开始</div>
     </div>
-    <div v-if="live.length > MAX_LIVE" class="more">还有 {{ live.length - MAX_LIVE }} 条进行中</div>
 
     <!-- 最近恢复：一律冷灰，不再挂红橙标签 -->
     <div class="sub-t">最近恢复</div>
@@ -22,7 +21,7 @@
       <div v-for="a in ended" :key="a.id" class="row">
         <span class="t num">{{ hhmmss(a.end).slice(0, 5) }}</span>
         <span class="m">{{ a.mineName }}</span>
-        <span class="a" :title="a.address">{{ a.sensorName }}{{ a.typeName }}<em>{{ a.address }}</em></span>
+        <span class="a" :title="full(a)">{{ what(a) }}<em>{{ a.address }}</em></span>
         <span class="d num">{{ duration(a.seconds) }}</span>
       </div>
     </TransitionGroup>
@@ -47,6 +46,16 @@ const ended = computed(() => shown.value.filter((a) => !a.ongoing).slice(0, live
 
 const liveSeconds = (a) => Math.max(0, Math.round((now.value - parseTime(a.start)) / 1000))
 const unitText = (u) => (u === '%CH4' ? '%' : u)
+// "最近恢复"一行放不下"局部通风机超限 + 位置"：开关量超限直接写报警时的状态（局扇停、风筒无风、风门开，
+// 和计划里"报警构成"的统计口径一样），其余写"测点类型 + 报警类型"（CO超限、甲烷断线）；测点名用行业通用简称。
+// 鼠标放上去看完整说法
+const SHORT = { 局部通风机: '局扇', 主通风机: '主扇', 一氧化碳: 'CO', 管道一氧化碳: '管道CO', 设备开停: '设备', 电源状态: '分站' }
+const what = (a) => {
+  if (a.type === '001' && typeof a.value === 'string') return a.sensorName === '烟雾' ? '有烟雾' : (SHORT[a.sensorName] || a.sensorName) + a.value
+  if (a.sensorName === '分站') return a.typeName // "基站不通""基站断电"本身就是说分站
+  return (SHORT[a.sensorName] || a.sensorName) + a.typeName
+}
+const full = (a) => `${a.sensorName}${a.typeName}${typeof a.value === 'string' ? `（${a.value}）` : ''} · ${a.address}`
 const valueText = (a) => (a.value == null ? '' : typeof a.value === 'number' ? `${a.value}${unitText(a.unit)}` : a.value)
 </script>
 
@@ -78,13 +87,12 @@ const valueText = (a) => (a.value == null ? '' : typeof a.value === 'number' ? `
 .fault .val { color: #ffb066; }
 .l3 { margin-top: 2px; font-size: 13px; color: #b79aa0; }
 .l3 .num { font-family: var(--num); font-size: 14px; }
-.more { font-size: 13px; color: #c9a0a8; margin: -2px 0 6px; }
 
 .sub-t { margin: 6px 0 2px; font-size: 13px; color: #7f9cbd; letter-spacing: 1px; }
 .ended { display: flex; flex-direction: column; }
 .row {
   display: grid;
-  grid-template-columns: 44px 64px 1fr 62px;
+  grid-template-columns: 40px 60px 1fr 58px;
   gap: 6px;
   align-items: baseline;
   height: 30px;
@@ -96,7 +104,7 @@ const valueText = (a) => (a.value == null ? '' : typeof a.value === 'number' ? `
 .row .t { font-family: var(--num); font-size: 15px; color: #7f9cbd; }
 .row .m { color: #b4c9de; white-space: nowrap; }
 .row .a { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #9db4cc; }
-.row .a em { font-style: normal; color: #6f8aa8; margin-left: 6px; }
+.row .a em { font-style: normal; font-size: 13px; color: #6f8aa8; margin-left: 8px; }
 .row .d { text-align: right; font-family: var(--num); font-size: 15px; color: #7f9cbd; }
 .row-enter-active { transition: all 0.6s ease; }
 .row-enter-from { opacity: 0; transform: translateY(-8px); }

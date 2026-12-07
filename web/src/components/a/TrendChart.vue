@@ -1,7 +1,7 @@
 <template>
   <div class="trend">
     <div class="legend">
-      <span><i class="now" />近 24 小时</span>
+      <span><i class="now" />每小时报警</span>
       <span><i class="prev" />前一天同时段</span>
     </div>
     <div ref="el" class="chart" />
@@ -25,13 +25,13 @@ useChart(el, () => ({
     axisPointer: { type: 'line', lineStyle: { color: 'rgba(140, 220, 255, 0.4)' } },
     formatter: (ps) => {
       const t = props.trend[ps[0].dataIndex]
-      return `${t.hour}<br/>报警 <b>${t.alarm}</b>（前一天 ${t.alarmPrev}）<br/><span style="color:#8fb0d2">设备故障 ${t.fault}</span>`
+      return `${t.hour.replace('时', ':00')} 起这一小时<br/>报警 <b>${t.alarm}</b>（前一天 ${t.alarmPrev}）<br/><span style="color:#8fb0d2">设备故障 ${t.fault}</span>`
     },
   },
   xAxis: {
     type: 'category',
     boundaryGap: false,
-    data: props.trend.map((t) => t.hour.replace('时', '')),
+    data: props.trend.map((t) => t.hour.replace('时', ':00')), // 原来只写"22""02"，看不出是几点
     axisLine: { lineStyle: { color: 'rgba(120, 170, 230, 0.3)' } },
     axisTick: { show: false },
     axisLabel: { color: '#7f9cbd', fontSize: 12, fontFamily: NUM_FONT, interval: 3 },

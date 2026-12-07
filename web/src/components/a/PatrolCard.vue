@@ -16,16 +16,16 @@
       <div>
         <div class="k">甲烷最高</div>
         <div class="v num" :class="{ over: over(mine.ch4At) }">{{ mine.ch4At ? mine.ch4At.value.toFixed(2) : '—' }}<small>%</small></div>
-        <div class="w">{{ where(mine.ch4At, '%') }}</div>
+        <div class="w" :title="where(mine.ch4At, '%')">{{ where(mine.ch4At, '%') }}</div>
       </div>
       <div>
         <div class="k">CO 最高</div>
         <div class="v num" :class="{ over: over(mine.coAt) }">{{ mine.coAt ? mine.coAt.value : '—' }}<small>ppm</small></div>
-        <div class="w">{{ where(mine.coAt, 'ppm') }}</div>
+        <div class="w" :title="where(mine.coAt, 'ppm')">{{ where(mine.coAt, 'ppm') }}</div>
       </div>
     </div>
     <div class="spark">
-      <div class="k">近 24 小时甲烷最高值（每小时）</div>
+      <div class="k sk"><span>近 24 小时{{ curve.name }}最高值（每小时）</span><span v-if="curve.peak" class="pk">峰值 <b :class="{ over: curve.peak.over }">{{ curve.peak.text }}</b> {{ curve.unit }} · {{ curve.peak.hour }}时</span></div>
       <div ref="el" class="chart" />
     </div>
     <div class="ft">
@@ -58,19 +58,49 @@ const stText = computed(() => ({ alarm: '报警', fault: '故障', offline: '离
 const over = (g) => g && g.alarm != null && g.value >= g.alarm
 const where = (g, unit) => (!g || !g.value || !g.address ? '' : `${g.address} · 报警值 ${g.alarm}${unit}`)
 
+// 小曲线画甲烷还是 CO：此刻 CO 有读数、或近 24 小时有过 CO 超限，就画 CO（真实情况甲烷平时很低、
+// 新安和百贯沟的 CO 几乎每天超限，这时 CO 曲线更有用）；否则画甲烷
+const curve = computed(() => {
+  const m = props.mine
+  if (!m) return { name: '甲烷', unit: '%', data: [] }
+  const co = !!(m.coAt?.value > 0 || m.coAlarm24h > 0)
+  const data = (co ? m.coTrend : m.ch4Trend) || []
+  const alarm = co ? m.coTrendAlarm ?? null : null // 甲烷的报警值（0.5～1.5%）比读数高几十倍，画出来曲线就压平了，不画
+  let peak = null
+  if (data.length) {
+    const v = Math.max(...data)
+    const i = data.lastIndexOf(v)
+    const t = new Date(new Date().setMinutes(0, 0, 0) - (data.length - 1 - i) * 3600000) // 最后一个是当前这个小时
+    const day = t.getDate() === new Date().getDate() ? '' : '昨天 '
+    peak = { text: co ? String(v) : v.toFixed(2), hour: day + String(t.getHours()).padStart(2, '0'), over: alarm != null && v >= alarm }
+  }
+  return { name: co ? ' CO ' : '甲烷', unit: co ? 'ppm' : '%', data, alarm, peak }
+})
+
+const CYAN = '#4fd8ff'
+const RED = '#ff4d64'
 useChart(el, () => {
-  const d = props.mine?.ch4Trend || []
+  const { data: d, alarm } = curve.value
   return {
     grid: { left: 2, right: 2, top: 6, bottom: 2 },
     xAxis: { type: 'category', show: false, boundaryGap: false, data: d.map((_, i) => i) },
-    yAxis: { type: 'value', show: false, min: 0, max: (v) => Math.max(0.1, v.max * 1.25) },
+    yAxis: { type: 'value', show: false, min: 0, max: (v) => Math.max(0.1, v.max * 1.25, alarm ? alarm * 1.4 : 0) },
+    // 超过报警值的那段线变红。一直带着这个组件（切到甲烷时阈值设成一个很大的数，免得合并配置时残留）。
+    // 每段都要两头封口：只写 gte 或只写 lt 的开口区间，ECharts 算线的渐变色时会报错、整条线画不出来
+    visualMap: { show: false, seriesIndex: 0, dimension: 1, pieces: [{ gte: -1, lt: alarm ?? 1e6, color: CYAN }, { gte: alarm ?? 1e6, lte: 1e7, color: RED }] },
     series: [{
       type: 'line', smooth: 0.4, symbol: 'none', data: d,
-      lineStyle: { width: 1.6, color: '#4fd8ff' },
+      lineStyle: { width: 1.6 },
       areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: 'rgba(34, 200, 255, 0.28)' }, { offset: 1, color: 'rgba(34, 200, 255, 0)' }] } },
+      // 报警值：一条很淡的红虚线
+      markLine: {
+        silent: true, symbol: 'none', label: { show: false },
+        lineStyle: { color: 'rgba(255, 77, 100, 0.55)', type: [3, 3], width: 1 },
+        data: alarm ? [{ yAxis: alarm }] : [],
+      },
     }],
   }
-}, () => props.mine?.code + (props.mine?.ch4Trend || []).join())
+}, () => props.mine?.code + curve.value.data.join() + curve.value.alarm)
 </script>
 
 <style scoped>
@@ -104,6 +134,9 @@ useChart(el, () => {
 .w { min-height: 18px; font-size: 13px; color: #6f8aa8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .spark { margin-top: 10px; }
 .chart { height: 46px; }
+.sk { display: flex; justify-content: space-between; white-space: nowrap; }
+.pk b { font-family: var(--num); font-size: 15px; font-weight: 600; color: #cfe6ff; }
+.pk b.over { color: #ff6b7f; }
 .ft { display: flex; justify-content: space-between; margin-top: 6px; font-size: 13px; color: #6f8aa8; }
 .bar { height: 2px; margin-top: 6px; background: rgba(120, 170, 230, 0.12); overflow: hidden; }
 .bar i { display: block; height: 100%; width: 100%; background: var(--st); transform-origin: left; transform: scaleX(0); }
