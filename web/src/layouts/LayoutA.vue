@@ -133,5 +133,6 @@ onBeforeUnmount(() => clearInterval(timer))
 }
 .wing.left { left: 36px; width: 376px; }
 .wing.right { right: 36px; width: 396px; }
-.wing.left .patrol { margin-top: auto; }
+/* 左翼三块均匀排开（原来巡视卡贴底、上面空一大截） */
+.wing.left { justify-content: space-between; gap: 0; }
 </style>

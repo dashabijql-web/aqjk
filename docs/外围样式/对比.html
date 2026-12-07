@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>② 外围样式 · 三种做法对比</title>
+<style>
+  body { margin: 0; background: #0b1220; color: #d8e6f5; font: 15px/1.6 "PingFang SC", "Microsoft YaHei", sans-serif; }
+  .wrap { width: 1880px; margin: 0 auto; padding: 22px 0 30px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .lead { color: #8fa6c0; margin: 0 0 18px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 20px; }
+  figure { margin: 0; }
+  figure img { width: 100%; display: block; border: 1px solid #22324a; }
+  figcaption { padding: 8px 2px 0; }
+  figcaption b { font-size: 18px; color: #fff; margin-right: 10px; }
+  .tag { font-size: 13px; padding: 1px 8px; border-radius: 3px; background: #1d3a5c; color: #9fd4ff; margin-right: 8px; }
+  figcaption p { margin: 4px 0 0; color: #a9bbcf; }
+  h2 { font-size: 20px; margin: 26px 0 10px; }
+  .row { display: grid; grid-template-columns: 90px 920px 410px 410px; gap: 12px; align-items: start; margin-bottom: 12px; }
+  .row .n { font-size: 17px; color: #fff; padding-top: 8px; }
+  .crop { border: 1px solid #22324a; background-repeat: no-repeat; }
+  .top { height: 200px; background-position: -500px 0; }
+  .wingt { height: 120px; background-position: -20px -80px; }
+  .patrol { height: 330px; background-position: -20px -735px; }
+  .col { display: flex; flex-direction: column; gap: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>② 外围样式：三种做法对比</h1>
+  <p class="lead">只换顶栏、4 个大数字、两侧小标题、左下巡视卡的样子；地图和数据不变。三种都已包含：巡视卡去掉四边硬框、左翼三块均匀排开（趋势图加高）、报警数字改正红。截图：本地演示数据，1920×1080，2026-12-07。</p>
+
+  <div class="grid">
+    <figure>
+      <img src="shell0.png">
+      <figcaption><b>现在</b><span class="tag">?shell=0</span>
+        <p>标题下一条细弧线；小标题是短竖标 + 渐隐细线；巡视卡是全屏唯一一个整框。</p></figcaption>
+    </figure>
+    <figure>
+      <img src="shell1.png">
+      <figcaption><b>1 光学极简</b><span class="tag">?shell=1</span>
+        <p>最克制。标题弧线两端用细线连到屏幕两边，弧线上有一道很慢的扫光；每个大数字头上一道短光条（报警变红）；小标题后面一团淡青光；巡视卡只留顶边状态色亮线和四角短角。</p></figcaption>
+    </figure>
+    <figure>
+      <img src="shell2.png">
+      <figcaption><b>2 轻棱镜切角</b><span class="tag">?shell=2</span>
+        <p>工业科技感最强。顶部半透明玻璃切角"帽檐"托着标题，整屏一圈切角细框；4 个大数字各有一块从上往下渐隐的光幕（报警那块泛红）；小标题前两道斜切光片 //；巡视卡右上切角。</p></figcaption>
+    </figure>
+    <figure>
+      <img src="shell3.png">
+      <figcaption><b>3 深空顶光</b><span class="tag">?shell=3</span>
+        <p>不画几何线框。标题靠一束顶光托起，下面一条中心亮的水平光轴；大数字前加细圆环线性图标、左对齐；小标题前一颗发光菱形 + 向下渐隐的光带；巡视卡左边一道状态色竖光条（和右边报警卡一个样子）。</p></figcaption>
+    </figure>
+  </div>
+
+  <h2>放大看（原尺寸）：顶栏和大数字 · 小标题 · 巡视卡</h2>
+  <div class="row"><div class="n">现在</div><div class="crop top" style="background-image:url(shell0.png)"></div><div class="crop wingt" style="background-image:url(shell0.png)"></div><div class="crop patrol" style="background-image:url(shell0.png)"></div></div>
+  <div class="row"><div class="n">1 光学极简</div><div class="crop top" style="background-image:url(shell1.png)"></div><div class="crop wingt" style="background-image:url(shell1.png)"></div><div class="crop patrol" style="background-image:url(shell1.png)"></div></div>
+  <div class="row"><div class="n">2 轻棱镜切角</div><div class="crop top" style="background-image:url(shell2.png)"></div><div class="crop wingt" style="background-image:url(shell2.png)"></div><div class="crop patrol" style="background-image:url(shell2.png)"></div></div>
+  <div class="row"><div class="n">3 深空顶光</div><div class="crop top" style="background-image:url(shell3.png)"></div><div class="crop wingt" style="background-image:url(shell3.png)"></div><div class="crop patrol" style="background-image:url(shell3.png)"></div></div>
+</div>
+</body>
+</html>

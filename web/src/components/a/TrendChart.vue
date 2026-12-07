@@ -76,7 +76,7 @@ useChart(el, () => ({
 </script>
 
 <style scoped>
-.trend { position: relative; height: 214px; }
+.trend { position: relative; height: 262px; }
 .legend { position: absolute; right: 0; top: 0; z-index: 1; display: flex; gap: 14px; font-size: 13px; color: #7f9cbd; }
 .legend span { display: flex; align-items: center; gap: 6px; }
 .legend i { width: 14px; height: 0; border-top: 2px solid #4fd8ff; }

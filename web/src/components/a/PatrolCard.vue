@@ -74,13 +74,17 @@ useChart(el, () => {
 </script>
 
 <style scoped>
+/* 不画边框：暗蓝半透底 + 左侧 2px 状态色竖光条，和右边报警卡一个样子（「深空顶光」，2026-12-07 用户选定） */
 .card {
+  --st: #22e4ff; /* 状态色：平时青，报警红，故障橙，离线灰 */
   position: relative;
   padding: 14px 16px 10px;
-  background: linear-gradient(180deg, rgba(10, 34, 66, 0.82), rgba(5, 18, 38, 0.82));
-  border: 1px solid rgba(110, 200, 255, 0.26);
-  box-shadow: 0 8px 30px rgba(0, 6, 18, 0.6);
+  background: linear-gradient(90deg, rgba(8, 26, 52, 0.66), rgba(6, 22, 46, 0.44));
 }
+.card.alarm { --st: #ff3d57; }
+.card.fault { --st: #ff9a2e; }
+.card.offline { --st: #5d6d86; }
+.card::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--st); box-shadow: 0 0 8px var(--st); }
 .hd { display: flex; align-items: baseline; justify-content: space-between; }
 .name { font-family: var(--title); font-size: 22px; letter-spacing: 2px; color: #f4faff; }
 .full { font-family: var(--cn); font-size: 13px; letter-spacing: 0; color: #7f9cbd; margin-left: 10px; }
@@ -102,7 +106,7 @@ useChart(el, () => {
 .chart { height: 46px; }
 .ft { display: flex; justify-content: space-between; margin-top: 6px; font-size: 13px; color: #6f8aa8; }
 .bar { height: 2px; margin-top: 6px; background: rgba(120, 170, 230, 0.12); overflow: hidden; }
-.bar i { display: block; height: 100%; width: 100%; background: #22e4ff; transform-origin: left; transform: scaleX(0); }
+.bar i { display: block; height: 100%; width: 100%; background: var(--st); transform-origin: left; transform: scaleX(0); }
 .bar i.run { animation: grow linear forwards; }
 @keyframes grow { to { transform: scaleX(1); } }
 </style>
