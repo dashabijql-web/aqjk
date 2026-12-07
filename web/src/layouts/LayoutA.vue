@@ -1,7 +1,7 @@
 <template>
   <div class="layout-a">
-    <!-- 底层：全屏地图 -->
-    <MapStage class="map" :mines="data ? data.mines : []" :focus="focus" @select="select" @hover="(on) => (hoverMap = on)" />
+    <!-- 底层：全屏地图（默认 2D；?v=3d 是 B 版 3D 地图，外围共用） -->
+    <component :is="V3D ? MapStage3D : MapStage" class="map" :mines="data ? data.mines : []" :focus="focus" @select="select" @hover="(on) => (hoverMap = on)" />
     <!-- 暗幕：两侧和顶部压暗，保证文字清楚；地图在下面自然隐去 -->
     <div class="curtain l" /><div class="curtain r" /><div class="curtain t" /><div class="curtain b" />
 
@@ -40,8 +40,11 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import MapStage from '../components/a/MapStage.vue'
+// 3D 版用到 three.js，只在 ?v=3d 时才加载，2D 版不多下载
+const MapStage3D = defineAsyncComponent(() => import('../components/a/MapStage3D.vue'))
+const V3D = new URLSearchParams(location.search).get('v') === '3d'
 import TopBar from '../components/a/TopBar.vue'
 import KpiRow from '../components/a/KpiRow.vue'
 import WingTitle from '../components/a/WingTitle.vue'

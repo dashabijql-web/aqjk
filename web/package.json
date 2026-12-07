@@ -11,6 +11,7 @@
   "dependencies": {
     "@fontsource/barlow-condensed": "^5.3.1",
     "echarts": "^5.6.0",
+    "three": "0.187.0",
     "vue": "^3.5.47"
   },
   "devDependencies": {

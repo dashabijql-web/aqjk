@@ -23,6 +23,7 @@ const props = defineProps({
   anchors: { type: Object, default: null }, // 编码 → [x, y]，地图上点位的像素坐标；'hq' 是调度中心
   w: { type: Number, default: 1920 },
   h: { type: Number, default: 1080 },
+  pad: { type: Number, default: 0 }, // 标签再离点位远多少像素（3D 版的贴地光圈大一些）
 })
 defineEmits(['select', 'hover'])
 
@@ -39,7 +40,7 @@ const GAP = { left: 13, right: 13, top: 9, bottom: 9 } // 标签离点位边缘�
 // wrapper 放在点位上，box 按方向挪开；callout 是额外挪开的像素（徐州一带点挤），用细线连回点位
 function layout(dir, r, callout) {
   const [dx, dy] = callout || [0, 0]
-  const g = r + GAP[dir]
+  const g = r + GAP[dir] + props.pad
   const p = { right: [g, 0], left: [-g, 0], top: [0, -g], bottom: [0, g] }[dir]
   const tf = { right: 'translate(0, -50%)', left: 'translate(-100%, -50%)', top: 'translate(-50%, -100%)', bottom: 'translate(-50%, 0)' }[dir]
   const bx = p[0] + dx

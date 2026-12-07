@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>⑤ 3D 原型 · 和 2D 对比</title>
+<style>
+  body { margin: 0; background: #0b1220; color: #d8e6f5; font: 15px/1.6 "PingFang SC", "Microsoft YaHei", sans-serif; }
+  .wrap { width: 1880px; margin: 0 auto; padding: 22px 0 30px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .lead { color: #8fa6c0; margin: 0 0 18px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 20px; }
+  figure { margin: 0; }
+  figure img { width: 100%; display: block; border: 1px solid #22324a; }
+  figcaption { padding: 8px 2px 0; }
+  figcaption b { font-size: 18px; color: #fff; margin-right: 10px; }
+  .tag { font-size: 13px; padding: 1px 8px; border-radius: 3px; background: #1d3a5c; color: #9fd4ff; margin-right: 8px; }
+  figcaption p { margin: 4px 0 0; color: #a9bbcf; }
+  h2 { font-size: 20px; margin: 26px 0 10px; }
+  .zoom { display: flex; gap: 20px; align-items: flex-start; }
+  .zoom img { display: block; border: 1px solid #22324a; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>⑤ 3D 原型：和现在的 2D 并排看</h1>
+  <p class="lead">只换了地图，外围（顶栏、大数字、两翼、标牌、南海小框）完全共用。同一时刻、同样的演示数据（赛尔六矿报警、张双楼故障、森泰离线是截图参数造的）。截图是静止的一帧；飞线光点、光圈扩散在真页面上是动的。1920×1080，2026-12-07。</p>
+  <div class="grid">
+    <figure>
+      <img src="2d.png">
+      <figcaption><b>现在的 2D</b><span class="tag">/aqjk/</span>
+        <p>画布上画的地形晕渲 + 厚度错层，ECharts 画点和线。</p></figcaption>
+    </figure>
+    <figure>
+      <img src="3d.png">
+      <figcaption><b>3D 原型</b><span class="tag">?v=3d</span>
+        <p>Three.js：省份按真实轮廓挤出，有矿的 5 个省高出一截（"聚光"变成实打实的台阶），顶面贴和 2D 同一张地形图；侧壁渐变、底边青光；光柱、贴地光圈、拱起来的飞线；只有发光体泛光。镜头俯视 44°，还没做开场推近和平时的慢漂。</p></figcaption>
+    </figure>
+  </div>
+  <h2>3D 放大看（2 倍）：陕甘到徐州 · 新疆北部</h2>
+  <div class="zoom">
+    <img src="3d-zoom-sg.png" style="width:1100px">
+    <img src="3d-zoom-xj.png" style="width:587px">
+  </div>
+</div>
+</body>
+</html>

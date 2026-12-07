@@ -5,15 +5,8 @@
     <canvas ref="flowEl" class="base" />
     <div ref="el" class="chart" />
     <MapTags :mines="mines" :anchors="anchors" @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" />
-    <!-- 南海诸岛小框：主图只画到海南岛，南海部分放这里，保证版图完整 -->
-    <div class="scs">
-      <canvas ref="scsEl" class="scs-chart" />
-      <span>南海诸岛</span>
-    </div>
-    <div class="legend">
-      <span v-for="s in legend" :key="s.key"><i :style="{ background: s.color }" />{{ s.name }}</span>
-      <span><i class="hq" />集团调度中心</span>
-    </div>
+    <ScsInset />
+    <MapLegend />
   </div>
 </template>
 
@@ -22,8 +15,10 @@ import { ref, onMounted, inject, onBeforeUnmount, watch } from 'vue'
 import { echarts } from '../../utils/echarts'
 import { MINES, HQ } from '../../config/mines'
 import { STATUS } from '../../config/dict'
-import { prepareGeo, loadRelief, drawBase, startBorderFlow } from './baseMap'
+import { prepareGeo, loadRelief, drawBase, startBorderFlow, loadChinaGeo, mainGeo, ASPECT, MINE_PROVINCES } from './baseMap'
 import MapTags from './MapTags.vue'
+import ScsInset from './ScsInset.vue'
+import MapLegend from './MapLegend.vue'
 
 const STILL = new URLSearchParams(location.search).has('still') // 截图用：流光停在固定位置
 
@@ -35,15 +30,10 @@ const emit = defineEmits(['select', 'hover'])
 const el = ref(null)
 const baseEl = ref(null)
 const flowEl = ref(null)
-const scsEl = ref(null)
 const anchors = ref(null) // 各矿点位的像素坐标，标牌层用
 let chart = null
 let stopFlow = null
 const scale = inject('screenScale', { value: 1 })
-const legend = Object.entries(STATUS).map(([key, v]) => ({ key, ...v }))
-
-// 有矿的省份（含徐州所在的江苏）：底图上亮一档、外轮廓发光、走流光
-const MINE_PROVINCES = ['新疆维吾尔自治区', '甘肃省', '陕西省', '山西省', '江苏省']
 
 // 主图：整个中国（北纬 17.9° 以北），地图铺满全屏，两侧被暗幕压住
 const MAIN = {
@@ -51,22 +41,8 @@ const MAIN = {
   boundingCoords: [[73.4, 53.7], [135.2, 17.9]],
   layoutCenter: ['50%', '55%'],
   layoutSize: 1360,
-  aspectScale: 0.82,
+  aspectScale: ASPECT,
   roam: false,
-}
-
-// 主图用的地图数据：海南省只留海南岛一带，九段线只留台湾以东、北纬 18° 以北的几段
-function mainGeo(full) {
-  const keepNorth = (minLat) => (poly) => Math.min(...poly[0].map((p) => p[1])) >= minLat
-  return {
-    ...full,
-    features: full.features.map((f) => {
-      const code = String(f.properties.adcode)
-      if (code !== '460000' && code !== '100000_JD') return f
-      const parts = f.geometry.coordinates.filter(keepNorth(code === '460000' ? 17.5 : 17.9))
-      return { ...f, geometry: { ...f.geometry, coordinates: parts } }
-    }),
-  }
 }
 
 // ECharts 只留一个透明的 geo 当坐标系，底图在 baseMap.js 里画
@@ -210,7 +186,7 @@ function buildOption() {
 }
 
 onMounted(async () => {
-  const full = await fetch('./geo/china.json').then((r) => r.json())
+  const full = await loadChinaGeo()
   if (!echarts.getMap('china')) echarts.registerMap('china', full)
   echarts.registerMap('china-main', mainGeo(full))
   const dpr = Math.min(3, (window.devicePixelRatio || 1) * Math.max(1, scale.value || 1))
@@ -233,16 +209,6 @@ onMounted(async () => {
   const relief = await loadRelief().catch(() => null) // 晕渲图没加载到也照样画，只是没有地形
   drawBase(baseEl.value, { geo, relief, proj, W, H, dpr })
   stopFlow = startBorderFlow(flowEl.value, { lines: geo.mineOutline, proj, W, H, dpr, still: STILL })
-
-  // 南海诸岛小框：同样的画法，缩小版（不画晕渲，那一带图上没有）
-  const sw = scsEl.value.clientWidth
-  const sh = scsEl.value.clientHeight
-  const box = [[105.6, 24.6], [124.4, 2.6]] // 经纬度范围：左上、右下
-  const sx = Math.min(sw / ((box[1][0] - box[0][0]) * MAIN.aspectScale), sh / (box[0][1] - box[1][1]))
-  const ox = (sw - (box[1][0] - box[0][0]) * MAIN.aspectScale * sx) / 2
-  const oy = (sh - (box[0][1] - box[1][1]) * sx) / 2
-  const sproj = ([lon, lat]) => [ox + (lon - box[0][0]) * MAIN.aspectScale * sx, oy + (box[0][1] - lat) * sx]
-  drawBase(scsEl.value, { geo: prepareGeo(full, MINE_PROVINCES), relief: null, proj: sproj, W: sw, H: sh, dpr, small: true })
 })
 watch(() => [props.mines, props.focus], () => chart && chart.setOption(buildOption()), { deep: true })
 onBeforeUnmount(() => { chart && chart.dispose(); stopFlow && stopFlow() })
@@ -252,39 +218,4 @@ onBeforeUnmount(() => { chart && chart.dispose(); stopFlow && stopFlow() })
 .stage { position: absolute; inset: 0; }
 .chart { position: absolute; inset: 0; }
 .base { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
-.scs {
-  position: absolute;
-  left: 1366px; /* 不能再往左：台湾在 x≈1325～1350 */
-  top: 872px;
-  width: 96px; /* 右边到 1462，离右翼（x=1488）留 26px */
-  height: 158px;
-  border: 1px solid rgba(110, 190, 250, 0.4);
-  background: rgba(4, 16, 36, 0.6);
-  z-index: 2;
-}
-.scs-chart { position: absolute; left: 4px; top: 4px; width: calc(100% - 8px); height: calc(100% - 26px); }
-.scs span {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 3px;
-  text-align: center;
-  font-size: 13px;
-  color: #8fb0d2;
-}
-.legend {
-  position: absolute;
-  left: 760px; /* 不压在海南岛上（海南岛在 x≈1090 一带） */
-  bottom: 30px;
-  transform: translateX(-50%);
-  display: flex;
-  gap: 22px;
-  font-size: 13px;
-  color: #8fb0d2;
-  pointer-events: none;
-  z-index: 2;
-}
-.legend span { display: flex; align-items: center; gap: 7px; }
-.legend i { width: 8px; height: 8px; border-radius: 50%; }
-.legend i.hq { width: 8px; height: 8px; border-radius: 0; background: #fff; transform: rotate(45deg); }
 </style>

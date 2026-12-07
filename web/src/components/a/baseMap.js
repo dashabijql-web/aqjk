@@ -11,6 +11,30 @@ export const RELIEF = { src: './geo/relief-china.jpg', lon0: 72, lon1: 136, lat0
 
 const JD = '100000_JD' // 九段线
 
+// 2D、3D 两版共用：横向压缩系数（和 ECharts geo 的 aspectScale 一样）、有矿的省份（含徐州所在的江苏）
+export const ASPECT = 0.82
+export const MINE_PROVINCES = ['新疆维吾尔自治区', '甘肃省', '陕西省', '山西省', '江苏省']
+
+let geoPromise = null
+export function loadChinaGeo() {
+  if (!geoPromise) geoPromise = fetch('./geo/china.json').then((r) => r.json())
+  return geoPromise
+}
+
+// 主图用的地图数据：海南省只留海南岛一带，九段线只留台湾以东、北纬 18° 以北的几段（南海部分在南海诸岛小框里）
+export function mainGeo(full) {
+  const keepNorth = (minLat) => (poly) => Math.min(...poly[0].map((p) => p[1])) >= minLat
+  return {
+    ...full,
+    features: full.features.map((f) => {
+      const code = String(f.properties.adcode)
+      if (code !== '460000' && code !== JD) return f
+      const parts = f.geometry.coordinates.filter(keepNorth(code === '460000' ? 17.5 : 17.9))
+      return { ...f, geometry: { ...f.geometry, coordinates: parts } }
+    }),
+  }
+}
+
 // ---------- 几何 ----------
 
 function ringsOf(f) {
@@ -190,8 +214,9 @@ function blit(ctx, layer, clip) {
  * @param canvas  画布（CSS 尺寸 W×H，实际像素乘 dpr）
  * @param proj    [lon,lat] → [x,y]（CSS 像素）
  * @param small   南海诸岛小框用：厚度、发光都缩小，不画境外地形和聚光
+ * @param flat    3D 版顶面贴图用：只画顶面（不画境外地形、不画厚度），其余和 2D 一样
  */
-export function drawBase(canvas, { geo, relief, proj, W, H, dpr, small = false }) {
+export function drawBase(canvas, { geo, relief, proj, W, H, dpr, small = false, flat = false }) {
   canvas.width = Math.round(W * dpr)
   canvas.height = Math.round(H * dpr)
   const ctx = canvas.getContext('2d')
@@ -214,20 +239,22 @@ export function drawBase(canvas, { geo, relief, proj, W, H, dpr, small = false }
   const field = relief ? reliefField(relief, (pt) => proj(pt).map((v) => v * dpr), Wd, Hd) : null
 
   // 0. 境外：只垫一层很淡的地形明暗，让地图"落在地面上"；不画国界以外的任何线
-  if (field && !small) {
+  if (field && !small && !flat) {
     blit(ctx, reliefLayer(field, Wd, Hd, { light: [90, 150, 210], shadow: [0, 0, 0], lightA: 0.1, shadowA: 0.16, gamma: 0.9 }))
   }
 
   // 1. 厚度：整块往下错开叠 10 层，最底下一圈青色亮边 + 外发光
-  const D = Math.max(2, Math.round(10 * k))
-  ctx.save()
-  ctx.translate(0, D + 1.4 * k)
-  ctx.shadowColor = 'rgba(34, 228, 255, 0.55)'
-  ctx.shadowBlur = 26 * k * dpr
-  ctx.shadowOffsetY = 6 * k * dpr
-  ctx.fillStyle = 'rgba(70, 225, 255, 0.95)'
-  ctx.fill(all)
-  ctx.restore()
+  const D = flat ? 0 : Math.max(2, Math.round(10 * k))
+  if (D) {
+    ctx.save()
+    ctx.translate(0, D + 1.4 * k)
+    ctx.shadowColor = 'rgba(34, 228, 255, 0.55)'
+    ctx.shadowBlur = 26 * k * dpr
+    ctx.shadowOffsetY = 6 * k * dpr
+    ctx.fillStyle = 'rgba(70, 225, 255, 0.95)'
+    ctx.fill(all)
+    ctx.restore()
+  }
   for (let i = D; i >= 1; i--) {
     const t = 1 - i / D // 0 = 最底层，1 = 贴着顶面
     ctx.save()
@@ -298,6 +325,26 @@ export function drawBase(canvas, { geo, relief, proj, W, H, dpr, small = false }
   ctx.lineWidth = 1.1
   ctx.strokeStyle = 'rgba(130, 215, 255, 0.95)'
   ctx.stroke(jd)
+}
+
+/**
+ * 3D 版：地图外面的"地面"贴图——整张晕渲图范围（经纬度直角投影）只画一层很淡的地形明暗，四边淡出。
+ */
+export function drawGround(canvas, { relief, W, H }) {
+  canvas.width = W
+  canvas.height = H
+  const ctx = canvas.getContext('2d')
+  const proj = ([lon, lat]) => [((lon - RELIEF.lon0) / (RELIEF.lon1 - RELIEF.lon0)) * W, ((RELIEF.lat0 - lat) / (RELIEF.lat0 - RELIEF.lat1)) * H]
+  const field = reliefField(relief, proj, W, H)
+  ctx.drawImage(reliefLayer(field, W, H, { light: [90, 150, 210], shadow: [0, 0, 0], lightA: 0.16, shadowA: 0.3, gamma: 0.9 }), 0, 0)
+  // 四边淡出成椭圆，免得看出贴图的方边
+  ctx.globalCompositeOperation = 'destination-in'
+  ctx.setTransform(W / 2, 0, 0, H / 2, W / 2, H / 2)
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1)
+  g.addColorStop(0.55, 'rgba(0,0,0,1)')
+  g.addColorStop(1, 'rgba(0,0,0,0)')
+  ctx.fillStyle = g
+  ctx.fillRect(-1, -1, 2, 2)
 }
 
 // ---------- 边界流光 ----------
