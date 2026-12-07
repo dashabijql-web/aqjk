@@ -1,0 +1,85 @@
+<template>
+  <div class="trend">
+    <div class="legend">
+      <span><i class="now" />近 24 小时</span>
+      <span><i class="prev" />前一天同时段</span>
+    </div>
+    <div ref="el" class="chart" />
+  </div>
+</template>
+
+<script setup>
+import { ref } from 'vue'
+import { useChart, tooltipStyle } from '../../utils/echarts'
+import { NUM_FONT } from '../../config/fonts'
+
+const props = defineProps({ trend: { type: Array, required: true } })
+const el = ref(null)
+
+// 冷色：历史统计不用红橙；实线是近 24 小时，虚线是再往前 24 小时
+useChart(el, () => ({
+  grid: { left: 30, right: 8, top: 30, bottom: 24 },
+  tooltip: {
+    ...tooltipStyle,
+    trigger: 'axis',
+    axisPointer: { type: 'line', lineStyle: { color: 'rgba(140, 220, 255, 0.4)' } },
+    formatter: (ps) => {
+      const t = props.trend[ps[0].dataIndex]
+      return `${t.hour}<br/>报警 <b>${t.alarm}</b>（前一天 ${t.alarmPrev}）<br/><span style="color:#8fb0d2">设备故障 ${t.fault}</span>`
+    },
+  },
+  xAxis: {
+    type: 'category',
+    boundaryGap: false,
+    data: props.trend.map((t) => t.hour.replace('时', '')),
+    axisLine: { lineStyle: { color: 'rgba(120, 170, 230, 0.3)' } },
+    axisTick: { show: false },
+    axisLabel: { color: '#7f9cbd', fontSize: 12, fontFamily: NUM_FONT, interval: 3 },
+  },
+  yAxis: {
+    type: 'value',
+    minInterval: 1,
+    splitNumber: 3,
+    axisLabel: { color: '#7f9cbd', fontSize: 12, fontFamily: NUM_FONT },
+    splitLine: { lineStyle: { color: 'rgba(120, 170, 230, 0.1)' } },
+  },
+  series: [
+    {
+      name: '前一天',
+      type: 'line',
+      smooth: 0.35,
+      symbol: 'none',
+      data: props.trend.map((t) => t.alarmPrev),
+      lineStyle: { width: 1.2, type: [4, 4], color: 'rgba(150, 175, 205, 0.55)' },
+    },
+    {
+      name: '近 24 小时',
+      type: 'line',
+      smooth: 0.35,
+      symbol: 'circle',
+      symbolSize: 4,
+      showSymbol: false,
+      data: props.trend.map((t) => t.alarm),
+      lineStyle: { width: 2, color: '#4fd8ff' },
+      itemStyle: { color: '#bff6ff' },
+      areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: 'rgba(34, 200, 255, 0.32)' }, { offset: 1, color: 'rgba(34, 200, 255, 0)' }] } },
+      markPoint: {
+        symbol: 'circle',
+        symbolSize: 7,
+        itemStyle: { color: '#e9fbff', shadowColor: '#22e4ff', shadowBlur: 8 },
+        label: { show: false },
+        data: [{ coord: [props.trend.length - 1, props.trend[props.trend.length - 1].alarm] }],
+      },
+    },
+  ],
+}), () => props.trend)
+</script>
+
+<style scoped>
+.trend { position: relative; height: 214px; }
+.legend { position: absolute; right: 0; top: 0; z-index: 1; display: flex; gap: 14px; font-size: 13px; color: #7f9cbd; }
+.legend span { display: flex; align-items: center; gap: 6px; }
+.legend i { width: 14px; height: 0; border-top: 2px solid #4fd8ff; }
+.legend i.prev { border-top: 1.5px dashed rgba(150, 175, 205, 0.8); }
+.chart { position: absolute; inset: 0; }
+</style>

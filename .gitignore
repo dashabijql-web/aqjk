@@ -1,0 +1,12 @@
+# 依赖和打包产物（npm install、npm run build 能重新生成）
+web/node_modules/
+web/dist/
+
+# 发布包和安装程序（大文件，可以重新打包、重新下载），只留部署说明
+release/*
+!release/部署说明.txt
+
+# 系统和本地环境文件
+.DS_Store
+.env
+.env.*

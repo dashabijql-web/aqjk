@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<!-- 首页布局线框图（2026-12-07）。打开时在网址后面加 #甲 或 #乙 切换。按 1920×1080 画，灰块 = 区域，标了尺寸和放什么。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>首页布局线框图</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { width: 1920px; height: 1080px; overflow: hidden; background: #0a111d; font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif; color: #cfd8e3; }
+  .stage { position: relative; width: 1920px; height: 1080px; }
+  .b { position: absolute; border: 1.5px dashed #6f87a8; background: rgba(150, 170, 200, 0.1); padding: 10px 14px; overflow: hidden; }
+  .b h3 { font-size: 20px; color: #eef3f8; font-weight: 600; }
+  .b .sz { font-size: 15px; color: #8fa3bd; margin-left: 8px; font-weight: normal; font-family: Menlo, monospace; }
+  .b ul { margin-top: 6px; padding-left: 18px; font-size: 15px; line-height: 23px; color: #b5c3d4; }
+  .map { border: none; background: radial-gradient(ellipse 60% 55% at 50% 50%, rgba(50, 100, 170, 0.32), rgba(30, 60, 110, 0.12) 70%, rgba(20, 40, 70, 0.05)); }
+  .map > h3, .map > ul { position: absolute; }
+  .china { position: absolute; border: 1.5px dashed rgba(120, 190, 255, 0.55); background: rgba(70, 130, 210, 0.12); border-radius: 40% 46% 38% 30% / 34% 40% 50% 46%; }
+  .belt { position: absolute; border: 1.5px solid rgba(120, 220, 255, 0.7); border-radius: 50%; background: rgba(120, 220, 255, 0.08); display: flex; align-items: center; justify-content: center; font-size: 15px; color: #bfefff; }
+  .curtain { position: absolute; top: 0; bottom: 0; pointer-events: none; }
+  .hint { position: absolute; font-size: 14px; color: #7f95b0; }
+  .tag { position: absolute; left: 24px; bottom: 16px; font-size: 26px; font-weight: 700; color: #eef3f8; letter-spacing: 4px; }
+  .solid { background: rgba(150, 170, 200, 0.16); }
+  .inl { font-size: 15px; font-weight: normal; color: #b5c3d4; margin-left: 18px; }
+  .tower { border: 1.5px solid #6f87a8; background: rgba(60, 80, 110, 0.35); }
+</style>
+</head>
+<body>
+<div class="stage" id="stage"></div>
+<script>
+// 区域：[左, 上, 宽, 高, 标题, [放什么...], 额外 class]
+const PLANS = {
+  甲: {
+    name: '方案甲 · 全屏地图 + 两侧轻浮层（推荐）',
+    map: { box: [0, 0, 1920, 1080], china: [280, 114, 1360, 961], belt: [440, 260, 840, 360, '11 座矿分布带（新疆 → 陕甘 → 山西 → 徐州）'],
+      curtain: true, note: ['全屏地图铺底：中国全图约 1360 宽，左右各约 600px 暗幕渐隐', '有矿的 5 个省稍亮；飞线汇向徐州集团调度中心'], noteAt: [560, 690] },
+    blocks: [
+      [0, 0, 1920, 64, '顶栏', ['居中标题 + 一条细弧线（不用实心牌子）；左：演示数据、更新时间；右：日期时间、声音'], 'solid'],
+      [566, 74, 788, 104, '4 个大数字（无框）', ['在线矿井 · 测点在线率 · 当前报警 · 今日报警']],
+      [36, 92, 376, 244, '片区概况', ['3 行：新疆 / 陕甘 / 托管', '在线、测点在线率、当前报警、今日报警']],
+      [36, 366, 376, 260, '近 24 小时报警', ['冷色折线：近 24 小时 vs 前一天同时段', '只算超限、断电、馈电异常']],
+      [36, 756, 376, 292, '巡视卡（位置固定）', ['每 15 秒换一个矿，鼠标移入暂停', '测点、进行中报警/故障、甲烷/CO 最高值和位置、24 小时甲烷小曲线']],
+      [1488, 92, 396, 380, '实时报警', ['进行中置顶（报警红、故障橙）', '最近恢复：冷灰，不再挂红橙标签', '标校不显示']],
+      [1488, 502, 396, 512, '11 座矿名册', ['按片区固定顺序，每行：状态点、矿名、甲烷、CO、今日报警、状态', '点一行地图就定位；巡视到哪行哪行高亮']],
+      [1366, 862, 112, 172, '南海诸岛', []],
+      [760, 1030, 400, 36, '图例', ['正常 · 故障 · 报警 · 离线 · 调度中心']],
+    ],
+  },
+  乙: {
+    name: '方案乙 · 宽幅地图 + 右侧指挥塔（非对称）',
+    map: { box: [0, 64, 1416, 1016], china: [210, 168, 990, 694], belt: [300, 260, 760, 300, '11 座矿分布带'],
+      note: ['宽幅地图区 1416 宽；底部两块图表压住南边，中国全图只能约 990 宽', '另一种取景：做成"西北—华北—徐州"区域图，地图更大，但要明确标成区域图'], noteAt: [300, 590] },
+    blocks: [
+      [0, 0, 1920, 64, '顶栏', ['左对齐标题 + 二级页导航（全景 / 单矿 / 测点 / 报警中心，做好后才有）；右：时间、声音'], 'solid'],
+      [36, 84, 920, 84, '4 个大数字（左对齐，无框）', ['在线矿井 · 测点在线率 · 当前报警 · 今日报警']],
+      [1236, 690, 112, 160, '南海诸岛', []],
+      [36, 868, 656, 188, '近 24 小时报警（宽幅）', ['冷色折线：近 24 小时 vs 前一天同时段']],
+      [716, 868, 664, 188, '巡视卡（横版）', ['当前巡视矿：测点、进行中、甲烷/CO 最高值、24 小时甲烷小曲线']],
+      [1416, 64, 504, 1016, '', [], 'tower'],
+      [1440, 88, 456, 136, '片区概况', ['新疆 / 陕甘 / 托管 三列：在线、当前报警、测点在线率']],
+      [1440, 244, 456, 340, '实时报警', ['进行中置顶；最近恢复冷灰', '宽 456，长测点名能完整显示']],
+      [1440, 604, 456, 452, '11 座矿名册', ['每行：状态点、矿名、甲烷、CO、今日报警、状态', '点一行地图就定位']],
+    ],
+  },
+}
+
+const key = decodeURIComponent(location.hash.slice(1)) || '甲'
+const P = PLANS[key]
+const st = document.getElementById('stage')
+const el = (cls, [x, y, w, h], html = '') => {
+  const d = document.createElement('div')
+  d.className = cls
+  Object.assign(d.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' })
+  d.innerHTML = html
+  st.appendChild(d)
+  return d
+}
+// 地图
+const m = el('b map', P.map.box)
+const [mx, my] = P.map.box
+const c = P.map.china
+el('china', [c[0], c[1], c[2], c[3]])
+el('hint', [c[0] + 60, Math.min(c[1] + c[3] - 40, 960), 400, 24], `中国全图取景 ${c[2]}×${c[3]}`)
+const bt = P.map.belt
+el('belt', [bt[0], bt[1], bt[2], bt[3]], bt[4])
+el('hint', [P.map.noteAt[0], P.map.noteAt[1], 760, 60], P.map.note.join('<br>')).style.lineHeight = '24px'
+if (P.map.curtain) {
+  el('curtain', [0, 0, 600, 1080]).style.background = 'linear-gradient(90deg, rgba(10,17,29,0.85), rgba(10,17,29,0))'
+  el('curtain', [1320, 0, 600, 1080]).style.background = 'linear-gradient(270deg, rgba(10,17,29,0.85), rgba(10,17,29,0))'
+  el('hint', [420, 1000, 300, 22], '← 暗幕渐隐 600px')
+  el('hint', [1210, 1000, 300, 22], '暗幕渐隐 600px →')
+}
+// 区块
+for (const [x, y, w, h, t, items, cls] of P.blocks) {
+  // 矮的区块（顶栏、图例）写成一行
+  if (h < 80) { el('b ' + (cls || ''), [x, y, w, h], `<h3>${t}<span class="sz">${w}×${h}</span><span class="inl">${items.join('')}</span></h3>`); continue }
+  el('b ' + (cls || ''), [x, y, w, h], (t ? `<h3>${t}<span class="sz">${w}×${h}</span></h3>` : '') + (items.length ? `<ul>${items.map((i) => `<li>${i}</li>`).join('')}</ul>` : ''))
+}
+document.title = P.name
+</script>
+</body>
+</html>

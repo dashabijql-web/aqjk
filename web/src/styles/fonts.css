@@ -1,0 +1,12 @@
+/*
+ * 标题字体：阿里妈妈数黑体（免费商用，官方 https://www.alibabafonts.com ）。
+ * 用的是官方下载包里的 woff2 原文件，没有裁字、没有转格式：法律声明不许"转换、拆分"。
+ * 法律声明原文在同目录 LICENSE.txt，不要删改。
+ */
+@font-face {
+  font-family: 'AlimamaShuHeiTi';
+  src: url('../assets/fonts/alimama-shuheiti/AlimamaShuHeiTi-Bold.woff2') format('woff2');
+  /* 只有 Bold 一个字重；声明成全范围，浏览器就不会在上面再人为加粗一遍 */
+  font-weight: 100 900;
+  font-display: swap;
+}

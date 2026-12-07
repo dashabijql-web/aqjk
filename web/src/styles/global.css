@@ -1,0 +1,41 @@
+:root {
+  --bg: #020a19;
+  --text: #d8ecff;
+  --text-dim: #7f9bbd;
+  --text-faint: #4f6a8c;
+  --cyan: #22e4ff;
+  --blue: #2f8bff;
+  --line: rgba(64, 160, 255, 0.24);
+  --alarm: #ff3d57;
+  --fault: #ff9a2e;
+  --warn: #ffd23f;
+  --info: #4da3ff;
+  --offline: #5d6d86;
+  /* --title、--num 的实际值由 config/fonts.js 在启动时设置，这里只是字体没加载时的回退 */
+  --title: 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --num: 'DIN Alternate', 'Bahnschrift', sans-serif;
+  --cn: 'PingFang SC', 'Microsoft YaHei', 'Source Han Sans SC', sans-serif;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body, #app {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--cn);
+  -webkit-font-smoothing: antialiased;
+}
+
+.num { font-family: var(--num); font-variant-numeric: tabular-nums; }
+
+/* 报警闪烁：颜色 + 发光一起变，不只靠颜色 */
+@keyframes alarm-pulse {
+  0%, 100% { box-shadow: 0 0 0 1px rgba(255, 61, 87, 0.55), 0 0 12px rgba(255, 61, 87, 0.35); }
+  50% { box-shadow: 0 0 0 1px rgba(255, 61, 87, 1), 0 0 26px rgba(255, 61, 87, 0.75); }
+}
+@keyframes blink { 50% { opacity: 0.25; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(400%); } }

@@ -1,0 +1,415 @@
+// 首页演示数据。2026-12-07 晚按真实情况重写（口径见 docs/改版计划.md"第二阶段 → 数据口径"）：
+//   - 报警按各矿近 30 天真实的"报警类型 × 传感器类型"条数、真实测点地址、真实持续时长来抽（mock/realData.js），
+//     所以大多是局扇停、风筒无风、风门开、烟雾/甲烷/CO 传感器断线，甲烷、CO 超限很少；
+//   - 甲烷、CO 最高值只取井下环境测点，按各矿真实水平：甲烷 0～0.3%，CO 平时是 0；
+//   - 判断超限用每个测点自己的报警值（甲烷 0.5～1.5%，CO 10/24/120ppm），不用一个写死的数。
+// 数据结构就是以后后端 /api/screen 要返回的结构，接真数据时页面不用改。
+import { MINES, REGIONS, OFFLINE_SECONDS } from '../config/mines'
+import { ALARM_TYPES } from '../config/dict'
+import { SOURCES, SENSORS } from './realData'
+
+function seeded(seed) {
+  return () => {
+    seed |= 0; seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+const rand = seeded(20261207)
+const pick = (arr) => arr[Math.floor(rand() * arr.length)]
+const between = (a, b) => a + rand() * (b - a)
+const round = (v, d) => Math.round(v * 10 ** d) / 10 ** d
+function poisson(lambda) {
+  if (lambda <= 0) return 0
+  const L = Math.exp(-lambda)
+  let k = 0, p = 1
+  do { k++; p *= rand() } while (p > L)
+  return k - 1
+}
+// 持续时长：以真实中位数为中心的对数正态分布（少数会拖很久，比如局扇一停就是个把小时）
+function duration(median) {
+  const z = Math.sqrt(-2 * Math.log(rand() || 1e-9)) * Math.cos(2 * Math.PI * rand())
+  return Math.min(6 * 3600, Math.max(2, Math.round(Math.max(median, 3) * Math.exp(z))))
+}
+
+// ---------- 传感器类型（接入标准 B.2）：名字、单位，开关量报警时的状态文字 ----------
+const SENSOR = {
+  '0001': { name: '甲烷', unit: '%CH4', gas: 'ch4' },
+  '0011': { name: '甲烷', unit: '%CH4', gas: 'ch4' },
+  '0043': { name: '甲烷', unit: '%CH4', gas: 'ch4' },
+  '0044': { name: '甲烷', unit: '%CH4', gas: 'ch4' }, // 托管库玉华把激光甲烷填成了 0044（标准里是 0043）
+  '0002': { name: '风速', unit: 'm/s' },
+  '0003': { name: '温度', unit: '℃' },
+  '0004': { name: '一氧化碳', unit: 'ppm', gas: 'co' },
+  '0005': { name: '风压', unit: 'kPa' },
+  '0006': { name: '负压', unit: 'kPa' },
+  '0012': { name: '氧气', unit: '%' },
+  '0013': { name: '二氧化碳', unit: '%' },
+  '0014': { name: '粉尘', unit: 'mg/m³' },
+  '0019': { name: '风量', unit: 'm³/min' },
+  '0022': { name: '管道甲烷', unit: '%CH4' },
+  '0023': { name: '管道温度', unit: '℃' },
+  '0025': { name: '管道压力', unit: 'kPa' },
+  '0036': { name: '混合瓦斯流量', unit: 'm³/min' },
+  '0038': { name: '管道一氧化碳', unit: 'ppm' },
+  '0039': { name: '氢气', unit: '%' },
+  '0040': { name: '管道流量', unit: 'm³/min' },
+  '0049': { name: '液位', unit: 'm' },
+  '3002': { name: '瓦斯抽放量', unit: 'm³' },
+  '1001': { name: '局部通风机', text: '停' },
+  '1002': { name: '风门', text: '开' },
+  '1003': { name: '风筒', text: '无风' },
+  '1004': { name: '设备开停', text: '停' },
+  '1006': { name: '风向', text: '逆风' },
+  '1008': { name: '烟雾', text: '有烟雾' },
+  '1009': { name: '断电器', text: '断电' },
+  '1010': { name: '主通风机', text: '停' },
+  '1011': { name: '馈电器', text: '无电' },
+  '4001': { name: '分站' },
+  '4002': { name: '电源状态', text: '直流供电' },
+}
+
+// ---------- 甲烷、CO 平时水平（各矿井下环境测点里的最高值，2026-12-07 实时值和近 24 小时去掉标校后的水平） ----------
+// [平时最低, 平时最高, 最高值常出现在哪个测点, 该测点报警值]
+const CH4 = {
+  '652201028630': [0, 0.02, '+220储煤井甲烷', 1.5],
+  '652923021494': [0.12, 0.3, '52110工作面-回风隅角T0甲烷', 1.0],
+  '652923021507': [0.18, 0.35, '110505运输巷掘面-T2甲烷', 1.0],
+  '654226009814': [0, 0.12, '井下其他-东翼总回风处甲烷', 0.75],
+  '654226019550': [0.03, 0.07, '110701采面-辅助运输巷临时避难硐室2#室内甲烷', 0.5],
+  '610301006605': [0.13, 0.28, '二盘区东翼区域放水巷下段掘进工作面回风流甲烷2-T2', 1.0],
+  '620823009201': [0, 0.01, '3203运输道梭车高低浓瓦斯', 1.5],
+  '620823009202': [0, 0, '一采区回风甲烷', 1.0],
+  '620823009203': [0, 0, '-500m东翼7煤回风上山激光甲烷', 0.75],
+  '110201801000': [0, 0.03, '9304回风巷掘进面甲烷T1', 0.8],
+  '141026014453': [0.11, 0.22, '回风大巷激光甲烷', 0.75],
+}
+// CO 平时基本是 0；这几个矿偶尔有 1～6ppm 的小读数
+const CO_BLIP = {
+  '652923021494': ['72106采面-运输道皮带2000米CO', 24, 3],
+  '654226009814': ['辅运大巷-主运输二部皮带机头一氧化碳', 24, 4],
+  '141026014453': ['2407回风巷皮带机尾滚筒下风侧一氧化碳', 24, 6],
+}
+// 近 30 天真实的 CO 超限（甲烷超限 0 条）：[矿, 测点, 报警值, 峰值范围, 持续秒数范围, 30 天条数]
+// 新安"一采区轨道上山回风"几乎每晚 21～24 点超限（像放炮后的炮烟），百贯沟"2513材料道"白天晚上都有。
+const CO_EVENTS = [
+  ['620823009201', '一采区轨道上山回风一氧化碳', 24, [43, 289], [320, 1180], 27],
+  ['620823009201', '一采区回风巷一氧化碳', 24, [25, 48], [14, 350], 23],
+  ['620823009202', '2513材料道一氧化碳', 24, [24, 272], [13, 510], 18],
+  ['652923021494', '21采区下8煤运输石门一部皮带机头CO', 10, [10, 12], [3, 8], 2],
+  ['654226009814', '辅运大巷-主运输二部皮带机头一氧化碳', 24, [24, 28], [10, 20], 2],
+]
+// 演示用：真实情况下 CO 超限约每天 2～3 次，演示时每隔几分钟来一次，好看到"报警时刻"的效果
+const DEMO_CO_EVERY = [300, 480] // 秒
+
+// 一天里各小时的报警多少（按 12-06、12-07 两天的真实分布：白班多、夜里少）
+const HOUR_W = [0.6, 0.6, 0.4, 0.6, 0.4, 0.6, 0.7, 0.6, 1.5, 1.5, 2.0, 1.0, 2.0, 1.2, 1.1, 0.7, 1.2, 0.4, 1.2, 0.6, 0.6, 0.8, 0.6, 0.6]
+const HOUR_MEAN = HOUR_W.reduce((s, v) => s + v, 0) / 24
+const levelOf = (t) => ALARM_TYPES[t].level
+const isAlarm = (t) => levelOf(t) === 'alarm'
+const isFault = (t) => levelOf(t) === 'fault'
+
+const fmt = (t) => {
+  const d = new Date(t)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+}
+
+// ---------- 报警事件 ----------
+const mineByCode = Object.fromEntries(MINES.map((m) => [m.code, m]))
+let seq = 1
+// 报警时的读数：模拟量取该测点报警值上面一点，开关量用状态文字
+function valueFor(type, st, alarmValue) {
+  const s = SENSOR[st] || { name: '测点' }
+  if (type === '004' || type === '005' || type === '006' || type === '003' || type === '007') return null
+  if (s.text) return s.text
+  if (alarmValue) return round(alarmValue * between(1.02, 1.3), s.unit === 'ppm' ? 0 : 2)
+  return null
+}
+function makeEvent(code, src, start) {
+  const [type, st, , median, places] = src
+  const [address, alarmValue] = pick(places)
+  const s = SENSOR[st] || { name: '测点' }
+  return {
+    id: `m${seq++}`,
+    mineCode: code,
+    type,
+    sensorType: st,
+    sensorName: s.name,
+    address,
+    value: valueFor(type, st, alarmValue),
+    unit: s.unit || '',
+    alarmValue: alarmValue || null,
+    start,
+    dur: duration(median),
+  }
+}
+function makeCoEvent(e, start, dur) {
+  const [code, address, alarmValue, peak, durRange] = e
+  return {
+    id: `m${seq++}`, mineCode: code, type: '001', sensorType: '0004', sensorName: '一氧化碳',
+    address, unit: 'ppm', alarmValue, start,
+    dur: dur || Math.round(between(...durRange)),
+    peak: Math.round(between(...peak)),
+    gas: true,
+  }
+}
+// CO 超限的读数随时间先升后降
+function coValue(e, now) {
+  const f = Math.min(1, Math.max(0, (now - e.start) / 1000 / e.dur))
+  const shape = f < 0.35 ? f / 0.35 : 1 - ((f - 0.35) / 0.65) * 0.7
+  return Math.max(e.alarmValue, Math.round(e.alarmValue + (e.peak - e.alarmValue) * shape))
+}
+
+const state = { events: [], nextCo: 0, last: 0, ch4: {}, ch4Trend: {} }
+
+// 在 [t0, t1) 这段时间里按真实频率生成报警
+function simulate(t0, t1) {
+  const STEP = 300000
+  for (let b = t0; b < t1; b += STEP) {
+    const span = Math.min(STEP, t1 - b)
+    const hw = HOUR_W[new Date(b).getHours()] / HOUR_MEAN
+    for (const [code, list] of Object.entries(SOURCES)) {
+      for (const src of list) {
+        const lambda = (src[2] / (30 * 86400000)) * span * hw
+        for (let k = poisson(lambda); k > 0; k--) state.events.push(makeEvent(code, src, b + rand() * span))
+      }
+    }
+  }
+}
+
+// ---------- 初始状态：从 48 小时前开始模拟到现在 ----------
+const now0 = Date.now()
+simulate(now0 - 48 * 3600000, now0)
+// 页面打开时固定有这几条进行中的（都是真实发生过的测点）：
+{
+  // 1. 新安 CO 超限（报警），3 分钟前开始
+  state.events.push(makeCoEvent(CO_EVENTS[0], now0 - 200000, 900))
+  // 2. 郭家河一个掘进面的两台局扇"断电"（2026-12-07 18:44 真实情况就是这样，局扇一停常常一两个小时）
+  const fan = SOURCES['610301006605'].find((s) => s[0] === '002' && s[1] === '1001')
+  for (const p of fan[4].slice(0, 2)) {
+    const e = makeEvent('610301006605', fan, now0 - 14 * 60000)
+    Object.assign(e, { address: p[0], dur: 55 * 60 })
+    state.events.push(e)
+  }
+  // 3. 玉华一个馈电器断线（故障）
+  const feed = SOURCES['141026014453'].find((s) => s[0] === '004' && s[1] === '1011')
+  const f = makeEvent('141026014453', feed, now0 - 100000)
+  Object.assign(f, { address: '1411安装工作面煤机1140V馈电', dur: 420 })
+  state.events.push(f)
+}
+state.nextCo = now0 + between(...DEMO_CO_EVERY) * 1000
+state.last = now0
+for (const m of MINES) {
+  const [lo, hi] = CH4[m.code]
+  state.ch4[m.code] = round(between(lo, hi), 2)
+  // 近 24 小时每小时的甲烷最高值（巡视卡上的小曲线用）
+  state.ch4Trend[m.code] = Array.from({ length: 24 }, () => round(between(lo, hi), 2))
+}
+
+// ---------- 每次刷新时往前推进 ----------
+function tick() {
+  const now = Date.now()
+  simulate(state.last, now)
+  state.last = now
+  if (now >= state.nextCo) {
+    const total = CO_EVENTS.reduce((s, e) => s + e[5], 0)
+    let r = rand() * total
+    const e = CO_EVENTS.find((x) => (r -= x[5]) <= 0) || CO_EVENTS[0]
+    // 演示时把持续时间压到 3～6 分钟
+    state.events.push(makeCoEvent(e, now, Math.round(between(180, 360))))
+    state.nextCo = now + between(...DEMO_CO_EVERY) * 1000
+  }
+  // 只留 48 小时
+  state.events = state.events.filter((e) => e.start > now - 48 * 3600000)
+  // 甲烷读数慢慢游走
+  for (const m of MINES) {
+    const [lo, hi] = CH4[m.code]
+    const v = state.ch4[m.code] + between(-0.02, 0.02)
+    state.ch4[m.code] = round(Math.min(hi, Math.max(lo, v)), 2)
+  }
+}
+
+function toAlarm(e, now) {
+  const ongoing = now < e.start + e.dur * 1000
+  const t = ALARM_TYPES[e.type]
+  return {
+    id: e.id,
+    mineCode: e.mineCode,
+    mineName: mineByCode[e.mineCode].name,
+    type: e.type,
+    typeName: t.name,
+    level: t.level,
+    sensorType: e.sensorType,
+    sensorName: e.sensorName,
+    address: e.address,
+    value: e.gas ? (ongoing ? coValue(e, now) : e.peak) : e.value,
+    unit: e.unit,
+    alarmValue: e.alarmValue, // 这个测点自己的报警值
+    start: fmt(e.start),
+    end: ongoing ? null : fmt(e.start + e.dur * 1000),
+    seconds: ongoing ? null : e.dur,
+    ongoing,
+  }
+}
+
+function snapshot() {
+  const now = Date.now()
+  const dayStart = new Date(new Date(now).toDateString()).getTime()
+  const sinceToday = (e) => e.start >= dayStart && e.start <= now
+  const sameTimeYesterday = (e) => e.start >= dayStart - 86400000 && e.start <= now - 86400000
+  const live = state.events.filter((e) => e.start <= now && now < e.start + e.dur * 1000)
+
+  const mines = MINES.map((m) => {
+    const lastTime = now - between(2, 18) * 1000
+    const offline = (now - lastTime) / 1000 > OFFLINE_SECONDS
+    const mineLive = live.filter((e) => e.mineCode === m.code)
+    const alarmNow = mineLive.filter((e) => isAlarm(e.type)).length
+    const faultNow = mineLive.filter((e) => isFault(e.type)).length
+    const today = state.events.filter((e) => e.mineCode === m.code && sinceToday(e))
+    const [, , ch4Addr, ch4Alarm] = CH4[m.code]
+    const ch4 = state.ch4[m.code]
+    // CO：有进行中的 CO 超限就取它，否则平时是 0，个别矿偶尔有一点
+    const coLive = mineLive.find((e) => e.gas)
+    let co = { value: 0, alarm: null, address: null }
+    if (coLive) co = { value: coValue(coLive, now), alarm: coLive.alarmValue, address: coLive.address }
+    else if (CO_BLIP[m.code] && rand() < 0.3) {
+      const [addr, am, mx] = CO_BLIP[m.code]
+      co = { value: 1 + Math.floor(rand() * mx), alarm: am, address: addr }
+    }
+    const [sensors, sensorsOnline] = SENSORS[m.code]
+    return {
+      code: m.code,
+      name: m.name,
+      fullName: m.fullName,
+      region: m.region,
+      status: offline ? 'offline' : alarmNow ? 'alarm' : faultNow ? 'fault' : 'normal',
+      lastTime: fmt(lastTime),
+      sensors,
+      sensorsOnline,
+      stations: STATIONS[m.code],
+      alarmNow: offline ? 0 : alarmNow, // 进行中的报警（超限、断电、馈电异常）
+      faultNow: offline ? 0 : faultNow, // 进行中的故障（断线、基站不通等）
+      alarmToday: today.filter((e) => isAlarm(e.type)).length,
+      faultToday: today.filter((e) => isFault(e.type)).length,
+      // 兼容旧布局：甲烷、CO 最高值（数字）
+      ch4Max: offline ? null : ch4,
+      coMax: offline ? null : co.value,
+      // 新布局：最高值所在测点和它自己的报警值（读数是 0 时不写位置）
+      ch4At: offline ? null : { value: ch4, alarm: ch4Alarm, address: ch4 > 0 ? ch4Addr : null },
+      coAt: offline ? null : co,
+      ch4Trend: state.ch4Trend[m.code],
+    }
+  })
+
+  const onlineMines = mines.filter((m) => m.status !== 'offline')
+  const events = state.events.filter((e) => e.start <= now)
+  const liveAlarms = live.sort((a, b) => b.start - a.start).map((e) => toAlarm(e, now))
+  const ended = events
+    .filter((e) => now >= e.start + e.dur * 1000)
+    .sort((a, b) => b.start + b.dur * 1000 - (a.start + a.dur * 1000))
+    .slice(0, 40)
+    .map((e) => toAlarm(e, now))
+
+  const regions = Object.entries(REGIONS).map(([key, r]) => {
+    const ms = mines.filter((m) => m.region === key)
+    const sum = (k) => ms.reduce((s, m) => s + m[k], 0)
+    return {
+      key, name: r.name,
+      total: ms.length,
+      online: ms.filter((m) => m.status !== 'offline').length,
+      sensors: sum('sensors'),
+      sensorsOnline: sum('sensorsOnline'),
+      alarmNow: sum('alarmNow'),
+      faultNow: sum('faultNow'),
+      alarmToday: sum('alarmToday'),
+      faultToday: sum('faultToday'),
+    }
+  })
+
+  // 近 24 小时逐小时：本小时往前数 24 个整点；Prev 是再往前 24 小时（"昨天同一时段"）
+  const hourStart = new Date(now).setMinutes(0, 0, 0)
+  const trend24h = []
+  for (let h = 23; h >= 0; h--) {
+    const t0 = hourStart - h * 3600000
+    const inHour = (e, off) => e.start >= t0 - off && e.start < t0 + 3600000 - off && e.start <= now - off
+    const cur = events.filter((e) => inHour(e, 0))
+    const prev = events.filter((e) => inHour(e, 86400000))
+    trend24h.push({
+      hour: `${String(new Date(t0).getHours()).padStart(2, '0')}时`,
+      alarm: cur.filter((e) => isAlarm(e.type)).length,
+      fault: cur.filter((e) => isFault(e.type)).length,
+      info: cur.filter((e) => e.type === '007').length,
+      alarmPrev: prev.filter((e) => isAlarm(e.type)).length,
+      faultPrev: prev.filter((e) => isFault(e.type)).length,
+    })
+  }
+
+  // 近 30 天：按类型、按矿（真实条数）
+  const byType = {}
+  const byMine = []
+  for (const m of MINES) {
+    let sum = 0
+    for (const [t, , n] of SOURCES[m.code]) {
+      const name = ALARM_TYPES[t].name
+      byType[name] = (byType[name] || 0) + n
+      sum += n
+    }
+    byMine.push({ name: m.name, value: sum })
+  }
+
+  const todayEvents = events.filter(sinceToday)
+  return {
+    updateTime: fmt(now),
+    kpi: {
+      minesTotal: mines.length,
+      minesOnline: onlineMines.length,
+      sensors: mines.reduce((s, m) => s + m.sensors, 0),
+      sensorsOnline: mines.reduce((s, m) => s + m.sensorsOnline, 0), // 近 30 分钟有数据的测点
+      stations: mines.reduce((s, m) => s + m.stations, 0),
+      alarmNow: mines.reduce((s, m) => s + m.alarmNow, 0),
+      faultNow: mines.reduce((s, m) => s + m.faultNow, 0),
+      // "今日报警"只算超限、断电、馈电异常（2026-12-07 用户定）；故障另算；标校不算
+      alarmToday: todayEvents.filter((e) => isAlarm(e.type)).length,
+      faultToday: todayEvents.filter((e) => isFault(e.type)).length,
+      alarmYesterday: events.filter((e) => sameTimeYesterday(e) && isAlarm(e.type)).length, // 昨天同一时刻为止
+    },
+    regions,
+    mines,
+    alarms: [...liveAlarms, ...ended].slice(0, 40),
+    trend24h,
+    alarm30d: {
+      byType: Object.entries(byType).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value),
+      byMine: byMine.sort((a, b) => b.value - a.value),
+    },
+    // 测点构成：11 个矿有效测点按类型归类（2026-12-07），总数和各矿测点数之和一致
+    sensorMix: [
+      { name: '开关量', value: 1430 },
+      { name: '一氧化碳', value: 582 },
+      { name: '温度', value: 504 },
+      { name: '甲烷', value: 487 },
+      { name: '抽采管道', value: 268 },
+      { name: '分站电源', value: 256 },
+      { name: '风速', value: 84 },
+      { name: '氧气', value: 81 },
+      { name: '二氧化碳', value: 72 },
+      { name: '粉尘', value: 50 },
+      { name: '其他', value: 91 },
+    ],
+  }
+}
+
+// 各矿分站数（STATION_INFO，2026-12-07；托管两矿沿用旧值）
+const STATIONS = {
+  '652201028630': 13, '652923021494': 35, '652923021507': 38, '654226009814': 31, '654226019550': 24,
+  '610301006605': 30, '620823009201': 25, '620823009202': 21, '620823009203': 46,
+  '110201801000': 22, '141026014453': 41,
+}
+
+let first = true
+export function getMockScreen() {
+  if (!first) tick()
+  first = false
+  return Promise.resolve(snapshot())
+}

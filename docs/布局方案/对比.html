@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<!-- 首页布局两个方案并排对比（2026-12-07）。图都在同目录；重新截图后刷新这页即可。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>首页布局：方案甲 vs 方案乙</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { width: 2440px; background: #0d1522; color: #d6e1ee; font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif; padding: 36px 40px 40px; }
+  h1 { font-size: 34px; letter-spacing: 2px; color: #f2f7fc; }
+  .lead { margin-top: 8px; font-size: 18px; color: #8fa3bd; }
+  .grid { display: grid; grid-template-columns: 1160px 1160px; gap: 28px 40px; margin-top: 26px; }
+  .col-h { font-size: 26px; font-weight: 700; color: #f2f7fc; padding-bottom: 6px; border-bottom: 2px solid #2b4a70; }
+  .col-h small { font-size: 17px; font-weight: normal; color: #8fa3bd; margin-left: 12px; }
+  .col-h.rec { border-color: #22b8e0; }
+  figure img { display: block; width: 1160px; height: 652px; border: 1px solid #2b3d55; }
+  figcaption { margin-top: 8px; font-size: 17px; color: #9fb2c8; }
+  .ref img { width: 560px; height: 315px; }
+  .txt { font-size: 18px; line-height: 30px; }
+  .txt b { color: #f2f7fc; }
+  .txt .good { color: #7fdcff; }
+  .txt .bad { color: #ffb48a; }
+  .txt ul { padding-left: 22px; }
+  .same { margin-top: 26px; padding: 16px 20px; border: 1px solid #2b3d55; font-size: 17px; line-height: 28px; color: #a9bbd0; }
+</style>
+</head>
+<body>
+  <h1>首页布局：方案甲 vs 方案乙</h1>
+  <div class="lead">2026-12-07 · 两个方案放的内容完全一样，只是摆法不同。方案甲已做成真页面（演示数据），方案乙是线框图；选定后再细化。</div>
+
+  <div class="grid">
+    <div class="col-h rec">方案甲 · 全屏地图 + 两侧轻浮层<small>推荐</small></div>
+    <div class="col-h">方案乙 · 宽幅地图 + 右侧指挥塔<small>非对称</small></div>
+
+    <figure>
+      <img src="方案甲-截图.png">
+      <figcaption>真页面截图（本地 <code>?layout=a</code>，演示数据；此刻新安 CO 超限、郭家河两台局扇断电，所以有红色）</figcaption>
+    </figure>
+    <figure>
+      <img src="方案乙-线框图.png">
+      <figcaption>线框图（灰块 = 区域，标了尺寸和放什么）</figcaption>
+    </figure>
+
+    <figure>
+      <img src="方案甲-线框图.png">
+      <figcaption>方案甲的线框图（和右边同一种画法，方便只比摆法）</figcaption>
+    </figure>
+    <div class="txt">
+      <p><b>两个方案的区别</b></p>
+      <ul>
+        <li><b>地图大小</b>：甲的中国全图约 <b>1360</b> 宽，铺满全屏、两侧暗幕渐隐；乙的地图区被右侧塔台和底部两块图表夹住，中国全图只能约 <b>990</b> 宽，比甲小三成。乙想要大地图就得改成"西北—华北—徐州"区域图。</li>
+        <li><b>阅读顺序</b>：甲是左右对称、标题居中，第一眼地图和 4 个大数字，第二眼右边报警和名册；乙把所有要读字的东西集中在右边一列，从上往下读很顺。</li>
+        <li><b>文字宽度</b>：甲两侧各约 380 宽，长测点名要省略；乙右侧 456 宽，测点名基本能写全。</li>
+        <li><b>观感</b>：甲是领导常见的"中轴大屏"样子，2D 和以后的 3D 地图都能直接放进去；乙版式少见，更像指挥软件，可能会被觉得"不像大屏"。</li>
+      </ul>
+      <p style="margin-top:14px"><span class="good">推荐甲</span>：地图最大、最稳妥，而且已经能跑。<span class="bad">乙的长处</span>（测点名写全）在甲里可以用"鼠标放上去显示全名"补。</p>
+      <div class="ref" style="margin-top:16px">
+        <img src="现在的首页-截图.png">
+        <div style="font-size:15px;color:#8fa3bd;margin-top:4px">参考：现在的首页（同一时刻、同一份演示数据）</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="same">
+    <b style="color:#e6eef7">两个方案共同的改动</b>（按 Gemini 评审里两边都同意的，以及 12-07 查库定的口径）：去掉面板整框、角标和扫光；顶部 4 个大数字（在线矿井、测点在线率、当前报警、今日报警）；"测点构成""近 30 天报警分析""监控分站""今日故障"移出首页；11 座矿用一张名册代替矿井卡片和气体排行，点一行地图就定位；巡视卡位置固定；历史图表和已恢复的报警一律冷色，标校不显示；集团调度中心改成白色，不再用预警黄；南海诸岛放小框，版图完整；甲烷、CO 只取井下环境测点，超过各测点自己的报警值才变红。
+  </div>
+</body>
+</html>

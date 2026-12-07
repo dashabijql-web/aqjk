@@ -1,0 +1,20 @@
+﻿徐矿集团安全监控联网平台（新版大屏）部署到 10.208.128.4
+=====================================================
+
+1. 在 128.4 上找到 Tomcat 的 webapps 目录：
+   里面同时有 xjlw 和 KJ335XReport 两个文件夹的那个目录就是。
+   找不到的话：services.msc → 找 Tomcat 服务 → 属性 → 看“可执行文件的路径”，
+   它上一级目录下的 webapps 就是。
+
+2. 把本目录下的 aqjk 文件夹整个复制到 webapps 下面，
+   复制后应该是 ...\webapps\aqjk\index.html 。
+   不要动 webapps 里的其他文件夹，不用重启 Tomcat。
+
+3. 等 10~20 秒，浏览器打开 http://10.208.128.4:8080/aqjk/
+   能看到大屏就成功了。
+
+4. 如果过了 1 分钟还是 404：
+   可能 Tomcat 关闭了自动部署（conf\server.xml 里 autoDeploy="false"），
+   需要重启 Tomcat 才生效。重启会让旧的 xjlw 中断一两分钟，先别重启，告诉 Claude。
+
+撤销：直接删掉 webapps\aqjk 文件夹即可。
