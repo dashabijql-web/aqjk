@@ -1,0 +1,125 @@
+<template>
+  <!-- 地图上的矿名和状态标牌：用网页元素叠在地图上（不画在 ECharts 画布里），样式自由、字清楚，3D 版也能直接用 -->
+  <div class="tags">
+    <svg class="leaders" :viewBox="`0 0 ${w} ${h}`" :width="w" :height="h">
+      <line v-for="l in leaders" :key="l.key" :x1="l.x1" :y1="l.y1" :x2="l.x2" :y2="l.y2" stroke="rgba(160, 225, 255, 0.7)" stroke-width="1" />
+    </svg>
+    <div v-for="t in tags" :key="t.key" class="tag" :style="{ left: t.x + 'px', top: t.y + 'px' }">
+      <div class="box" :class="[t.cls, { plain: t.plain }]" :style="t.style"
+        @click="t.code && $emit('select', t.code)" @mouseenter="t.code && $emit('hover', true)" @mouseleave="t.code && $emit('hover', false)">
+        <span class="nm">{{ t.name }}</span>
+        <span v-if="t.badge" class="bd">{{ t.badge }}<b v-if="t.count != null">{{ t.count }}</b></span>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { computed } from 'vue'
+import { MINES, HQ } from '../../config/mines'
+
+const props = defineProps({
+  mines: { type: Array, required: true },
+  anchors: { type: Object, default: null }, // 编码 → [x, y]，地图上点位的像素坐标；'hq' 是调度中心
+  w: { type: Number, default: 1920 },
+  h: { type: Number, default: 1080 },
+})
+defineEmits(['select', 'hover'])
+
+// 每种状态：主色、浅色（徽章里的字）、深底
+const TONE = {
+  alarm: { rgb: '255, 61, 87', light: '#ffa3b0', dark: '40, 8, 18' },
+  fault: { rgb: '255, 154, 46', light: '#ffc47e', dark: '40, 22, 6' },
+  offline: { rgb: '120, 136, 160', light: '#aab6c8', dark: '16, 22, 32' },
+  hq: { rgb: '190, 240, 255', light: '#f2fbff', dark: '6, 28, 56' },
+}
+const BADGE = { alarm: '报警', fault: '故障', offline: '离线' }
+const GAP = { left: 13, right: 13, top: 9, bottom: 9 } // 标签离点位边缘多远（左右要让开贴地光圈）
+
+// wrapper 放在点位上，box 按方向挪开；callout 是额外挪开的像素（徐州一带点挤），用细线连回点位
+function layout(dir, r, callout) {
+  const [dx, dy] = callout || [0, 0]
+  const g = r + GAP[dir]
+  const p = { right: [g, 0], left: [-g, 0], top: [0, -g], bottom: [0, g] }[dir]
+  const tf = { right: 'translate(0, -50%)', left: 'translate(-100%, -50%)', top: 'translate(-50%, -100%)', bottom: 'translate(-50%, 0)' }[dir]
+  const bx = p[0] + dx
+  const by = p[1] + dy
+  return { bx, by, tf, line: callout ? [bx, by] : null }
+}
+
+const tags = computed(() => {
+  if (!props.anchors) return []
+  const byCode = Object.fromEntries(props.mines.map((m) => [m.code, m]))
+  const out = []
+  for (const cfg of MINES) {
+    const m = byCode[cfg.code]
+    const a = props.anchors[cfg.code]
+    if (!m || !a) continue
+    const s = m.status
+    out.push({
+      key: cfg.code, code: cfg.code, x: a[0], y: a[1], name: m.name, dir: cfg.label, callout: cfg.callout,
+      r: s === 'alarm' || s === 'fault' ? 5.5 : 3.5, // 点的半径（MapStage 里报警、故障的点大一号）
+      plain: s === 'normal', cls: s, tone: TONE[s],
+      badge: BADGE[s] || null,
+      count: s === 'alarm' ? m.alarmNow : s === 'fault' ? m.faultNow : null,
+    })
+  }
+  const a = props.anchors.hq
+  if (a) out.push({ key: 'hq', code: null, x: a[0], y: a[1], name: HQ.name, dir: 'right', callout: HQ.callout, r: 7, plain: false, cls: 'hq', tone: TONE.hq, badge: null, count: null })
+  return out.map((t) => {
+    const L = layout(t.dir, t.r, t.callout)
+    const style = { left: L.bx + 'px', top: L.by + 'px', transform: L.tf }
+    if (t.tone) Object.assign(style, { '--rgb': t.tone.rgb, '--light': t.tone.light, '--dark': t.tone.dark })
+    return { ...t, L, style }
+  })
+})
+
+// 引线从点位边上开始，连到标签靠点位那一边的中点
+const leaders = computed(() => tags.value.filter((t) => t.L.line).map((t) => {
+  const [lx, ly] = t.L.line
+  const len = Math.hypot(lx, ly) || 1
+  return { key: t.key, x1: t.x + (lx / len) * t.r, y1: t.y + (ly / len) * t.r, x2: t.x + lx, y2: t.y + ly }
+}))
+</script>
+
+<style scoped>
+.tags { position: absolute; inset: 0; pointer-events: none; }
+.leaders { position: absolute; left: 0; top: 0; overflow: visible; }
+.tag { position: absolute; width: 0; height: 0; }
+.box {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: pointer;
+  line-height: 1;
+}
+.nm { font-size: 14px; color: #fff; }
+
+/* 正常的矿：只写矿名，不加框 */
+.box.plain .nm { color: #d4eaff; text-shadow: 0 0 3px rgba(0, 8, 20, 0.95), 0 0 7px rgba(0, 8, 20, 0.9); }
+
+/* 报警、故障、离线、调度中心：「细边色条」（2026-12-07 用户选定）——半透深底 + 1px 细状态边 + 左侧 3px 色条 + 内嵌浅色小徽章 */
+.box:not(.plain) {
+  height: 26px;
+  padding: 0 4px 0 8px;
+  background: rgba(var(--dark), 0.84);
+  border: 1px solid rgba(var(--rgb), 0.5);
+  border-left: 3px solid rgb(var(--rgb));
+  border-radius: 2px;
+  box-shadow: 0 0 12px rgba(var(--rgb), 0.22);
+}
+.box.hq { padding-right: 9px; cursor: default; }
+.bd {
+  display: flex;
+  align-items: baseline;
+  margin-left: 8px;
+  padding: 3px 6px;
+  border-radius: 2px;
+  background: rgba(var(--rgb), 0.2);
+  color: var(--light);
+  font-size: 13px;
+}
+.bd b { font-family: var(--num); font-weight: 600; font-size: 15px; margin-left: 3px; }
+</style>

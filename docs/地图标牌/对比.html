@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>③a 地图标牌 · 三种做法对比</title>
+<style>
+  body { margin: 0; background: #0b1220; color: #d8e6f5; font: 15px/1.6 "PingFang SC", "Microsoft YaHei", sans-serif; }
+  .wrap { width: 1880px; margin: 0 auto; padding: 22px 0 30px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .lead { color: #8fa6c0; margin: 0 0 18px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 20px; }
+  figure { margin: 0; }
+  figure img { width: 100%; display: block; border: 1px solid #22324a; }
+  figcaption { padding: 8px 2px 0; }
+  figcaption b { font-size: 18px; color: #fff; margin-right: 10px; }
+  .tag { font-size: 13px; padding: 1px 8px; border-radius: 3px; background: #1d3a5c; color: #9fd4ff; margin-right: 8px; }
+  figcaption p { margin: 4px 0 0; color: #a9bbcf; }
+  h2 { font-size: 20px; margin: 26px 0 10px; }
+  .row { display: grid; grid-template-columns: 110px 600px 320px; gap: 14px; align-items: start; margin-bottom: 14px; }
+  .row .n { font-size: 17px; color: #fff; padding-top: 8px; }
+  .row img { display: block; border: 1px solid #22324a; }
+  .row img.sg { width: 600px; height: 280px; }
+  .row img.xj { width: 320px; height: 240px; }
+  .note { color: #8fa6c0; font-size: 13px; margin: -4px 0 10px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>③a 地图标牌：三种做法对比</h1>
+  <p class="lead">只换地图上报警（红）、故障（橙）、离线（灰）矿的标牌和"集团调度中心"牌子；正常的矿照旧只写矿名。为了一张图里看全，截图时让赛尔六矿报警、张双楼故障、森泰离线（新安、郭家河报警，玉华故障是演示数据本来就有的）。三种都改成网页文字叠在地图上，比原来画在画布上的字更清楚，以后 3D 版也直接用。截图：本地演示数据，1920×1080，2026-12-07。</p>
+
+  <div class="grid">
+    <figure>
+      <img src="tag0.png">
+      <figcaption><b>现在</b>
+        <p>实心色块：深红底 + 红框写矿名，后面接一块不透明的正红块写"报警 1"；故障是橙底黑字。像贴上去的贴纸，压在地图上很重。</p></figcaption>
+    </figure>
+    <figure>
+      <img src="tag1.png">
+      <figcaption><b>1 细边色条</b><span class="tag">?tag=1</span>
+        <p>Gemini 第二轮的建议。半透明深底 + 1px 细状态色边 + 左边 3px 实色条，"报警 1"做成里面一块浅色小徽章。最规整、最好认，还是"牌子"。</p></figcaption>
+    </figure>
+    <figure>
+      <img src="tag2.png">
+      <figcaption><b>2 渐隐光带</b><span class="tag">?tag=2</span>
+        <p>和两侧小标题（深空顶光）同一个语言：不画框，状态色光带从点位那一侧往外淡出，边上一道亮色条，顶上一道细高光；数字用大号数字字体发光。朝左的标牌（新安）光带反过来，亮边贴着点位。</p></figcaption>
+    </figure>
+    <figure>
+      <img src="tag3.png">
+      <figcaption><b>3 信标引线</b><span class="tag">?tag=3</span>
+        <p>HUD 引线标注：标牌抬离点位，一根斜引线连到标牌底下的状态色横线，横线往上泛一点光；没有底框，地图露得最多。往下放的（郭家河）横线在上面。</p></figcaption>
+    </figure>
+  </div>
+
+  <h2>放大看：陕甘到徐州（点最密的一片） · 新疆北部（赛尔六矿标牌在点位上方）</h2>
+  <p class="note">"现在"这一行是 1 倍截图放大的，所以发虚；其余是 2 倍截图。</p>
+  <div class="row"><div class="n">现在</div><img class="sg" src="zoom-sg0.png"><img class="xj" src="zoom-xj0.png"></div>
+  <div class="row"><div class="n">1 细边色条</div><img class="sg" src="zoom-sg1.png"><img class="xj" src="zoom-xj1.png"></div>
+  <div class="row"><div class="n">2 渐隐光带</div><img class="sg" src="zoom-sg2.png"><img class="xj" src="zoom-xj2.png"></div>
+  <div class="row"><div class="n">3 信标引线</div><img class="sg" src="zoom-sg3.png"><img class="xj" src="zoom-xj3.png"></div>
+</div>
+</body>
+</html>

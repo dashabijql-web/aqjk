@@ -199,6 +199,19 @@ simulate(now0 - 48 * 3600000, now0)
   Object.assign(f, { address: '1411安装工作面煤机1140V馈电', dur: 420 })
   state.events.push(f)
 }
+// 截图用：?states=张双楼:fault,赛尔六矿:alarm,森泰:offline 让这几个矿一打开就处于指定状态
+// （报警、故障是从该矿真实的报警来源里挑一条，持续 1 小时；离线是最后上传时间往前推 15 分钟）
+const FORCE_OFFLINE = new Set()
+for (const pair of (new URLSearchParams(location.search).get('states') || '').split(',').filter(Boolean)) {
+  const [name, st] = pair.split(':')
+  const m = MINES.find((x) => x.name === name || x.code === name)
+  if (!m) continue
+  if (st === 'offline') { FORCE_OFFLINE.add(m.code); continue }
+  const want = st === 'fault' ? isFault : isAlarm
+  const src = SOURCES[m.code].filter((s) => want(s[0])).sort((a, b) => b[2] - a[2])[0]
+  if (!src) continue
+  state.events.push(Object.assign(makeEvent(m.code, src, now0 - 120000), { dur: 3600 }))
+}
 state.nextCo = now0 + between(...DEMO_CO_EVERY) * 1000
 state.last = now0
 for (const m of MINES) {
@@ -262,7 +275,7 @@ function snapshot() {
   const live = state.events.filter((e) => e.start <= now && now < e.start + e.dur * 1000)
 
   const mines = MINES.map((m) => {
-    const lastTime = now - between(2, 18) * 1000
+    const lastTime = now - (FORCE_OFFLINE.has(m.code) ? 900 : between(2, 18)) * 1000
     const offline = (now - lastTime) / 1000 > OFFLINE_SECONDS
     const mineLive = live.filter((e) => e.mineCode === m.code)
     const alarmNow = mineLive.filter((e) => isAlarm(e.type)).length

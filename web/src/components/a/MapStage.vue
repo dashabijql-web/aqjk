@@ -4,6 +4,7 @@
     <canvas ref="baseEl" class="base" />
     <canvas ref="flowEl" class="base" />
     <div ref="el" class="chart" />
+    <MapTags :mines="mines" :anchors="anchors" @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" />
     <!-- 南海诸岛小框：主图只画到海南岛，南海部分放这里，保证版图完整 -->
     <div class="scs">
       <canvas ref="scsEl" class="scs-chart" />
@@ -22,6 +23,7 @@ import { echarts } from '../../utils/echarts'
 import { MINES, HQ } from '../../config/mines'
 import { STATUS } from '../../config/dict'
 import { prepareGeo, loadRelief, drawBase, startBorderFlow } from './baseMap'
+import MapTags from './MapTags.vue'
 
 const STILL = new URLSearchParams(location.search).has('still') // 截图用：流光停在固定位置
 
@@ -34,6 +36,7 @@ const el = ref(null)
 const baseEl = ref(null)
 const flowEl = ref(null)
 const scsEl = ref(null)
+const anchors = ref(null) // 各矿点位的像素坐标，标牌层用
 let chart = null
 let stopFlow = null
 const scale = inject('screenScale', { value: 1 })
@@ -86,14 +89,6 @@ function buildOption() {
   const points = MINES.map((cfg) => ({ cfg, m: byCode[cfg.code] })).filter((x) => x.m)
   const maxSensors = Math.max(1, ...points.map((p) => p.m.sensors))
   const focusPt = points.find((p) => p.m.code === props.focus)
-
-  const label = (m) => {
-    if (m.status === 'alarm') return `{a|${m.name}}{ab|报警 ${m.alarmNow}}`
-    if (m.status === 'fault') return `{f|${m.name}}{fb|故障 ${m.faultNow}}`
-    if (m.status === 'offline') return `{o|${m.name} · 离线}`
-    return `{n|${m.name}}`
-  }
-  const tag = { fontSize: 14, padding: [4, 8], color: '#fff' }
 
   return {
     animation: true,
@@ -176,19 +171,13 @@ function buildOption() {
         itemStyle: { color: 'rgba(0,0,0,0)', borderColor: rgba(ICE, 0.95), borderWidth: 1.6 },
         data: focusPt ? [{ value: [focusPt.cfg.lon, focusPt.cfg.lat] }] : [],
       },
-      // 矿井点 + 标签：正常的只写矿名、不加框；报警红、故障橙、离线灰才挂标牌
+      // 矿井点（矿名和标牌在 MapTags.vue 里，网页元素叠在上面）
       {
         name: 'mines',
         type: 'effectScatter',
         coordinateSystem: 'geo',
         zlevel: 4,
         showEffectOn: 'render',
-        // 挤在一起的点（张双楼）标签挪开，细引线连回点位
-        labelLayout: (params) => {
-          const c = points[params.dataIndex]?.cfg.callout
-          return c ? { dx: c[0], dy: c[1] } : {}
-        },
-        labelLine: { show: true, showAbove: false, lineStyle: { color: 'rgba(160, 225, 255, 0.7)', width: 1 } },
         data: points.map((p) => {
           const s = p.m.status
           const c = color(s)
@@ -201,20 +190,6 @@ function buildOption() {
             itemStyle: { color: c, shadowColor: c, shadowBlur: hot ? 14 : 8 },
             // 平时不扩散（贴地光圈已经在动）；报警、故障才有一圈圈往外扩
             rippleEffect: { brushType: 'stroke', scale: s === 'alarm' ? 5 : s === 'fault' ? 4 : 1, period: s === 'alarm' ? 1.6 : 2.4, number: hot ? 2 : 1 },
-            label: {
-              show: true,
-              position: p.cfg.label,
-              distance: p.cfg.label === 'left' || p.cfg.label === 'right' ? 13 : 9, // 左右要让开贴地光圈
-              formatter: label(p.m),
-              rich: {
-                n: { color: '#d4eaff', fontSize: 14, textShadowColor: 'rgba(0, 8, 20, 0.95)', textShadowBlur: 6 },
-                a: { ...tag, backgroundColor: 'rgba(118, 14, 34, 0.92)', borderColor: STATUS.alarm.color, borderWidth: 1 },
-                ab: { ...tag, fontSize: 13, backgroundColor: STATUS.alarm.color },
-                f: { ...tag, backgroundColor: 'rgba(110, 56, 6, 0.92)', borderColor: STATUS.fault.color, borderWidth: 1 },
-                fb: { ...tag, fontSize: 13, color: '#1d1102', backgroundColor: STATUS.fault.color },
-                o: { ...tag, color: '#9aa8bd', backgroundColor: 'rgba(30, 38, 52, 0.85)', borderColor: STATUS.offline.color, borderWidth: 1 },
-              },
-            },
           }
         }),
       },
@@ -228,13 +203,6 @@ function buildOption() {
         symbol: 'diamond',
         symbolSize: 14,
         itemStyle: { color: '#ffffff', shadowColor: rgba(ICE, 0.95), shadowBlur: 14 },
-        labelLayout: { dx: HQ.callout[0], dy: HQ.callout[1] },
-        labelLine: { show: true, showAbove: false, lineStyle: { color: 'rgba(160, 225, 255, 0.7)', width: 1 } },
-        label: {
-          show: true, position: 'right', distance: 10, formatter: HQ.name,
-          color: '#f2fbff', fontSize: 14, padding: [4, 9],
-          backgroundColor: 'rgba(6, 28, 56, 0.85)', borderColor: 'rgba(150, 230, 255, 0.6)', borderWidth: 1,
-        },
         data: [{ name: HQ.name, value: [HQ.lon, HQ.lat] }],
       },
     ],
@@ -258,6 +226,7 @@ onMounted(async () => {
   const kx = (b[0] - a[0]) / 50
   const ky = (b[1] - a[1]) / -30
   const proj = ([lon, lat]) => [a[0] + (lon - 80) * kx, a[1] + (lat - 50) * ky]
+  anchors.value = { ...Object.fromEntries(MINES.map((m) => [m.code, proj([m.lon, m.lat])])), hq: proj([HQ.lon, HQ.lat]) }
   const W = el.value.clientWidth
   const H = el.value.clientHeight
   const geo = prepareGeo(mainGeo(full), MINE_PROVINCES)
