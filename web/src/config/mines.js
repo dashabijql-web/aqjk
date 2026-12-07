@@ -11,7 +11,8 @@ export const REGIONS = {
 }
 
 // 飞线汇聚点：徐州集团调度中心（2026-12-07 确认）
-export const HQ = { name: '集团调度中心', lon: 117.18, lat: 34.26, located: true }
+// callout：标签挪开多少像素（相对默认位置），用细引线连回点位。徐州一带点挤、飞线又都汇在这里，标签放到东边海面上
+export const HQ = { name: '集团调度中心', lon: 117.18, lat: 34.26, located: true, callout: [34, 30] }
 
 export const MINES = [
   // 新疆片区（新疆库）
@@ -24,7 +25,7 @@ export const MINES = [
   { code: '610301006605', name: '郭家河', fullName: '陕西郭家河煤业有限责任公司', region: 'sg', lon: 107.7, lat: 34.6, label: 'bottom', located: true },
   { code: '620823009201', name: '新安', fullName: '新安煤矿', region: 'sg', lon: 105.9, lat: 35.5, label: 'left', located: true },
   { code: '620823009202', name: '百贯沟', fullName: '百贯沟煤矿', region: 'sg', lon: 107.2, lat: 36.4, label: 'top', located: true },
-  { code: '620823009203', name: '张双楼', fullName: '张双楼煤矿', region: 'sg', lon: 116.75, lat: 34.95, label: 'right', located: true }, // 在徐州（2026-12-07 确认）
+  { code: '620823009203', name: '张双楼', fullName: '张双楼煤矿', region: 'sg', lon: 116.75, lat: 34.95, label: 'right', callout: [40, -26], located: true }, // 在徐州（2026-12-07 确认）
   // 托管矿井（托管库）
   { code: '110201801000', name: '森泰', fullName: '森泰煤业', region: 'tg', lon: 112.2, lat: 39.6, label: 'right', located: true },
   { code: '141026014453', name: '玉华', fullName: '玉华煤矿', region: 'tg', lon: 112.2, lat: 36.1, label: 'right', located: true },

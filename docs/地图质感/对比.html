@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>第 4 项 地图质感 · 三种做法对比</title>
+<style>
+  body { margin: 0; background: #0b1220; color: #d8e6f5; font: 15px/1.6 "PingFang SC", "Microsoft YaHei", sans-serif; }
+  .wrap { width: 1880px; margin: 0 auto; padding: 22px 0 30px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .lead { color: #8fa6c0; margin: 0 0 18px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 20px; }
+  figure { margin: 0; }
+  figure img { width: 100%; display: block; border: 1px solid #22324a; }
+  figcaption { padding: 8px 2px 0; }
+  figcaption b { font-size: 18px; color: #fff; margin-right: 10px; }
+  figcaption .tag { font-size: 13px; padding: 1px 8px; border-radius: 3px; background: #1d3a5c; color: #9fd4ff; margin-right: 8px; }
+  figcaption .rec { background: #0f5a49; color: #9ff5d8; }
+  figcaption p { margin: 4px 0 0; color: #a9bbcf; }
+  h2 { font-size: 20px; margin: 26px 0 10px; }
+  .crops { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .crop { height: 330px; border: 1px solid #22324a; background-repeat: no-repeat; background-position: -840px -440px; }
+  .crops span { display: block; padding: 4px 0 0; color: #a9bbcf; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>第 4 项「地图质感」：三种做法对比</h1>
+  <p class="lead">都用同一张公有领域地形晕渲（Natural Earth），自己在画布上画省份、厚度、发光边，ECharts 只画上面的点、线、标签。只换了地图底，两侧和顶栏没动。截图：本地演示数据，1920×1080，2026-12-07。</p>
+
+  <div class="grid">
+    <figure>
+      <img src="map0.png">
+      <figcaption><b>改前</b><span class="tag">?map=0</span>
+        <p>全国一个蓝色，没有地形；有矿的省份只亮一点点；视觉重心落在没数据的华南。</p></figcaption>
+    </figure>
+    <figure>
+      <img src="map1.png">
+      <figcaption><b>1 晕渲</b><span class="tag">?map=1</span>
+        <p>全国都有地形明暗（天山、塔里木、青藏高原、秦岭都看得出）；有矿的 5 个省亮一档、合起来描一圈发光边；整块有厚度和底边青光；境外垫一层很淡的地形。缺点：西南、华南的山地纹理很碎，反而抢眼。</p></figcaption>
+    </figure>
+    <figure>
+      <img src="map2.png">
+      <figcaption><b>2 聚光</b><span class="tag rec">我推荐</span><span class="tag">?map=2</span>
+        <p>和 1 一样的地形，但没矿的省份压暗、地形变淡，光集中在新疆 → 陕甘 → 山西 → 徐州这条带上。领导一眼看到"我们的矿在哪"，华南那片空地自然退到后面。</p></figcaption>
+    </figure>
+    <figure>
+      <img src="map3.png">
+      <figcaption><b>3 点阵</b><span class="tag">?map=3</span>
+        <p>国土画成点阵，点的亮度跟地形起伏走，有矿的省份点更亮。科技感强、最"轻"，但不如 1、2 有分量，地形也只剩隐约的明暗。</p></figcaption>
+    </figure>
+  </div>
+
+  <h2>放大看（原尺寸，陕甘到徐州一带）</h2>
+  <div class="crops">
+    <div><div class="crop" style="background-image:url(map0.png)"></div><span>改前</span></div>
+    <div><div class="crop" style="background-image:url(map1.png)"></div><span>1 晕渲</span></div>
+    <div><div class="crop" style="background-image:url(map2.png)"></div><span>2 聚光</span></div>
+    <div><div class="crop" style="background-image:url(map3.png)"></div><span>3 点阵</span></div>
+  </div>
+</div>
+</body>
+</html>

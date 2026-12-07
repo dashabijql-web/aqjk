@@ -1,9 +1,12 @@
 <template>
   <div class="stage">
+    <!-- 底图（晕渲、省份、厚度、发光边）和边界流光自己画在两层画布上；上面的 ECharts 只画点、线、标签 -->
+    <canvas ref="baseEl" class="base" />
+    <canvas ref="flowEl" class="base" />
     <div ref="el" class="chart" />
     <!-- 南海诸岛小框：主图只画到海南岛，南海部分放这里，保证版图完整 -->
     <div class="scs">
-      <div ref="scsEl" class="scs-chart" />
+      <canvas ref="scsEl" class="scs-chart" />
       <span>南海诸岛</span>
     </div>
     <div class="legend">
@@ -18,6 +21,9 @@ import { ref, onMounted, inject, onBeforeUnmount, watch } from 'vue'
 import { echarts } from '../../utils/echarts'
 import { MINES, HQ } from '../../config/mines'
 import { STATUS } from '../../config/dict'
+import { prepareGeo, loadRelief, drawBase, startBorderFlow } from './baseMap'
+
+const STILL = new URLSearchParams(location.search).has('still') // 截图用：流光停在固定位置
 
 const props = defineProps({
   mines: { type: Array, required: true },
@@ -25,13 +31,15 @@ const props = defineProps({
 })
 const emit = defineEmits(['select', 'hover'])
 const el = ref(null)
+const baseEl = ref(null)
+const flowEl = ref(null)
 const scsEl = ref(null)
 let chart = null
-let scs = null
+let stopFlow = null
 const scale = inject('screenScale', { value: 1 })
 const legend = Object.entries(STATUS).map(([key, v]) => ({ key, ...v }))
 
-// 有矿的省份（含徐州所在的江苏）稍微亮一点
+// 有矿的省份（含徐州所在的江苏）：底图上亮一档、外轮廓发光、走流光
 const MINE_PROVINCES = ['新疆维吾尔自治区', '甘肃省', '陕西省', '山西省', '江苏省']
 
 // 主图：整个中国（北纬 17.9° 以北），地图铺满全屏，两侧被暗幕压住
@@ -58,52 +66,20 @@ function mainGeo(full) {
   }
 }
 
+// ECharts 只留一个透明的 geo 当坐标系，底图在 baseMap.js 里画
 function geoLayers() {
-  const top = {
-    ...MAIN,
-    z: 5,
-    silent: true,
-    itemStyle: {
-      areaColor: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: 'rgba(14, 46, 92, 0.78)' }, { offset: 1, color: 'rgba(8, 28, 62, 0.78)' }] },
-      borderColor: 'rgba(90, 170, 240, 0.28)',
-      borderWidth: 0.7,
-    },
-    label: { show: false },
-    emphasis: { disabled: true },
-    regions: MINE_PROVINCES.map((name) => ({
-      name,
-      itemStyle: {
-        areaColor: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: 'rgba(26, 92, 168, 0.9)' }, { offset: 1, color: 'rgba(12, 52, 112, 0.9)' }] },
-        borderColor: 'rgba(120, 210, 255, 0.62)',
-        borderWidth: 1,
-      },
-    })),
-  }
-  // 往下错开两层叠出厚度，最底层描一圈发光边
-  const depth = [
-    { dy: 0.6, area: 'rgba(6, 30, 70, 0.95)', border: 'rgba(40, 140, 240, 0.25)' },
-    { dy: 1.2, area: 'rgba(3, 18, 44, 0.95)', border: 'rgba(34, 228, 255, 0.55)', glow: true },
-  ]
-  return [
-    top,
-    ...depth.map((d, i) => ({
-      ...MAIN,
-      z: 4 - i,
-      silent: true,
-      layoutCenter: ['50%', `${55 + d.dy}%`],
-      itemStyle: {
-        areaColor: d.area,
-        borderColor: d.border,
-        borderWidth: d.glow ? 1.2 : 0.5,
-        ...(d.glow ? { shadowColor: 'rgba(34, 228, 255, 0.45)', shadowBlur: 22, shadowOffsetY: 4 } : {}),
-      },
-      label: { show: false },
-      emphasis: { disabled: true },
-    })),
-  ]
+  return [{ ...MAIN, silent: true, itemStyle: { areaColor: 'rgba(0,0,0,0)', borderColor: 'rgba(0,0,0,0)', borderWidth: 0 }, label: { show: false }, emphasis: { disabled: true } }]
 }
 
 const color = (s) => STATUS[s].color
+// 地图上的点、线只用两种颜色：状态色（平时是青色）和冰白（高亮：飞线光点、巡视圈、调度中心）
+const ICE = '#dff9ff'
+const rgba = (hex, a) => {
+  const n = parseInt(hex.slice(1), 16)
+  return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${a})`
+}
+// 贴地的椭圆：和地图厚度一样是"略微俯视"的感觉
+const GROUND = [30, 12]
 
 function buildOption() {
   const byCode = Object.fromEntries(props.mines.map((m) => [m.code, m]))
@@ -130,15 +106,43 @@ function buildOption() {
         coordinateSystem: 'geo',
         zlevel: 2,
         silent: true,
-        effect: { show: true, period: 5, trailLength: 0.4, symbol: 'circle', symbolSize: 3.5 },
-        lineStyle: { width: 1, opacity: 0.32, curveness: 0.2 },
+        effect: { show: true, period: 5, trailLength: 0.35, symbol: 'circle', symbolSize: 4 },
+        lineStyle: { width: 1.2, curveness: 0.2 },
         data: points
           .filter((p) => p.m.status !== 'offline')
           .map((p) => ({
             coords: [[p.cfg.lon, p.cfg.lat], [HQ.lon, HQ.lat]],
-            lineStyle: { color: p.m.status === 'alarm' ? STATUS.alarm.color : '#4fd8ff', opacity: p.m.status === 'alarm' ? 0.6 : 0.32 },
-            effect: { color: p.m.status === 'alarm' ? '#ff9aa8' : '#d6fbff' },
+            lineStyle: { color: p.m.status === 'alarm' ? STATUS.alarm.color : STATUS.normal.color, opacity: p.m.status === 'alarm' ? 0.65 : 0.4 },
+            effect: { color: p.m.status === 'alarm' ? '#ffb3bd' : ICE },
           })),
+      },
+      // 贴地光圈：每个矿一圈椭圆，慢慢往外扩；调度中心用冰白
+      {
+        name: 'ground',
+        type: 'effectScatter',
+        coordinateSystem: 'geo',
+        zlevel: 3,
+        silent: true,
+        symbol: 'circle',
+        symbolSize: GROUND,
+        showEffectOn: 'render',
+        data: [
+          ...points.map((p) => {
+            const c = color(p.m.status)
+            const off = p.m.status === 'offline'
+            return {
+              value: [p.cfg.lon, p.cfg.lat],
+              itemStyle: { color: rgba(c, 0.16), borderColor: rgba(c, 0.8), borderWidth: 1 },
+              rippleEffect: { brushType: 'stroke', scale: off ? 1 : 2.2, period: 4, number: 1, color: rgba(c, 0.7) },
+            }
+          }),
+          {
+            value: [HQ.lon, HQ.lat],
+            symbolSize: [GROUND[0] * 1.3, GROUND[1] * 1.3],
+            itemStyle: { color: rgba(ICE, 0.16), borderColor: rgba(ICE, 0.85), borderWidth: 1 },
+            rippleEffect: { brushType: 'stroke', scale: 2.4, period: 3, number: 2, color: rgba(ICE, 0.8) },
+          },
+        ],
       },
       // 细光柱：高度表示测点多少
       {
@@ -149,13 +153,13 @@ function buildOption() {
         silent: true,
         symbol: 'rect',
         data: points.map((p) => {
-          const h = 14 + (p.m.sensors / maxSensors) * 28
-          const c = p.m.status === 'normal' ? '#5fe8ff' : color(p.m.status)
+          const h = 16 + (p.m.sensors / maxSensors) * 32
+          const c = color(p.m.status)
           return {
             value: [p.cfg.lon, p.cfg.lat],
             symbolSize: [3, h],
             symbolOffset: [0, -h / 2],
-            itemStyle: { color: { type: 'linear', x: 0, y: 1, x2: 0, y2: 0, colorStops: [{ offset: 0, color: c }, { offset: 1, color: 'rgba(255,255,255,0)' }] } },
+            itemStyle: { color: { type: 'linear', x: 0, y: 1, x2: 0, y2: 0, colorStops: [{ offset: 0, color: rgba(c, 1) }, { offset: 0.55, color: rgba(c, 0.4) }, { offset: 1, color: rgba(c, 0) }] } },
           }
         }),
       },
@@ -166,10 +170,10 @@ function buildOption() {
         coordinateSystem: 'geo',
         zlevel: 3,
         silent: true,
-        symbolSize: 26,
+        symbolSize: [GROUND[0] * 2, GROUND[1] * 2],
         showEffectOn: 'render',
-        rippleEffect: { brushType: 'stroke', scale: 2.2, period: 2.4, number: 1 },
-        itemStyle: { color: 'rgba(0,0,0,0)', borderColor: 'rgba(230, 250, 255, 0.9)', borderWidth: 1.5 },
+        rippleEffect: { brushType: 'stroke', scale: 1.7, period: 2.4, number: 1, color: rgba(ICE, 0.8) },
+        itemStyle: { color: 'rgba(0,0,0,0)', borderColor: rgba(ICE, 0.95), borderWidth: 1.6 },
         data: focusPt ? [{ value: [focusPt.cfg.lon, focusPt.cfg.lat] }] : [],
       },
       // 矿井点 + 标签：正常的只写矿名、不加框；报警红、故障橙、离线灰才挂标牌
@@ -179,6 +183,12 @@ function buildOption() {
         coordinateSystem: 'geo',
         zlevel: 4,
         showEffectOn: 'render',
+        // 挤在一起的点（张双楼）标签挪开，细引线连回点位
+        labelLayout: (params) => {
+          const c = points[params.dataIndex]?.cfg.callout
+          return c ? { dx: c[0], dy: c[1] } : {}
+        },
+        labelLine: { show: true, showAbove: false, lineStyle: { color: 'rgba(160, 225, 255, 0.7)', width: 1 } },
         data: points.map((p) => {
           const s = p.m.status
           const c = color(s)
@@ -187,13 +197,14 @@ function buildOption() {
             name: p.m.name,
             code: p.m.code,
             value: [p.cfg.lon, p.cfg.lat],
-            symbolSize: hot ? 11 : 8,
+            symbolSize: hot ? 11 : 7,
             itemStyle: { color: c, shadowColor: c, shadowBlur: hot ? 14 : 8 },
-            rippleEffect: { brushType: 'stroke', scale: s === 'alarm' ? 5 : s === 'fault' ? 4 : s === 'offline' ? 1 : 2.6, period: s === 'alarm' ? 1.6 : s === 'fault' ? 2.4 : 4, number: hot ? 2 : 1 },
+            // 平时不扩散（贴地光圈已经在动）；报警、故障才有一圈圈往外扩
+            rippleEffect: { brushType: 'stroke', scale: s === 'alarm' ? 5 : s === 'fault' ? 4 : 1, period: s === 'alarm' ? 1.6 : 2.4, number: hot ? 2 : 1 },
             label: {
               show: true,
               position: p.cfg.label,
-              distance: 9,
+              distance: p.cfg.label === 'left' || p.cfg.label === 'right' ? 13 : 9, // 左右要让开贴地光圈
               formatter: label(p.m),
               rich: {
                 n: { color: '#d4eaff', fontSize: 14, textShadowColor: 'rgba(0, 8, 20, 0.95)', textShadowBlur: 6 },
@@ -210,38 +221,23 @@ function buildOption() {
       // 集团调度中心：白色菱形 + 冰青光圈（不用黄色，黄色留给预警）
       {
         name: 'hq',
-        type: 'effectScatter',
+        type: 'scatter',
         coordinateSystem: 'geo',
         zlevel: 4,
         silent: true,
         symbol: 'diamond',
         symbolSize: 14,
-        rippleEffect: { brushType: 'stroke', scale: 3.2, period: 3, number: 2, color: 'rgba(120, 230, 255, 0.9)' },
-        itemStyle: { color: '#ffffff', shadowColor: 'rgba(140, 235, 255, 0.9)', shadowBlur: 14 },
+        itemStyle: { color: '#ffffff', shadowColor: rgba(ICE, 0.95), shadowBlur: 14 },
+        labelLayout: { dx: HQ.callout[0], dy: HQ.callout[1] },
+        labelLine: { show: true, showAbove: false, lineStyle: { color: 'rgba(160, 225, 255, 0.7)', width: 1 } },
         label: {
-          show: true, position: 'bottom', distance: 10, formatter: HQ.name,
+          show: true, position: 'right', distance: 10, formatter: HQ.name,
           color: '#f2fbff', fontSize: 14, padding: [4, 9],
           backgroundColor: 'rgba(6, 28, 56, 0.85)', borderColor: 'rgba(150, 230, 255, 0.6)', borderWidth: 1,
         },
         data: [{ name: HQ.name, value: [HQ.lon, HQ.lat] }],
       },
     ],
-  }
-}
-
-function scsOption() {
-  return {
-    geo: {
-      map: 'china',
-      boundingCoords: [[105.6, 24.6], [124.4, 2.6]],
-      layoutCenter: ['50%', '50%'],
-      layoutSize: '100%',
-      aspectScale: 0.82,
-      silent: true,
-      itemStyle: { areaColor: 'rgba(40, 112, 196, 0.95)', borderColor: 'rgba(170, 225, 255, 0.95)', borderWidth: 0.8 },
-      label: { show: false },
-      emphasis: { disabled: true },
-    },
   }
 }
 
@@ -255,16 +251,38 @@ onMounted(async () => {
   chart.on('click', (p) => p.seriesName === 'mines' && emit('select', p.data.code))
   chart.on('mouseover', (p) => p.seriesName === 'mines' && emit('hover', true))
   chart.on('mouseout', (p) => p.seriesName === 'mines' && emit('hover', false))
-  scs = echarts.init(scsEl.value, null, { devicePixelRatio: dpr })
-  scs.setOption(scsOption())
+
+  // ECharts 的经纬度 → 像素是线性的，取两个点算系数，底图、流光和 ECharts 的点线就对齐了
+  const a = chart.convertToPixel({ geoIndex: 0 }, [80, 50])
+  const b = chart.convertToPixel({ geoIndex: 0 }, [130, 20])
+  const kx = (b[0] - a[0]) / 50
+  const ky = (b[1] - a[1]) / -30
+  const proj = ([lon, lat]) => [a[0] + (lon - 80) * kx, a[1] + (lat - 50) * ky]
+  const W = el.value.clientWidth
+  const H = el.value.clientHeight
+  const geo = prepareGeo(mainGeo(full), MINE_PROVINCES)
+  const relief = await loadRelief().catch(() => null) // 晕渲图没加载到也照样画，只是没有地形
+  drawBase(baseEl.value, { geo, relief, proj, W, H, dpr })
+  stopFlow = startBorderFlow(flowEl.value, { lines: geo.mineOutline, proj, W, H, dpr, still: STILL })
+
+  // 南海诸岛小框：同样的画法，缩小版（不画晕渲，那一带图上没有）
+  const sw = scsEl.value.clientWidth
+  const sh = scsEl.value.clientHeight
+  const box = [[105.6, 24.6], [124.4, 2.6]] // 经纬度范围：左上、右下
+  const sx = Math.min(sw / ((box[1][0] - box[0][0]) * MAIN.aspectScale), sh / (box[0][1] - box[1][1]))
+  const ox = (sw - (box[1][0] - box[0][0]) * MAIN.aspectScale * sx) / 2
+  const oy = (sh - (box[0][1] - box[1][1]) * sx) / 2
+  const sproj = ([lon, lat]) => [ox + (lon - box[0][0]) * MAIN.aspectScale * sx, oy + (box[0][1] - lat) * sx]
+  drawBase(scsEl.value, { geo: prepareGeo(full, MINE_PROVINCES), relief: null, proj: sproj, W: sw, H: sh, dpr, small: true })
 })
 watch(() => [props.mines, props.focus], () => chart && chart.setOption(buildOption()), { deep: true })
-onBeforeUnmount(() => { chart && chart.dispose(); scs && scs.dispose() })
+onBeforeUnmount(() => { chart && chart.dispose(); stopFlow && stopFlow() })
 </script>
 
 <style scoped>
 .stage { position: absolute; inset: 0; }
 .chart { position: absolute; inset: 0; }
+.base { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
 .scs {
   position: absolute;
   left: 1366px;
@@ -275,7 +293,7 @@ onBeforeUnmount(() => { chart && chart.dispose(); scs && scs.dispose() })
   background: rgba(4, 16, 36, 0.6);
   z-index: 2;
 }
-.scs-chart { position: absolute; inset: 4px 4px 22px; }
+.scs-chart { position: absolute; left: 4px; top: 4px; width: calc(100% - 8px); height: calc(100% - 26px); }
 .scs span {
   position: absolute;
   left: 0;
@@ -287,7 +305,7 @@ onBeforeUnmount(() => { chart && chart.dispose(); scs && scs.dispose() })
 }
 .legend {
   position: absolute;
-  left: 50%;
+  left: 760px; /* 不压在海南岛上（海南岛在 x≈1090 一带） */
   bottom: 30px;
   transform: translateX(-50%);
   display: flex;
