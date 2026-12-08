@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>④ 报警时刻 · 三种做法对比</title>
+<style>
+  body { margin: 0; background: #0b1220; color: #d8e6f5; font: 15px/1.6 "PingFang SC", "Microsoft YaHei", sans-serif; }
+  .wrap { width: 1880px; margin: 0 auto; padding: 22px 0 30px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .lead { color: #8fa6c0; margin: 0 0 10px; }
+  .lead b { color: #d8e6f5; font-weight: normal; }
+  h2 { font-size: 20px; margin: 24px 0 4px; color: #fff; }
+  h2 .tag { font-size: 13px; padding: 1px 8px; border-radius: 3px; background: #1d3a5c; color: #9fd4ff; margin-left: 10px; vertical-align: 3px; }
+  .desc { color: #a9bbcf; margin: 0 0 10px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 20px; }
+  figure { margin: 0; }
+  video, figure img { width: 100%; display: block; border: 1px solid #22324a; background: #000; }
+  figcaption { padding: 6px 2px 0; color: #8fa6c0; font-size: 14px; }
+  figcaption b { color: #fff; margin-right: 8px; }
+  .rec { margin-top: 26px; padding: 14px 18px; border-left: 3px solid #4fd8ff; background: #101c30; }
+  .rec b { color: #fff; }
+  ul { margin: 6px 0 0; padding-left: 20px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>④ 报警时刻：三种做法对比</h1>
+  <p class="lead">只有<b>甲烷、CO 超限</b>才触发（真实约每天 2～3 次，大多是新安、百贯沟的 CO）；局扇停、风筒无风这类开关量报警照旧只在地图、名册、实时报警里变红。录屏：本地演示数据 <code>?fire=3</code>（开页第 3 秒新安"一采区轨道上山回风"CO 超限，报警值 24ppm），Edge 浏览器，2026-12-08。每段 15～17 秒，3D 版前 3 秒是开场推近。</p>
+  <p class="lead"><b>三种共用的部分</b>：横幅（矿、位置、读数 / 该测点报警值、开始时间，可关掉，鼠标停上去不退）；巡视卡锁到该矿；名册该行闪两次；实时报警新卡滑入扫光（甲烷/CO 超限排在其余报警前面）；地图标牌轻跳；该矿飞线变亮跑快、其余飞线压暗 6 秒。<b>2D 地图不动</b>（四层叠在一起，缩放会把底图拉糊）；<b>3D 镜头推近该矿，横幅退场时退回</b>。两矿 15 秒内接连超限：横幅不叠，挂"另有 N 矿超限"小胶囊；同一测点 10 分钟内再超限不再弹；用户鼠标正停在地图、名册、巡视卡上时不抢巡视和镜头，横幅上给"定位查看"。声音默认关。</p>
+
+  <h2>方案 1　顶光红晕 + 细边横幅<span class="tag">?alert=1</span></h2>
+  <p class="desc">顶光转暗红、屏幕四边红晕呼吸两次（1.8 秒一次），4.4 秒起退掉；横幅 680 宽，停 8 秒。2D 地图上该矿一圈冲击波。和现在的「深空顶光」「细边色条」是同一套语言。</p>
+  <div class="grid">
+    <figure><video src="方案1-2D.mp4" poster="方案1-2D-0.9s.png" controls muted loop autoplay playsinline></video><figcaption><b>2D</b>截图是横幅出来后 0.9 秒</figcaption></figure>
+    <figure><video src="方案1-3D.mp4" poster="方案1-3D-0.9s.png" controls muted loop autoplay playsinline></video><figcaption><b>3D</b>冲击波带辉光；镜头 1.4 秒推近，停到横幅退场</figcaption></figure>
+  </div>
+
+  <h2>方案 2　警示通带 + 局部聚光<span class="tag">?alert=2</span></h2>
+  <p class="desc">横幅加宽到 920、左边脉动三角、两头伸出红光线；地图以该矿为圆心 200 像素内全亮、往外压暗（0.5 秒压下，停到 4.5 秒，1 秒退掉）。四边红晕同方案 1。冲击力最强，代价是那 5 秒里别的矿看不清。</p>
+  <div class="grid">
+    <figure><video src="方案2-2D.mp4" poster="方案2-2D-3.0s.png" controls muted loop autoplay playsinline></video><figcaption><b>2D</b>截图是横幅出来后 3 秒（聚光压暗最明显）</figcaption></figure>
+    <figure><video src="方案2-3D.mp4" poster="方案2-3D-3.0s.png" controls muted loop autoplay playsinline></video><figcaption><b>3D</b>推近 + 聚光</figcaption></figure>
+  </div>
+
+  <h2>方案 3　极简雷达<span class="tag">?alert=3</span></h2>
+  <p class="desc">没有四边红晕；顶部光轴转红、两道红光往两头扫两遍；横幅缩成 580 宽、不写位置、停 6 秒；该矿连发 3 圈雷达波；地图标牌临时横着展开读数"CO 24ppm / 报警值 24ppm"10 秒。最安静，领导没盯着屏幕时可能注意不到。</p>
+  <div class="grid">
+    <figure><video src="方案3-2D.mp4" poster="方案3-2D-0.9s.png" controls muted loop autoplay playsinline></video><figcaption><b>2D</b>截图是横幅出来后 0.9 秒</figcaption></figure>
+    <figure><video src="方案3-3D.mp4" poster="方案3-3D-0.9s.png" controls muted loop autoplay playsinline></video><figcaption><b>3D</b>三圈雷达波带辉光</figcaption></figure>
+  </div>
+
+  <div class="rec"><b>Claude 的建议：方案 1。</b>
+    <ul>
+      <li>工控画面的通行做法（ISA-101 高性能 HMI）是"刚出事时用动来抓余光，之后只留稳定的红色标记"；屏幕四边的呼吸正好落在余光里，方案 3 去掉了这一层，领导没盯着屏幕时容易错过。</li>
+      <li>方案 2 的聚光在 3D 版里和镜头推近叠在一起，有点重复；2D 版里压暗整张地图 5 秒，别的矿的状态那几秒看不清。</li>
+      <li>方案 1 和已经定下的「深空顶光」「细边色条」是一套语言，几秒后整屏回到冷色，只留地图红点、KPI 红字、右侧红卡三处稳态红色。</li>
+    </ul>
+  </div>
+</div>
+</body>
+</html>
