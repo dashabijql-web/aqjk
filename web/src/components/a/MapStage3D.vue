@@ -54,6 +54,29 @@ const ST = {
 }
 const H_MINE = ST.hMine
 
+// 点、线的效果强度：?fx=2 是"张扬"版，给用户对比（2026-12-08，选定后只留一套）
+const FX = Q.get('fx') === '2'
+  ? {
+      ring: 0.5, // 贴地光圈半径
+      ripple: { alarm: [5, 1.6, 2], fault: [4, 2.4, 2], normal: [2.4, 4, 1] }, // [扩散倍数, 周期秒, 几圈]，和 2D 一样大
+      rippleMax: 0.95, rippleMaxNormal: 0.75,
+      pillar: 1.45, pillarGlow: 3.2, cap: 0.1,
+      flow: { glow: 2.8, width: 2.6, dash: 9 }, // 边界流光
+      head: 3.4, baseA: [0.7, 0.42], // 飞线光头亮度、线身透明度 [报警, 平时]
+      wall: { h: 1.6, alpha: 0.46 },
+      bloom: 0.72,
+    }
+  : {
+      ring: 0.42,
+      ripple: { alarm: [3, 1.6, 2], fault: [2.6, 2.4, 2], normal: [1.9, 4, 1] },
+      rippleMax: 0.7, rippleMaxNormal: 0.5,
+      pillar: 1, pillarGlow: 2.4, cap: 0.07,
+      flow: { glow: 1.9, width: 2, dash: 6 },
+      head: 2.6, baseA: [0.55, 0.32],
+      wall: { h: ST.wall.h, alpha: ST.wall.alpha },
+      bloom: ST.bloom.strength,
+    }
+
 // 世界坐标：1 = 1 个纬度；经度方向乘 ASPECT（和 2D 版一样的线性投影，点位、标牌和 2D 版一一对应）
 const LON0 = 104
 const LAT0 = 36
@@ -193,7 +216,7 @@ function flowLine(r0, h, color, width) {
   if (L < 3) return null
   const n = L > 60 ? 2 : 1 // 大圈两道光、小圈一道
   const period = L / n
-  const dash = Math.min(6, period * 0.18)
+  const dash = Math.min(FX.flow.dash, period * 0.18)
   const g = new LineGeometry()
   g.setPositions(pts.flatMap((v) => [v.x, v.y, v.z]))
   const m = new LineMaterial({ color, linewidth: width * dpr, dashed: true, dashSize: dash, gapSize: period - dash, toneMapped: false, transparent: true, depthWrite: false, ...FRONT })
@@ -259,12 +282,12 @@ function buildProvinces(full, relief) {
   line(geo.outline, 0.02, hdr('#22e4ff', ST.outline), 1.2)
   line(geo.mineOutline, ST.hMine + 0.015, hdr('#8eefff', ST.mineOutline), 1.4)
   for (const r of geo.mineOutline) {
-    const f = flowLine(r, ST.hMine + 0.03, hdr('#bff4ff', 1.9), 2)
+    const f = flowLine(r, ST.hMine + 0.03, hdr('#bff4ff', FX.flow.glow), FX.flow.width)
     if (f) scene.add(f)
   }
 
   // 沿有矿省份外轮廓的矮光墙
-  scene.add(wall(geo.mineOutline, ST.hMine, ST.hMine + ST.wall.h, ST.wall))
+  scene.add(wall(geo.mineOutline, ST.hMine, ST.hMine + FX.wall.h, { color: ST.wall.color, alpha: FX.wall.alpha }))
 
   // 地图外面的地面：一层很淡的地形，四边淡出
   const groundCanvas = document.createElement('canvas')
@@ -309,7 +332,7 @@ function flatRing(r0, r1, color, opacity) {
   return m
 }
 // 一圈圈往外扩的光圈（扩得不大、越扩越淡：陕甘一带几个矿挨得近，扩大了会叠成一片）
-function ripple(pos, color, { scale, period, number = 1, r = 0.42, max = 0.7 }) {
+function ripple(pos, color, { scale, period, number = 1, r = FX.ring, max = FX.rippleMax }) {
   for (let k = 0; k < number; k++) {
     const m = flatRing(r * 0.88, r, color, 1)
     m.position.copy(pos)
@@ -347,27 +370,30 @@ function buildDynamic() {
     dot.position.copy(base).add(new THREE.Vector3(0, 0.08, 0))
     dyn.add(dot)
     // 细光柱：高度表示测点多少；顶上一颗小光点
-    const h = (1.2 + (m.sensors / maxSensors) * 2.4) * ST.pillar
+    const h = (1.2 + (m.sensors / maxSensors) * 2.4) * ST.pillar * FX.pillar
     const pillar = new THREE.Mesh(
       new THREE.CylinderGeometry(0.045, 0.045, h, 12, 1, true),
-      new THREE.ShaderMaterial({ uniforms: { uColor: { value: hdr(c, 2.4) } }, vertexShader: PILLAR_VS, fragmentShader: PILLAR_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
+      new THREE.ShaderMaterial({ uniforms: { uColor: { value: hdr(c, FX.pillarGlow) } }, vertexShader: PILLAR_VS, fragmentShader: PILLAR_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
     )
     pillar.position.copy(base).add(new THREE.Vector3(0, h / 2, 0))
     dyn.add(pillar)
     if (s !== 'offline') {
-      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 8), new THREE.MeshBasicMaterial({ color: hdr(c, 2.2), toneMapped: false, transparent: true, opacity: 0.85 }))
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(FX.cap, 12, 8), new THREE.MeshBasicMaterial({ color: hdr(c, 2.2), toneMapped: false, transparent: true, opacity: 0.85 }))
       cap.position.copy(base).add(new THREE.Vector3(0, h * 0.72, 0)) // 光柱上面已经淡得看不见了，光点放在还看得清的位置
       dyn.add(cap)
     }
     // 贴地光圈：一个淡色圆面 + 一圈亮边；平时慢慢扩散，报警、故障扩得快、两圈
-    const disc = new THREE.Mesh(new THREE.CircleGeometry(0.4, 48), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.16, depthWrite: false }))
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(FX.ring * 0.95, 48), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.16, depthWrite: false }))
     disc.rotation.x = -Math.PI / 2
     disc.position.copy(base)
     dyn.add(disc)
-    const ring = flatRing(0.37, 0.42, hdr(c, 1.3), 0.9)
+    const ring = flatRing(FX.ring * 0.88, FX.ring, hdr(c, 1.3), 0.9)
     ring.position.copy(base)
     dyn.add(ring)
-    if (s !== 'offline') ripple(base, hdr(c, 1.2), s === 'alarm' ? { scale: 3, period: 1.6, number: 2 } : s === 'fault' ? { scale: 2.6, period: 2.4, number: 2 } : { scale: 1.9, period: 4, max: 0.5 })
+    if (s !== 'offline') {
+      const [scale, period, number] = FX.ripple[hot ? s : 'normal']
+      ripple(base, hdr(c, 1.2), { scale, period, number, max: hot ? FX.rippleMax : FX.rippleMaxNormal })
+    }
     // 飞线：各矿 → 集团调度中心（离线的不画），有报警的那条变红
     if (s !== 'offline') {
       const a = base.clone()
@@ -376,8 +402,8 @@ function buildDynamic() {
       const mat = new THREE.ShaderMaterial({
         uniforms: {
           uBase: { value: new THREE.Color(s === 'alarm' ? STATUS.alarm.color : STATUS.normal.color) },
-          uHead: { value: hdr(s === 'alarm' ? '#ffb3bd' : ICE, 2.6) },
-          uBaseA: { value: s === 'alarm' ? 0.55 : 0.32 },
+          uHead: { value: hdr(s === 'alarm' ? '#ffb3bd' : ICE, FX.head) },
+          uBaseA: { value: s === 'alarm' ? FX.baseA[0] : FX.baseA[1] },
           uTime: { value: 0 },
           uPhase: { value: (cfg.lon * 0.37) % 1 },
         },
@@ -528,7 +554,7 @@ onMounted(async () => {
         gl_FragColor = clamp(c, 0.0, 60000.0);
       }`,
   }))
-  const bloom = new UnrealBloomPass(new THREE.Vector2(W, H), ST.bloom.strength, ST.bloom.radius, 1) // 阈值 1：只有颜色超过 1 的发光体才泛光
+  const bloom = new UnrealBloomPass(new THREE.Vector2(W, H), FX.bloom, ST.bloom.radius, 1) // 阈值 1：只有颜色超过 1 的发光体才泛光
   // 门槛保持默认（0.01，亮度过 1 就出光）。12-08 曾改成 0.4 的软过渡想治海岸线"眨眼"，结果没用，
   // 反而让海岸线（1.05）的光晕几乎没了、有矿省份外轮廓（1.3）弱了两成，已改回
   composer.addPass(bloom)
