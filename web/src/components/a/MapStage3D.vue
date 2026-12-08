@@ -16,6 +16,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'
 import { Line2 } from 'three/addons/lines/Line2.js'
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js'
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js'
@@ -39,47 +40,18 @@ const el = ref(null)
 const anchors = ref(null)
 const scale = inject('screenScale', { value: 1 })
 
-// ---------- 三种视觉方向（⑤d，?3d=1/2/3 切换，用户选定后只留一种） ----------
-// 起点是 Gemini 第三轮评审给的参数（docs/布局评审-Gemini-第三轮.md 第三部分），按截图调过。
-// 高度单位：1 = 1 个纬度（中国东西宽约 51）。
-const STYLES = {
-  // 1 深空浮雕：有矿的省份高出一截（"聚光"变成台阶），沿有矿省份外轮廓立一圈矮光墙
-  1: {
-    cam: { fov: 34, pitch: 46, yaw: -4 },
-    hOther: 1.0, hMine: 1.9,
-    sides: { mine: ['#06203f', '#2a8fd6'], other: ['#030e1f', '#113c69'] },
-    outline: 1.05, mineOutline: 1.3,
-    wall: { on: 'mine', h: 1.1, alpha: 0.3, color: '#3fd8ff', scan: 0 },
-    ground: 1, pillar: 1,
-    bloom: { strength: 0.5, radius: 0.45 },
-  },
-  // 2 冰晶厚墙：全国统一的厚台、亮青侧壁，国界外一圈高光墙带慢慢往上走的扫光，光柱更高
-  2: {
-    cam: { fov: 38, pitch: 38, yaw: 0 },
-    hOther: 2.3, hMine: 2.3,
-    sides: { mine: ['#0a3563', [0.42, 1.05, 1.25]], other: ['#071f3d', [0.22, 0.62, 0.86]] }, // 顶边超过 1：侧壁上沿泛光
-    outline: 1.25, mineOutline: 1.35,
-    wall: { on: 'all', h: 3.2, alpha: 0.26, color: '#5fe4ff', scan: 0.12 },
-    ground: 0.45, pillar: 1.7,
-    bloom: { strength: 0.62, radius: 0.55 },
-  },
-  // 3 暗域微光：俯视更高、厚度更薄、整体压暗；不立光墙，辉光最弱；顶面上每隔几秒斜着扫过一道很淡的光。
-  // （Gemini 原来的设想是受光材质打出真实山脉明暗。试过拿地形图当凹凸贴图，只多了一层细碎噪点——那张图是"照过光的明暗"，
-  //   不是高程。要真山脉得另下高程数据，2026-12-08 先不做，留作以后的选项）
-  3: {
-    cam: { fov: 30, pitch: 54, yaw: 0 },
-    hOther: 0.7, hMine: 1.15,
-    sides: { mine: ['#061a33', '#1b5d92'], other: ['#030c1b', '#0c2c4f'] },
-    outline: 1.0, mineOutline: 1.15,
-    wall: null,
-    ground: 0.8, pillar: 0.85,
-    tint: '#b9c9da', // 顶面整体压暗一点
-    sweep: { color: [0.045, 0.13, 0.22], every: 9, width: 1.1 }, // 扫光：颜色、几秒一趟、光带宽度（世界单位）
-    bloom: { strength: 0.32, radius: 0.4 },
-  },
+// ---------- 视觉参数（⑤d：三种方向对比后用户选了 1「深空浮雕」，并按 Claude 的建议从 2「冰晶厚墙」借了厚度，2026-12-08） ----------
+// 起点是 Gemini 第三轮评审给的参数（docs/布局评审-Gemini-第三轮.md 第三部分），按截图调过；另外两种的截图在 docs/3D方向/。
+// 高度单位：1 = 1 个纬度（中国东西宽约 51）。有矿的 5 个省高出一截（"聚光"变成台阶），沿有矿省份外轮廓立一圈矮光墙
+const ST = {
+  cam: { fov: 34, pitch: 46, yaw: -4 },
+  hOther: 1.4, hMine: 2.5,
+  sides: { mine: ['#06203f', [0.2, 0.62, 0.95]], other: ['#030e1f', '#164a80'] }, // 有矿省份侧壁上沿亮一点（借方案 2）
+  outline: 1.05, mineOutline: 1.3,
+  wall: { h: 1.1, alpha: 0.3, color: '#3fd8ff' },
+  ground: 1, pillar: 1,
+  bloom: { strength: 0.5, radius: 0.45 },
 }
-const STYLE_NO = [1, 2, 3].includes(Number(Q.get('3d'))) ? Number(Q.get('3d')) : 1
-const ST = STYLES[STYLE_NO]
 const H_MINE = ST.hMine
 
 // 世界坐标：1 = 1 个纬度；经度方向乘 ASPECT（和 2D 版一样的线性投影，点位、标牌和 2D 版一一对应）
@@ -157,43 +129,34 @@ function mapToRelief(tex) {
   return tex
 }
 
-// ---------- 扫光（方案 3）：一道斜光带从西北往东南慢慢扫过顶面 ----------
-function addSweep(mat, { color, every, width }) {
-  const u = { uTime: { value: 0 }, uSweep: { value: new THREE.Vector3(...color) } }
-  mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, u)
-    sh.vertexShader = sh.vertexShader
-      .replace('void main() {', 'varying vec3 vWorldPos;\nvoid main() {')
-      .replace('#include <project_vertex>', '#include <project_vertex>\n  vWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;')
-    sh.fragmentShader = sh.fragmentShader
-      .replace('void main() {', `uniform float uTime; uniform vec3 uSweep; varying vec3 vWorldPos;\nvoid main() {`)
-      .replace('#include <opaque_fragment>', `
-  float sweepS = dot(vWorldPos.xz, normalize(vec2(1.0, 0.55)));          // 沿西北→东南方向的位置
-  float sweepC = mod(uTime / ${every.toFixed(1)}, 1.0) * 80.0 - 40.0;    // 光带中心，每 ${every} 秒扫过一趟
-  outgoingLight += uSweep * exp(-pow((sweepS - sweepC) / ${width.toFixed(1)}, 2.0));
-#include <opaque_fragment>`)
+// 折线去掉前后重复的点：长度为 0 的线段，粗线着色器算方向时会得到"非数字"（NaN），
+// 经辉光扩散成一闪一闪的大黑块（2026-12-08 用户发现，录屏逐帧查到；Mac 显卡上才明显）
+function dedupe(ring) {
+  const out = []
+  for (const p of ring) {
+    const q = out[out.length - 1]
+    if (!q || Math.abs(p[0] - q[0]) > 1e-5 || Math.abs(p[1] - q[1]) > 1e-5) out.push(p)
   }
-  animStatic.push((t) => { u.uTime.value = t })
+  return out
 }
 
 // ---------- 光墙、边界流光 ----------
 const WALL_VS = `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`
 const WALL_FS = `
-uniform vec3 uColor; uniform float uAlpha; uniform float uTime; uniform float uScan;
+uniform vec3 uColor; uniform float uAlpha;
 varying vec2 vUv;
 void main() {
-  float a = pow(1.0 - vUv.y, 1.8) * uAlpha;                 // 下亮上淡
-  float s = 0.0;
-  if (uScan > 0.0) s = smoothstep(0.1, 0.0, abs(vUv.y - fract(uTime * uScan))) * 0.55 * (1.0 - vUv.y); // 一道亮带慢慢往上走
-  gl_FragColor = vec4(uColor * (a + s), a + s * 0.6);
+  float a = pow(clamp(1.0 - vUv.y, 0.0, 1.0), 1.8) * uAlpha; // 下亮上淡（底数夹到 0 以上，见 PILLAR_FS 的说明）
+  gl_FragColor = vec4(uColor * a, a);
 }`
 // 沿着一组折线立一圈竖墙：uv.x = 走过的距离，uv.y = 0 底 / 1 顶
-function wall(rings, h0, h1, { color, alpha, scan }) {
+function wall(rings, h0, h1, { color, alpha }) {
   const pos = []
   const uv = []
   const idx = []
   let base = 0
-  for (const r of rings) {
+  for (const r0 of rings) {
+    const r = dedupe(r0)
     if (r.length < 2) continue
     let d = 0
     let prev = null
@@ -212,17 +175,18 @@ function wall(rings, h0, h1, { color, alpha, scan }) {
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
   g.setIndex(idx)
   const m = new THREE.ShaderMaterial({
-    uniforms: { uColor: { value: hdr(color, 1.6) }, uAlpha: { value: alpha }, uTime: { value: 0 }, uScan: { value: scan } },
+    uniforms: { uColor: { value: hdr(color, 1.6) }, uAlpha: { value: alpha } },
     vertexShader: WALL_VS, fragmentShader: WALL_FS,
     transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, ...FRONT,
   })
-  if (scan) animStatic.push((t) => { m.uniforms.uTime.value = t })
   return new THREE.Mesh(g, m)
 }
 
 // 边界流光：粗线的虚线功能改成"一段光沿线走、尾巴渐隐"（和 2D 版一样每秒约 2.5 个单位，大圈一圈约 1 分钟）
 const DASH_LINE = 'if ( mod( vLineDistance + dashOffset, dashSize + gapSize ) > dashSize ) discard; // todo - FIX'
-function flowLine(r, h, color, width) {
+function flowLine(r0, h, color, width) {
+  const r = dedupe(r0)
+  if (r.length < 2) return null
   const pts = r.map(([lon, lat]) => toWorld(lon, lat, h))
   let L = 0
   for (let i = 1; i < pts.length; i++) L += pts[i].distanceTo(pts[i - 1])
@@ -234,7 +198,7 @@ function flowLine(r, h, color, width) {
   g.setPositions(pts.flatMap((v) => [v.x, v.y, v.z]))
   const m = new LineMaterial({ color, linewidth: width * dpr, dashed: true, dashSize: dash, gapSize: period - dash, toneMapped: false, transparent: true, depthWrite: false, ...FRONT })
   m.onBeforeCompile = (sh) => {
-    sh.fragmentShader = sh.fragmentShader.replace(DASH_LINE, 'float dashF = mod( vLineDistance + dashOffset, dashSize + gapSize ); if ( dashF > dashSize ) discard; alpha *= pow( dashF / dashSize, 1.8 );')
+    sh.fragmentShader = sh.fragmentShader.replace(DASH_LINE, 'float dashF = mod( vLineDistance + dashOffset, dashSize + gapSize ); if ( dashF > dashSize ) discard; alpha *= pow( clamp( dashF / dashSize, 0.0, 1.0 ), 1.8 );')
   }
   const line = new Line2(g, m)
   line.computeLineDistances()
@@ -258,8 +222,7 @@ function buildProvinces(full, relief) {
   const topTex = mapToRelief(new THREE.CanvasTexture(topCanvas))
   topTex.colorSpace = THREE.SRGBColorSpace
   topTex.anisotropy = renderer.capabilities.getMaxAnisotropy()
-  const capMat = new THREE.MeshBasicMaterial({ map: topTex, color: ST.tint || '#ffffff' })
-  if (ST.sweep) addSweep(capMat, ST.sweep)
+  const capMat = new THREE.MeshBasicMaterial({ map: topTex })
   const sideMine = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false })
   const sideOther = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false })
 
@@ -285,7 +248,8 @@ function buildProvinces(full, relief) {
 
   // 国界、海岸线贴着地面一圈微光；有矿省份的外轮廓沿顶边一圈亮线 + 流光
   const line = (rings, h, color, width) => {
-    for (const r of rings) {
+    for (const r0 of rings) {
+      const r = dedupe(r0)
       if (r.length < 2) continue
       const g = new LineGeometry()
       g.setPositions(r.flatMap(([lon, lat]) => { const v = toWorld(lon, lat, h); return [v.x, v.y, v.z] }))
@@ -299,11 +263,8 @@ function buildProvinces(full, relief) {
     if (f) scene.add(f)
   }
 
-  // 光墙
-  if (ST.wall) {
-    const w = ST.wall
-    scene.add(w.on === 'mine' ? wall(geo.mineOutline, ST.hMine, ST.hMine + w.h, w) : wall(geo.outline, 0, w.h, w))
-  }
+  // 沿有矿省份外轮廓的矮光墙
+  scene.add(wall(geo.mineOutline, ST.hMine, ST.hMine + ST.wall.h, ST.wall))
 
   // 地图外面的地面：一层很淡的地形，四边淡出
   const groundCanvas = document.createElement('canvas')
@@ -324,7 +285,8 @@ function buildProvinces(full, relief) {
 
 // ---------- 矿点、光柱、贴地光圈、飞线、巡视圈、调度中心 ----------
 const PILLAR_VS = `varying float vY; void main() { vY = uv.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`
-const PILLAR_FS = `uniform vec3 uColor; varying float vY; void main() { float a = pow(1.0 - vY, 1.6); gl_FragColor = vec4(uColor * a, a); }`
+// pow 的底数一律先夹到 0 以上：插值出来的纹理坐标在边上会略超过 1，负数的乘方在 Mac 显卡上是 NaN
+const PILLAR_FS = `uniform vec3 uColor; varying float vY; void main() { float a = pow(clamp(1.0 - vY, 0.0, 1.0), 1.6); gl_FragColor = vec4(uColor * a, a); }`
 const FLOW_VS = `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`
 const FLOW_FS = `
 uniform vec3 uBase; uniform vec3 uHead; uniform float uTime; uniform float uPhase; uniform float uBaseA;
@@ -332,7 +294,7 @@ varying vec2 vUv;
 void main() {
   float p = fract(uTime * 0.2 + uPhase);      // 光点走到哪了（5 秒走一趟，和 2D 一样）
   float d = p - vUv.x;                          // 在光点后面多远
-  float head = d >= 0.0 && d < 0.22 ? pow(1.0 - d / 0.22, 2.2) : 0.0;
+  float head = d >= 0.0 && d < 0.22 ? pow(clamp(1.0 - d / 0.22, 0.0, 1.0), 2.2) : 0.0;
   // 两头淡出：十几条线都汇到调度中心，不淡出的话那里叠成一大团白光
   float ends = smoothstep(0.0, 0.05, vUv.x) * (1.0 - smoothstep(0.86, 1.0, vUv.x));
   gl_FragColor = vec4((uBase * uBaseA + uHead * head) * ends, (uBaseA + head) * ends);
@@ -554,6 +516,18 @@ onMounted(async () => {
   composer.setPixelRatio(dpr)
   composer.setSize(W, H)
   composer.addPass(new RenderPass(scene, camera))
+  // 双保险：辉光之前把"非数字"（NaN）、无穷大清成 0，再限在半精度能表示的范围内。2026-12-08 查到的黑块闪烁，根子是
+  // 着色器里负数的乘方（见 PILLAR_FS），已经修掉；这一道是防以后哪个着色器又算出 NaN，被辉光扩散成一闪一闪的大黑块
+  composer.addPass(new ShaderPass({
+    uniforms: { tDiffuse: { value: null } },
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vUv;
+      void main() {
+        vec4 c = texture2D(tDiffuse, vUv);
+        if (any(isnan(c)) || any(isinf(c))) c = vec4(0.0, 0.0, 0.0, 1.0);
+        gl_FragColor = clamp(c, 0.0, 60000.0);
+      }`,
+  }))
   const bloom = new UnrealBloomPass(new THREE.Vector2(W, H), ST.bloom.strength, ST.bloom.radius, 1) // 阈值 1：只有颜色超过 1 的发光体才泛光
   // 门槛做成软过渡（亮度 1.0～1.4 之间渐渐出光）。默认 0.01 几乎是一刀切：亮度刚过 1 的细线（比如海岸线）
   // 镜头一漂、覆盖的像素一变，光晕就忽有忽无，看着像在眨（2026-12-08 查闪烁时发现）
