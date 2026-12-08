@@ -26,7 +26,9 @@ import MapTags from './MapTags.vue'
 import ScsInset from './ScsInset.vue'
 import MapLegend from './MapLegend.vue'
 
-const STILL = new URLSearchParams(location.search).has('still') // 截图用：画面停在固定的一帧
+const Q = new URLSearchParams(location.search)
+const STILL = Q.has('still') // 截图用：不推近、不漂移，画面停在固定的一帧
+const AT = Q.has('at') ? Number(Q.get('at')) : null // 截图用：配合 ?still=1，画出开场后第几秒的样子（看推近、漂移）
 
 const props = defineProps({
   mines: { type: Array, required: true },
@@ -37,23 +39,67 @@ const el = ref(null)
 const anchors = ref(null)
 const scale = inject('screenScale', { value: 1 })
 
-// ---------- 参数（⑤b 原型：一个固定镜头；⑤d 再做三种方向） ----------
+// ---------- 三种视觉方向（⑤d，?3d=1/2/3 切换，用户选定后只留一种） ----------
+// 起点是 Gemini 第三轮评审给的参数（docs/布局评审-Gemini-第三轮.md 第三部分），按截图调过。
+// 高度单位：1 = 1 个纬度（中国东西宽约 51）。
+const STYLES = {
+  // 1 深空浮雕：有矿的省份高出一截（"聚光"变成台阶），沿有矿省份外轮廓立一圈矮光墙
+  1: {
+    cam: { fov: 34, pitch: 46, yaw: -4 },
+    hOther: 1.0, hMine: 1.9,
+    sides: { mine: ['#06203f', '#2a8fd6'], other: ['#030e1f', '#113c69'] },
+    outline: 1.05, mineOutline: 1.3,
+    wall: { on: 'mine', h: 1.1, alpha: 0.3, color: '#3fd8ff', scan: 0 },
+    ground: 1, pillar: 1,
+    bloom: { strength: 0.5, radius: 0.45 },
+  },
+  // 2 冰晶厚墙：全国统一的厚台、亮青侧壁，国界外一圈高光墙带慢慢往上走的扫光，光柱更高
+  2: {
+    cam: { fov: 38, pitch: 38, yaw: 0 },
+    hOther: 2.3, hMine: 2.3,
+    sides: { mine: ['#0a3563', [0.42, 1.05, 1.25]], other: ['#071f3d', [0.22, 0.62, 0.86]] }, // 顶边超过 1：侧壁上沿泛光
+    outline: 1.25, mineOutline: 1.35,
+    wall: { on: 'all', h: 3.2, alpha: 0.26, color: '#5fe4ff', scan: 0.12 },
+    ground: 0.45, pillar: 1.7,
+    bloom: { strength: 0.62, radius: 0.55 },
+  },
+  // 3 暗域微光：俯视更高、厚度更薄、整体压暗；不立光墙，辉光最弱；顶面上每隔几秒斜着扫过一道很淡的光。
+  // （Gemini 原来的设想是受光材质打出真实山脉明暗。试过拿地形图当凹凸贴图，只多了一层细碎噪点——那张图是"照过光的明暗"，
+  //   不是高程。要真山脉得另下高程数据，2026-12-08 先不做，留作以后的选项）
+  3: {
+    cam: { fov: 30, pitch: 54, yaw: 0 },
+    hOther: 0.7, hMine: 1.15,
+    sides: { mine: ['#061a33', '#1b5d92'], other: ['#030c1b', '#0c2c4f'] },
+    outline: 1.0, mineOutline: 1.15,
+    wall: null,
+    ground: 0.8, pillar: 0.85,
+    tint: '#b9c9da', // 顶面整体压暗一点
+    sweep: { color: [0.045, 0.13, 0.22], every: 9, width: 1.1 }, // 扫光：颜色、几秒一趟、光带宽度（世界单位）
+    bloom: { strength: 0.32, radius: 0.4 },
+  },
+}
+const STYLE_NO = [1, 2, 3].includes(Number(Q.get('3d'))) ? Number(Q.get('3d')) : 1
+const ST = STYLES[STYLE_NO]
+const H_MINE = ST.hMine
+
 // 世界坐标：1 = 1 个纬度；经度方向乘 ASPECT（和 2D 版一样的线性投影，点位、标牌和 2D 版一一对应）
 const LON0 = 104
 const LAT0 = 36
-const H_OTHER = 1.0 // 没矿的省份挤出高度
-const H_MINE = 1.9 // 有矿的省份高一截（"聚光"在 3D 里的台阶）
-const CAM = { fov: 34, pitch: 44, yaw: 0, dist: 64, target: [104, 35.6] } // 俯仰角、偏航角（度）、离目标点的距离
-const BLOOM = { strength: 0.5, radius: 0.45, threshold: 1 } // 只有颜色超过 1 的发光体才泛光
 const ICE = '#dff9ff'
+// 地图在屏幕上的位置和大小，和 2D 版差不多（中心、宽、高，单位像素）
+const FRAME = { cx: 960, cy: 588, w: 1060, h: 720 }
+const INTRO = 3.2 // 开场推近几秒
 
 const toWorld = (lon, lat, h = 0) => new THREE.Vector3((lon - LON0) * ASPECT, h, -(lat - LAT0))
 const hdr = (hex, k) => new THREE.Color(hex).multiplyScalar(k) // 乘到超过 1，辉光才会挑中它
+const color3 = (c) => (Array.isArray(c) ? new THREE.Color(c[0], c[1], c[2]) : new THREE.Color(c))
 const deg = (d) => (d * Math.PI) / 180
 
 let renderer, composer, scene, camera, raf, dpr, W, H
+let view = null // 镜头最终位置：{ yaw, pitch, dist, target }
 let dyn = null // 随数据变的东西（矿点、光柱、飞线、巡视圈），数据一变整组重建
-let anim = [] // 每帧要更新的：(t) => void
+let anim = [] // 随数据变的动画：(t) => void
+let animStatic = [] // 不随数据变的动画（边界流光、光墙扫光）
 let flowMats = []
 
 // ---------- 省份：按真实轮廓挤出 ----------
@@ -83,12 +129,12 @@ function shapesOf(feature) {
   return out
 }
 
-// 侧壁：从下到上的渐变（顶点色）
-function paintSides(geom, h, bottom, top) {
+// 侧壁：从下到上的渐变（顶点色，可以超过 1 让上沿泛光）
+function paintSides(geom, h, [bottom, top]) {
   const pos = geom.attributes.position
   const col = new Float32Array(pos.count * 3)
-  const c0 = new THREE.Color(bottom)
-  const c1 = new THREE.Color(top)
+  const c0 = color3(bottom)
+  const c1 = color3(top)
   const c = new THREE.Color()
   for (let i = 0; i < pos.count; i++) {
     c.copy(c0).lerp(c1, Math.pow(pos.getZ(i) / h, 1.4))
@@ -97,39 +143,131 @@ function paintSides(geom, h, bottom, top) {
   geom.setAttribute('color', new THREE.BufferAttribute(col, 3))
 }
 
+// 晕渲图范围内的经纬度 → 挤出体顶面的贴图坐标（顶面 UV 就是形状平面坐标 x、y）
+function mapToRelief(tex) {
+  const lonSpan = RELIEF.lon1 - RELIEF.lon0
+  const latSpan = RELIEF.lat0 - RELIEF.lat1
+  tex.repeat.set(1 / (lonSpan * ASPECT), 1 / latSpan)
+  tex.offset.set((LON0 - RELIEF.lon0) / lonSpan, (LAT0 - RELIEF.lat1) / latSpan)
+  return tex
+}
+
+// ---------- 扫光（方案 3）：一道斜光带从西北往东南慢慢扫过顶面 ----------
+function addSweep(mat, { color, every, width }) {
+  const u = { uTime: { value: 0 }, uSweep: { value: new THREE.Vector3(...color) } }
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, u)
+    sh.vertexShader = sh.vertexShader
+      .replace('void main() {', 'varying vec3 vWorldPos;\nvoid main() {')
+      .replace('#include <project_vertex>', '#include <project_vertex>\n  vWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;')
+    sh.fragmentShader = sh.fragmentShader
+      .replace('void main() {', `uniform float uTime; uniform vec3 uSweep; varying vec3 vWorldPos;\nvoid main() {`)
+      .replace('#include <opaque_fragment>', `
+  float sweepS = dot(vWorldPos.xz, normalize(vec2(1.0, 0.55)));          // 沿西北→东南方向的位置
+  float sweepC = mod(uTime / ${every.toFixed(1)}, 1.0) * 80.0 - 40.0;    // 光带中心，每 ${every} 秒扫过一趟
+  outgoingLight += uSweep * exp(-pow((sweepS - sweepC) / ${width.toFixed(1)}, 2.0));
+#include <opaque_fragment>`)
+  }
+  animStatic.push((t) => { u.uTime.value = t })
+}
+
+// ---------- 光墙、边界流光 ----------
+const WALL_VS = `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`
+const WALL_FS = `
+uniform vec3 uColor; uniform float uAlpha; uniform float uTime; uniform float uScan;
+varying vec2 vUv;
+void main() {
+  float a = pow(1.0 - vUv.y, 1.8) * uAlpha;                 // 下亮上淡
+  float s = 0.0;
+  if (uScan > 0.0) s = smoothstep(0.1, 0.0, abs(vUv.y - fract(uTime * uScan))) * 0.55 * (1.0 - vUv.y); // 一道亮带慢慢往上走
+  gl_FragColor = vec4(uColor * (a + s), a + s * 0.6);
+}`
+// 沿着一组折线立一圈竖墙：uv.x = 走过的距离，uv.y = 0 底 / 1 顶
+function wall(rings, h0, h1, { color, alpha, scan }) {
+  const pos = []
+  const uv = []
+  const idx = []
+  let base = 0
+  for (const r of rings) {
+    if (r.length < 2) continue
+    let d = 0
+    let prev = null
+    r.forEach(([lon, lat], i) => {
+      const p = toWorld(lon, lat, 0)
+      if (prev) d += p.distanceTo(prev)
+      prev = p
+      pos.push(p.x, h0, p.z, p.x, h1, p.z)
+      uv.push(d, 0, d, 1)
+      if (i) { const a = base + (i - 1) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2) }
+    })
+    base += r.length * 2
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
+  g.setIndex(idx)
+  const m = new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: hdr(color, 1.6) }, uAlpha: { value: alpha }, uTime: { value: 0 }, uScan: { value: scan } },
+    vertexShader: WALL_VS, fragmentShader: WALL_FS,
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+  })
+  if (scan) animStatic.push((t) => { m.uniforms.uTime.value = t })
+  return new THREE.Mesh(g, m)
+}
+
+// 边界流光：粗线的虚线功能改成"一段光沿线走、尾巴渐隐"（和 2D 版一样每秒约 2.5 个单位，大圈一圈约 1 分钟）
+const DASH_LINE = 'if ( mod( vLineDistance + dashOffset, dashSize + gapSize ) > dashSize ) discard; // todo - FIX'
+function flowLine(r, h, color, width) {
+  const pts = r.map(([lon, lat]) => toWorld(lon, lat, h))
+  let L = 0
+  for (let i = 1; i < pts.length; i++) L += pts[i].distanceTo(pts[i - 1])
+  if (L < 3) return null
+  const n = L > 60 ? 2 : 1 // 大圈两道光、小圈一道
+  const period = L / n
+  const dash = Math.min(6, period * 0.18)
+  const g = new LineGeometry()
+  g.setPositions(pts.flatMap((v) => [v.x, v.y, v.z]))
+  const m = new LineMaterial({ color, linewidth: width * dpr, dashed: true, dashSize: dash, gapSize: period - dash, toneMapped: false, transparent: true, depthWrite: false })
+  m.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace(DASH_LINE, 'float dashF = mod( vLineDistance + dashOffset, dashSize + gapSize ); if ( dashF > dashSize ) discard; alpha *= pow( dashF / dashSize, 1.8 );')
+  }
+  const line = new Line2(g, m)
+  line.computeLineDistances()
+  const phase = L * 0.37
+  animStatic.push((t) => { m.dashOffset = -(t * 2.5 + phase) })
+  return line
+}
+
 function buildProvinces(full, relief) {
   const geoMain = mainGeo(full)
   const geo = prepareGeo(geoMain, MINE_PROVINCES)
-
-  // 顶面贴图：和 2D 版同一个画法（晕渲 + 聚光 + 省界 + 发光外轮廓），按经纬度画成一张图
   const lonSpan = RELIEF.lon1 - RELIEF.lon0
   const latSpan = RELIEF.lat0 - RELIEF.lat1
+
+  // 顶面贴图：和 2D 版同一个画法（晕渲 + 聚光 + 省界 + 发光外轮廓），按经纬度画成一张图
   const TW = 1400
   const TH = Math.round((TW * latSpan) / (lonSpan * ASPECT))
   const tproj = ([lon, lat]) => [((lon - RELIEF.lon0) / lonSpan) * TW, ((RELIEF.lat0 - lat) / latSpan) * TH]
   const topCanvas = document.createElement('canvas')
   drawBase(topCanvas, { geo, relief, proj: tproj, W: TW, H: TH, dpr: 2, flat: true })
-  const topTex = new THREE.CanvasTexture(topCanvas)
+  const topTex = mapToRelief(new THREE.CanvasTexture(topCanvas))
   topTex.colorSpace = THREE.SRGBColorSpace
   topTex.anisotropy = renderer.capabilities.getMaxAnisotropy()
-  // 挤出体顶面的 UV 就是形状平面坐标 (x, y)，换算成晕渲图的经纬度位置
-  topTex.repeat.set(1 / (lonSpan * ASPECT), 1 / latSpan)
-  topTex.offset.set((LON0 - RELIEF.lon0) / lonSpan, (LAT0 - RELIEF.lat1) / latSpan)
-  const capMat = new THREE.MeshBasicMaterial({ map: topTex })
-  const sideMine = new THREE.MeshBasicMaterial({ vertexColors: true })
-  const sideOther = new THREE.MeshBasicMaterial({ vertexColors: true })
+  const capMat = new THREE.MeshBasicMaterial({ map: topTex, color: ST.tint || '#ffffff' })
+  if (ST.sweep) addSweep(capMat, ST.sweep)
+  const sideMine = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false })
+  const sideOther = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false })
 
   const group = new THREE.Group()
   group.rotation.x = -Math.PI / 2 // 形状画在 xy 平面、往 z 挤出；转过来后 z 朝上、北在远处
   for (const f of geoMain.features) {
-    const code = String(f.properties.adcode)
-    if (code === '100000_JD') continue
+    if (String(f.properties.adcode) === '100000_JD') continue
     const mine = MINE_PROVINCES.includes(f.properties.name)
-    const h = mine ? H_MINE : H_OTHER
+    const h = mine ? ST.hMine : ST.hOther
     const shapes = shapesOf(f)
     if (!shapes.length) continue
     const geom = new THREE.ExtrudeGeometry(shapes, { depth: h, bevelEnabled: false, curveSegments: 1 })
-    paintSides(geom, h, mine ? '#06203f' : '#030e1f', mine ? '#2a8fd6' : '#113c69')
+    paintSides(geom, h, mine ? ST.sides.mine : ST.sides.other)
     group.add(new THREE.Mesh(geom, [capMat, mine ? sideMine : sideOther]))
   }
   // 九段线（主图里只有台湾以东几小段）：薄薄一层亮色
@@ -140,7 +278,7 @@ function buildProvinces(full, relief) {
   }
   scene.add(group)
 
-  // 底边青光：国界、海岸线贴着地面一圈；有矿省份的外轮廓沿顶边一圈亮线
+  // 国界、海岸线贴着地面一圈微光；有矿省份的外轮廓沿顶边一圈亮线 + 流光
   const line = (rings, h, color, width) => {
     for (const r of rings) {
       if (r.length < 2) continue
@@ -149,8 +287,18 @@ function buildProvinces(full, relief) {
       scene.add(new Line2(g, new LineMaterial({ color, linewidth: width * dpr, toneMapped: false })))
     }
   }
-  line(geo.outline, 0.02, hdr('#22e4ff', 1.05), 1.2) // 全国一圈只微微发光（光集中在有矿的一条带上，延续"聚光"）
-  line(geo.mineOutline, H_MINE + 0.015, hdr('#8eefff', 1.3), 1.4)
+  line(geo.outline, 0.02, hdr('#22e4ff', ST.outline), 1.2)
+  line(geo.mineOutline, ST.hMine + 0.015, hdr('#8eefff', ST.mineOutline), 1.4)
+  for (const r of geo.mineOutline) {
+    const f = flowLine(r, ST.hMine + 0.03, hdr('#bff4ff', 1.9), 2)
+    if (f) scene.add(f)
+  }
+
+  // 光墙
+  if (ST.wall) {
+    const w = ST.wall
+    scene.add(w.on === 'mine' ? wall(geo.mineOutline, ST.hMine, ST.hMine + w.h, w) : wall(geo.outline, 0, w.h, w))
+  }
 
   // 地图外面的地面：一层很淡的地形，四边淡出
   const groundCanvas = document.createElement('canvas')
@@ -159,12 +307,14 @@ function buildProvinces(full, relief) {
   groundTex.colorSpace = THREE.SRGBColorSpace
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(lonSpan * ASPECT, latSpan),
-    new THREE.MeshBasicMaterial({ map: groundTex, transparent: true, depthWrite: false }),
+    new THREE.MeshBasicMaterial({ map: groundTex, transparent: true, opacity: ST.ground, depthWrite: false }),
   )
   ground.rotation.x = -Math.PI / 2
   ground.position.copy(toWorld((RELIEF.lon0 + RELIEF.lon1) / 2, (RELIEF.lat0 + RELIEF.lat1) / 2, -0.02))
   ground.renderOrder = -1
   scene.add(ground)
+
+  return geo
 }
 
 // ---------- 矿点、光柱、贴地光圈、飞线、巡视圈、调度中心 ----------
@@ -191,16 +341,16 @@ function flatRing(r0, r1, color, opacity) {
   m.rotation.x = -Math.PI / 2
   return m
 }
-// 一圈圈往外扩的光圈
-function ripple(pos, color, { scale, period, number = 1, r = 0.5 }) {
+// 一圈圈往外扩的光圈（扩得不大、越扩越淡：陕甘一带几个矿挨得近，扩大了会叠成一片）
+function ripple(pos, color, { scale, period, number = 1, r = 0.42, max = 0.7 }) {
   for (let k = 0; k < number; k++) {
-    const m = flatRing(r * 0.9, r, color, 1)
+    const m = flatRing(r * 0.88, r, color, 1)
     m.position.copy(pos)
     dyn.add(m)
     anim.push((t) => {
       const f = ((t / period + k / number) % 1 + 1) % 1
       m.scale.setScalar(1 + (scale - 1) * f)
-      m.material.opacity = 0.9 * (1 - f)
+      m.material.opacity = max * Math.pow(1 - f, 1.5)
     })
   }
 }
@@ -225,26 +375,31 @@ function buildDynamic() {
     const hot = s === 'alarm' || s === 'fault'
     const base = toWorld(cfg.lon, cfg.lat, H_MINE + 0.03)
     // 矿点
-    const dot = new THREE.Mesh(new THREE.SphereGeometry(hot ? 0.2 : 0.14, 20, 14), new THREE.MeshBasicMaterial({ color: hdr(c, hot ? 3 : 2), toneMapped: false }))
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(hot ? 0.18 : 0.13, 20, 14), new THREE.MeshBasicMaterial({ color: hdr(c, hot ? 3 : 2), toneMapped: false }))
     dot.position.copy(base).add(new THREE.Vector3(0, 0.08, 0))
     dyn.add(dot)
-    // 细光柱：高度表示测点多少
-    const h = 1.2 + (m.sensors / maxSensors) * 2.4
+    // 细光柱：高度表示测点多少；顶上一颗小光点
+    const h = (1.2 + (m.sensors / maxSensors) * 2.4) * ST.pillar
     const pillar = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.05, 0.05, h, 12, 1, true),
+      new THREE.CylinderGeometry(0.045, 0.045, h, 12, 1, true),
       new THREE.ShaderMaterial({ uniforms: { uColor: { value: hdr(c, 2.4) } }, vertexShader: PILLAR_VS, fragmentShader: PILLAR_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
     )
     pillar.position.copy(base).add(new THREE.Vector3(0, h / 2, 0))
     dyn.add(pillar)
+    if (s !== 'offline') {
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 8), new THREE.MeshBasicMaterial({ color: hdr(c, 2.2), toneMapped: false, transparent: true, opacity: 0.85 }))
+      cap.position.copy(base).add(new THREE.Vector3(0, h * 0.72, 0)) // 光柱上面已经淡得看不见了，光点放在还看得清的位置
+      dyn.add(cap)
+    }
     // 贴地光圈：一个淡色圆面 + 一圈亮边；平时慢慢扩散，报警、故障扩得快、两圈
-    const disc = new THREE.Mesh(new THREE.CircleGeometry(0.5, 48), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.18, depthWrite: false }))
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(0.4, 48), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.16, depthWrite: false }))
     disc.rotation.x = -Math.PI / 2
     disc.position.copy(base)
     dyn.add(disc)
-    const ring = flatRing(0.46, 0.52, hdr(c, 1.3), 0.95)
+    const ring = flatRing(0.37, 0.42, hdr(c, 1.3), 0.9)
     ring.position.copy(base)
     dyn.add(ring)
-    if (s !== 'offline') ripple(base, hdr(c, 1.2), s === 'alarm' ? { scale: 4, period: 1.6, number: 2 } : s === 'fault' ? { scale: 3.4, period: 2.4, number: 2 } : { scale: 2.2, period: 4 })
+    if (s !== 'offline') ripple(base, hdr(c, 1.2), s === 'alarm' ? { scale: 3, period: 1.6, number: 2 } : s === 'fault' ? { scale: 2.6, period: 2.4, number: 2 } : { scale: 1.9, period: 4, max: 0.5 })
     // 飞线：各矿 → 集团调度中心（离线的不画），有报警的那条变红
     if (s !== 'offline') {
       const a = base.clone()
@@ -269,10 +424,10 @@ function buildDynamic() {
   const fp = points.find((p) => p.m.code === props.focus)
   if (fp) {
     const pos = toWorld(fp.cfg.lon, fp.cfg.lat, H_MINE + 0.05)
-    const fr = flatRing(0.92, 1.02, hdr(ICE, 1.4), 0.95)
+    const fr = flatRing(0.8, 0.88, hdr(ICE, 1.4), 0.95)
     fr.position.copy(pos)
     dyn.add(fr)
-    ripple(pos, hdr(ICE, 1.1), { scale: 1.7, period: 2.4, r: 1.0 })
+    ripple(pos, hdr(ICE, 1.1), { scale: 1.6, period: 2.4, r: 0.88 })
   }
 
   // 集团调度中心：冰白菱形 + 冰白光圈
@@ -281,27 +436,66 @@ function buildDynamic() {
   dia.scale.set(1, 1.4, 1)
   dyn.add(dia)
   anim.push((t) => { dia.rotation.y = t * 0.8 })
-  const hr = flatRing(0.6, 0.66, hdr(ICE, 1.05), 0.8)
+  const hr = flatRing(0.56, 0.62, hdr(ICE, 1.05), 0.8)
   hr.position.copy(hq)
   dyn.add(hr)
-  ripple(hq, new THREE.Color(ICE), { scale: 2.2, period: 3, number: 2, r: 0.66 })
+  ripple(hq, new THREE.Color(ICE), { scale: 2, period: 3, number: 2, r: 0.62 })
 
   scene.add(dyn)
 }
 
-// ---------- 镜头、标牌坐标 ----------
-function placeCamera() {
-  const target = toWorld(CAM.target[0], CAM.target[1], 0)
-  const p = deg(CAM.pitch)
-  const y = deg(CAM.yaw)
-  camera.position.set(target.x + CAM.dist * Math.cos(p) * Math.sin(y), target.y + CAM.dist * Math.sin(p), target.z + CAM.dist * Math.cos(p) * Math.cos(y))
+// ---------- 镜头 ----------
+function setCamera(yaw, pitch, dist, target) {
+  const p = deg(pitch)
+  const y = deg(yaw)
+  camera.position.set(target.x + dist * Math.cos(p) * Math.sin(y), target.y + dist * Math.sin(p), target.z + dist * Math.cos(p) * Math.cos(y))
   camera.lookAt(target)
   camera.updateMatrixWorld()
-  const px = (v) => { const q = v.clone().project(camera); return [((q.x + 1) / 2) * W, ((1 - q.y) / 2) * H] }
-  anchors.value = {
-    ...Object.fromEntries(MINES.map((m) => [m.code, px(toWorld(m.lon, m.lat, H_MINE + 0.1))])),
-    hq: px(toWorld(HQ.lon, HQ.lat, H_MINE + 0.1)),
+}
+const toScreen = (v) => { const q = v.clone().project(camera); return [((q.x + 1) / 2) * W, ((1 - q.y) / 2) * H] }
+
+// 自动定镜头距离和目标点：让全国轮廓在屏幕上落到 FRAME 这个框里（和 2D 版的大小、位置差不多），换了俯视角也不用手调
+function fitView(geo) {
+  const pts = geo.outline.flatMap((r) => r.filter((_, i) => i % 6 === 0)).map(([lon, lat]) => toWorld(lon, lat, 0))
+  const { yaw, pitch } = ST.cam
+  const target = new THREE.Vector3(0, 0, 0)
+  let dist = 64
+  for (let i = 0; i < 12; i++) {
+    setCamera(yaw, pitch, dist, target)
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity
+    for (const v of pts) { const [x, y] = toScreen(v); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y) }
+    dist *= Math.max((x1 - x0) / FRAME.w, (y1 - y0) / FRAME.h)
+    const wpp = (2 * dist * Math.tan(deg(ST.cam.fov) / 2)) / H // 目标点那么远处，1 像素是多少世界单位
+    const dx = ((x0 + x1) / 2 - FRAME.cx) * wpp
+    const dy = ((y0 + y1) / 2 - FRAME.cy) * wpp / Math.sin(deg(pitch))
+    const ry = deg(yaw)
+    target.x += dx * Math.cos(ry) + dy * Math.sin(ry)
+    target.z += -dx * Math.sin(ry) + dy * Math.cos(ry)
   }
+  return { yaw, pitch, dist, target }
+}
+
+// 开场：从高处、远处推近（3.2 秒，先快后慢）；之后极慢地漂：方位 ±1.8°、俯仰 ±0.6°（周期 40 秒、52 秒），让人看得出是立体的又不晕
+const ease = (x) => 1 - Math.pow(1 - x, 3)
+function moveCamera(t) {
+  const v = view
+  if (STILL && AT == null) return setCamera(v.yaw, v.pitch, v.dist, v.target)
+  if (t < INTRO) {
+    const k = ease(t / INTRO)
+    return setCamera(v.yaw - 14 * (1 - k), v.pitch + (78 - v.pitch) * (1 - k), v.dist * (1 + 0.75 * (1 - k)), v.target)
+  }
+  const s = t - INTRO
+  setCamera(v.yaw + 1.8 * Math.sin((2 * Math.PI * s) / 40), v.pitch + 0.6 * Math.sin((2 * Math.PI * s) / 52), v.dist, v.target)
+}
+
+let lastKey = ''
+function updateAnchors() {
+  const a = {
+    ...Object.fromEntries(MINES.map((m) => [m.code, toScreen(toWorld(m.lon, m.lat, H_MINE + 0.1))])),
+    hq: toScreen(toWorld(HQ.lon, HQ.lat, H_MINE + 0.1)),
+  }
+  const key = Object.values(a).map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join('|') // 没变就不更新，省得标牌层每帧重排
+  if (key !== lastKey) { lastKey = key; anchors.value = a }
 }
 
 // 页面背景：和 LayoutA 的底色一样（画布不透明，辉光后处理和透明背景一起用容易出问题）
@@ -328,6 +522,8 @@ function backgroundTexture() {
 }
 
 function render(t) {
+  if (view) { moveCamera(t); updateAnchors() }
+  for (const f of animStatic) f(t)
   for (const f of anim) f(t)
   for (const m of flowMats) m.uniforms.uTime.value = t
   composer.render()
@@ -344,8 +540,7 @@ onMounted(async () => {
 
   scene = new THREE.Scene()
   scene.background = backgroundTexture()
-  camera = new THREE.PerspectiveCamera(CAM.fov, W / H, 0.5, 600)
-  placeCamera()
+  camera = new THREE.PerspectiveCamera(ST.cam.fov, W / H, 0.5, 800)
 
   // 用默认的缓冲（半精度浮点，辉光要用到超过 1 的颜色）。自己传多重采样的缓冲（samples: 4）进去，这台 Mac 上整张图只剩背景，
   // 所以抗锯齿靠按 2 倍分辨率画（见 dpr）
@@ -353,14 +548,15 @@ onMounted(async () => {
   composer.setPixelRatio(dpr)
   composer.setSize(W, H)
   composer.addPass(new RenderPass(scene, camera))
-  composer.addPass(new UnrealBloomPass(new THREE.Vector2(W, H), BLOOM.strength, BLOOM.radius, BLOOM.threshold))
+  composer.addPass(new UnrealBloomPass(new THREE.Vector2(W, H), ST.bloom.strength, ST.bloom.radius, 1)) // 阈值 1：只有颜色超过 1 的发光体才泛光
   composer.addPass(new OutputPass())
 
   const [full, relief] = await Promise.all([loadChinaGeo(), loadRelief().catch(() => null)])
-  buildProvinces(full, relief)
+  const geo = buildProvinces(full, relief)
+  view = fitView(geo)
   buildDynamic()
 
-  if (STILL) render(2.2)
+  if (STILL) render(AT ?? 2.2 + INTRO)
   else {
     const t0 = performance.now()
     const loop = (now) => { render((now - t0) / 1000); raf = requestAnimationFrame(loop) }
@@ -368,7 +564,7 @@ onMounted(async () => {
   }
 })
 
-watch(() => [props.mines, props.focus], () => { buildDynamic(); if (STILL && composer) render(2.2) }, { deep: true })
+watch(() => [props.mines, props.focus], () => { buildDynamic(); if (STILL && composer && view) render(AT ?? 2.2 + INTRO) }, { deep: true })
 
 onBeforeUnmount(() => {
   cancelAnimationFrame(raf)

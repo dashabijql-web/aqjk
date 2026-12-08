@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>⑤d 3D 三种方向对比</title>
+<style>
+  body { margin: 0; background: #0b1220; color: #d8e6f5; font: 15px/1.6 "PingFang SC", "Microsoft YaHei", sans-serif; }
+  .wrap { width: 1880px; margin: 0 auto; padding: 22px 0 30px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .lead { color: #8fa6c0; margin: 0 0 18px; }
+  .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+  figure { margin: 0; }
+  figure img { width: 100%; display: block; border: 1px solid #22324a; }
+  figcaption { padding: 8px 2px 0; }
+  figcaption b { font-size: 18px; color: #fff; margin-right: 10px; }
+  .tag { font-size: 13px; padding: 1px 8px; border-radius: 3px; background: #1d3a5c; color: #9fd4ff; margin-right: 8px; }
+  figcaption p { margin: 4px 0 0; color: #a9bbcf; }
+  h2 { font-size: 20px; margin: 26px 0 10px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>⑤d 3D 地图：三种方向</h1>
+  <p class="lead">外围、标牌、数据都一样，只换地图的造型、镜头角度和光效。三种都带：开场从高处推近（3.2 秒）、平时极慢地左右漂（40 秒一个来回）、有矿省份外轮廓走流光、光柱顶上的光点。下面是静止的一帧，动起来的效果请在浏览器里看。2026-12-08。</p>
+
+  <h2>地图部分放大</h2>
+  <div class="row">
+    <figure><img src="crop-1.png"><figcaption><b>1 深空浮雕</b><span class="tag">?v=3d&amp;3d=1</span>
+      <p>有矿的 5 个省高出一截，沿外轮廓立一圈矮光墙，像一条发光的浮雕带；其余省份压暗。俯视 46°，略偏一点角度。和 2D 的"聚光"最一脉相承。</p></figcaption></figure>
+    <figure><img src="crop-2.png"><figcaption><b>2 冰晶厚墙</b><span class="tag">?v=3d&amp;3d=2</span>
+      <p>全国一样厚的厚台，亮青侧壁上沿泛光，像冰块切出来的；俯视 38°（更斜），光柱更高。立体冲击最强，但侧壁占的画面也多。</p></figcaption></figure>
+    <figure><img src="crop-3.png"><figcaption><b>3 暗域微光</b><span class="tag">?v=3d&amp;3d=3</span>
+      <p>最薄、俯视最高（54°），不立光墙，辉光最弱；顶面上每 9 秒斜着扫过一道很淡的光。最安静、最"高级灰"，3D 感最弱。</p></figcaption></figure>
+  </div>
+
+  <h2>整屏</h2>
+  <div class="row">
+    <figure><img src="3d-1.png"><figcaption><b>1 深空浮雕</b></figcaption></figure>
+    <figure><img src="3d-2.png"><figcaption><b>2 冰晶厚墙</b></figcaption></figure>
+    <figure><img src="3d-3.png"><figcaption><b>3 暗域微光</b></figcaption></figure>
+  </div>
+
+  <h2>开场推近（以方案 1 为例，三种都一样）</h2>
+  <div class="row">
+    <figure><img src="intro-0.5s.png"><figcaption><b>0.5 秒</b><p>从高处、斜着看全国</p></figcaption></figure>
+    <figure><img src="intro-1.6s.png"><figcaption><b>1.6 秒</b><p>边推近边转正，先快后慢</p></figcaption></figure>
+    <figure><img src="3d-1.png"><figcaption><b>3.2 秒</b><p>落到平时的位置，之后极慢地左右漂</p></figcaption></figure>
+  </div>
+</div>
+</body>
+</html>
