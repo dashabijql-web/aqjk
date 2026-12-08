@@ -54,8 +54,10 @@ const ST = {
 }
 const H_MINE = ST.hMine
 
-// 点、线的效果强度：?fx=2 是"张扬"版，给用户对比（2026-12-08，选定后只留一套）
-const FX = Q.get('fx') === '2'
+// 点、线的效果强度。2026-12-08 用户定：默认用"张扬"版；领导要是嫌太花，换回"收敛"版——
+// 网址加 ?fx=1 先看效果，确定了就把下面的 FX_DEFAULT 改成 '1'。两套的截图在 docs/3D方向/效果-张扬.png、效果-收敛.png
+const FX_DEFAULT = '2'
+const FX = (Q.get('fx') || FX_DEFAULT) === '2'
   ? {
       ring: 0.5, // 贴地光圈半径
       ripple: { alarm: [5, 1.6, 2], fault: [4, 2.4, 2], normal: [2.4, 4, 1] }, // [扩散倍数, 周期秒, 几圈]，和 2D 一样大
@@ -66,7 +68,8 @@ const FX = Q.get('fx') === '2'
       wall: { h: 1.6, alpha: 0.46 },
       bloom: 0.72,
     }
-  : {
+  : { // 收敛版
+
       ring: 0.42,
       ripple: { alarm: [3, 1.6, 2], fault: [2.6, 2.4, 2], normal: [1.9, 4, 1] },
       rippleMax: 0.7, rippleMaxNormal: 0.5,
