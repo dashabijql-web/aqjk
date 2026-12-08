@@ -231,7 +231,7 @@ const cam = computed(() => {
 /* ---- 入场编排（⑥，2026-12-09）----
    时间表是 composables/useIntro.js 的 T，写成 CSS 变量 --t-xxx（秒）放在根元素上；第 0 秒 = 地图准备好 + 数据到了。
    .intro：入场中，下面这些动画生效（3.4 秒后去掉，各块回到平常的样式，和动画最后一帧一样，不会跳）；
-   .wait：还在等地图和数据，动画停在第一帧（全都看不见）。动画都带 both：开始前停在第一帧、结束后停在最后一帧。
+   .wait：还在等地图和数据，动画停在第一帧（看不见；顶光和标题除外，见下面"顶栏"）。动画都带 both：开始前停在第一帧、结束后停在最后一帧。
    会动的块都是两条动画叠着：透明度用 ease-out 慢慢显出来，位移用"强调减速"曲线（Material 3 的 emphasized decelerate：
    起步快、落位前很慢）。只用一条强调减速时透明度头 0.1 秒就到六成，看着是"啪"地冒出来，没有滑入感（录屏看出来的）。
    各块自己有 transform 的（顶栏标题、光轴、KPI 整排用 translateX(-50%) 居中）只动里面的元素，或把 translateX 写进关键帧。
@@ -239,8 +239,9 @@ const cam = computed(() => {
 .layout-a { --intro-play: running; --ease-enter: cubic-bezier(0.05, 0.7, 0.1, 1); }
 .layout-a.wait { --intro-play: paused; }
 
-/* 地图：2D 整块从 1.05 倍轻推近到原大、画布淡入；3D 画布淡入（推近是镜头自己做的） */
-.intro:not(.is-3d) .map { transform-origin: 50% 55%; animation: introZoom 1.6s var(--ease-enter) var(--t-map) both; animation-play-state: var(--intro-play); }
+/* 地图：2D 整块从 0.95 倍轻推近到原大、画布淡入；3D 画布淡入（推近是镜头自己做的）。
+   （原来写的 1.05→1 其实是在缩小、像镜头拉远，和 3D 的推近方向相反，第五轮评审指出后改成 0.95→1） */
+.intro:not(.is-3d) .map { transform-origin: 50% 55%; animation: introZoom 1.3s var(--ease-enter) var(--t-map) both; animation-play-state: var(--intro-play); }
 .intro:not(.is-3d) .map :deep(.base),
 .intro:not(.is-3d) .map :deep(.chart) { animation: introFade 1s ease-out var(--t-map) both; animation-play-state: var(--intro-play); }
 .intro.is-3d .map :deep(.gl) { animation: introFade 0.6s ease-out var(--t-map) both; animation-play-state: var(--intro-play); }
@@ -252,10 +253,12 @@ const cam = computed(() => {
 .intro.is-3d .map :deep(.scs),
 .intro.is-3d .map :deep(.legend) { animation-delay: var(--t-tags3d); }
 
-/* 顶栏：顶光亮起、光轴从中间往两头展开 → 标题字距收拢落位 → 两边小字 */
-.intro .top :deep(.beam) { animation: introFade 0.8s ease-out var(--t-glow) both; animation-play-state: var(--intro-play); }
-.intro .top :deep(.axis) { animation: introAxis 0.9s var(--ease-enter) var(--t-glow) both; animation-play-state: var(--intro-play); }
-.intro .top :deep(h1) { --d: var(--t-title); animation: introFade 0.8s ease-out var(--d) both, introTitle 1s var(--ease-enter) var(--d) both; animation-play-state: var(--intro-play); }
+/* 顶栏：顶光亮起、光轴从中间往两头展开 → 标题字距收拢落位 → 两边小字。
+   顶光、光轴、标题不等地图，页面一挂载就播（第五轮评审：内网第一次打开要等地图 1～2 秒，先亮标题免得像卡住），所以不带 --intro-play；
+   两边小字（时间等）还是等开场 */
+.intro .top :deep(.beam) { animation: introFade 0.8s ease-out var(--t-glow) both; }
+.intro .top :deep(.axis) { animation: introAxis 0.9s var(--ease-enter) var(--t-glow) both; }
+.intro .top :deep(h1) { --d: var(--t-title); animation: introFade 0.8s ease-out var(--d) both, introTitle 1s var(--ease-enter) var(--d) both; }
 .intro .top :deep(.side) { --d: var(--t-side); animation: introFade 0.6s ease-out var(--d) both, introDown 0.7s var(--ease-enter) var(--d) both; animation-play-state: var(--intro-play); }
 
 /* 4 个大数字：逐个上浮（数字滚动在 KpiRow 里按同一张时间表起步） */
@@ -270,7 +273,7 @@ const cam = computed(() => {
 .intro .wing.right > * { animation: introFade 0.6s ease-out var(--d) both, introFromRight 0.9s var(--ease-enter) var(--d) both; animation-play-state: var(--intro-play); }
 
 @keyframes introFade { from { opacity: 0; } }
-@keyframes introZoom { from { transform: scale(1.05); } }
+@keyframes introZoom { from { transform: scale(0.95); } }
 @keyframes introAxis { from { opacity: 0; transform: translateX(-50%) scaleX(0); } to { opacity: 1; transform: translateX(-50%) scaleX(1); } }
 @keyframes introTitle { from { letter-spacing: 22px; transform: translateY(-6px); } }
 @keyframes introDown { from { transform: translateY(-6px); } }

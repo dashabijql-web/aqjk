@@ -3,7 +3,7 @@
        标牌、南海诸岛小框、图例和 2D 版共用同一套网页元素：3D 坐标投影成屏幕像素传给 MapTags -->
   <div class="stage">
     <div ref="el" class="gl" />
-    <MapTags :mines="mines" :anchors="anchors" :hidden="hiddenTags" :pad="8" :fx="fx" @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" />
+    <MapTags class="in3d" :mines="mines" :anchors="anchors" :hidden="hiddenTags" :pad="8" :fx="fx" @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" />
     <ScsInset />
     <MapLegend />
   </div>
@@ -50,7 +50,7 @@ const hiddenTags = ref([])
 // 高度单位：1 = 1 个纬度（中国东西宽约 51）。有矿的 5 个省高出一截（"聚光"变成台阶），沿有矿省份外轮廓立一圈矮光墙
 const ST = {
   cam: { fov: 34, pitch: 46, yaw: -4 },
-  hOther: 1.4, hMine: 2.5,
+  hOther: 1.4, hMine: 2.5, hIsland: 0.22, // 沿海小岛压矮（第五轮评审）
   sides: { mine: ['#06203f', [0.2, 0.62, 0.95]], other: ['#030e1f', '#164a80'] }, // 有矿省份侧壁上沿亮一点（借方案 2）
   outline: 1.05, mineOutline: 1.3,
   wall: { h: 1.1, alpha: 0.3, color: '#3fd8ff' },
@@ -91,7 +91,7 @@ const LAT0 = 36
 const ICE = '#dff9ff'
 // 地图在屏幕上的位置和大小，和 2D 版差不多（中心、宽、高，单位像素）
 const FRAME = { cx: 960, cy: 588, w: 1060, h: 720 }
-const INTRO = 3.2 // 开场推近几秒
+const INTRO = 2.6 // 开场推近几秒（第五轮评审 3.2→2.6：原来最后 0.8 秒几乎不动、只是拖尾，改完和外围约 2.5 秒同时到位）
 
 const toWorld = (lon, lat, h = 0) => new THREE.Vector3((lon - LON0) * ASPECT, h, -(lat - LAT0))
 const hdr = (hex, k) => new THREE.Color(hex).multiplyScalar(k) // 乘到超过 1，辉光才会挑中它
@@ -138,6 +138,11 @@ function shapesOf(feature) {
 }
 
 // 侧壁：从下到上的渐变（顶点色，可以超过 1 让上沿泛光）
+// 小岛：面积（世界单位，约等于"度²"）小于 0.15 的单块陆地，比如舟山群岛、福建和广东沿海的岛；台湾、海南岛远大于这个数
+const isIsland = (shape) => Math.abs(THREE.ShapeUtils.area(shape.getPoints())) < 0.15
+const closed = (r) => r.length > 2 && Math.abs(r[0][0] - r[r.length - 1][0]) < 1e-6 && Math.abs(r[0][1] - r[r.length - 1][1]) < 1e-6
+const perimeter = (r) => r.reduce((s, p, i) => (i ? s + Math.hypot((p[0] - r[i - 1][0]) * ASPECT, p[1] - r[i - 1][1]) : 0), 0)
+
 function paintSides(geom, h, [bottom, top]) {
   const pos = geom.attributes.position
   const col = new Float32Array(pos.count * 3)
@@ -264,10 +269,14 @@ function buildProvinces(full, relief) {
     const mine = MINE_PROVINCES.includes(f.properties.name)
     const h = mine ? ST.hMine : ST.hOther
     const shapes = shapesOf(f)
-    if (!shapes.length) continue
-    const geom = new THREE.ExtrudeGeometry(shapes, { depth: h, bevelEnabled: false, curveSegments: 1 })
-    paintSides(geom, h, mine ? ST.sides.mine : ST.sides.other)
-    group.add(new THREE.Mesh(geom, [capMat, mine ? sideMine : sideOther]))
+    // 沿海小岛单独压矮：按省的高度挤出时，舟山、福建、广东一带的小岛成了一根根细竖柱，像碎片（第五轮评审）
+    const small = shapes.filter(isIsland)
+    for (const [list, hh] of [[shapes.filter((x) => !small.includes(x)), h], [small, ST.hIsland]]) {
+      if (!list.length) continue
+      const geom = new THREE.ExtrudeGeometry(list, { depth: hh, bevelEnabled: false, curveSegments: 1 })
+      paintSides(geom, hh, mine ? ST.sides.mine : ST.sides.other)
+      group.add(new THREE.Mesh(geom, [capMat, mine ? sideMine : sideOther]))
+    }
   }
   // 九段线（主图里只有台湾以东几小段）：薄薄一层亮色
   const jd = geoMain.features.find((f) => String(f.properties.adcode) === '100000_JD')
@@ -287,7 +296,8 @@ function buildProvinces(full, relief) {
       scene.add(new Line2(g, new LineMaterial({ color, linewidth: width * dpr, toneMapped: false, ...FRONT })))
     }
   }
-  line(geo.outline, 0.02, hdr('#22e4ff', ST.outline), 1.2)
+  // 小岛的那一圈不画：贴地亮线在小岛底下会亮成一个个光点（第五轮评审）。只跳过自成一圈的短环，大陆海岸线是连着的长线，不受影响
+  line(geo.outline.filter((r) => !(closed(r) && perimeter(r) < 2.5)), 0.02, hdr('#22e4ff', ST.outline), 1.2)
   line(geo.mineOutline, ST.hMine + 0.015, hdr('#8eefff', ST.mineOutline), 1.4)
   for (const r of geo.mineOutline) {
     const f = flowLine(r, ST.hMine + 0.03, hdr('#bff4ff', FX.flow.glow), FX.flow.width)
@@ -326,8 +336,9 @@ void main() {
   float p = fract(uTime * 0.2 + uPhase);      // 光点走到哪了（5 秒走一趟，和 2D 一样）
   float d = p - vUv.x;                          // 在光点后面多远
   float head = d >= 0.0 && d < 0.22 ? pow(clamp(1.0 - d / 0.22, 0.0, 1.0), 2.2) : 0.0;
-  // 两头淡出：十几条线都汇到调度中心，不淡出的话那里叠成一大团白光
-  float ends = smoothstep(0.0, 0.05, vUv.x) * (1.0 - smoothstep(0.86, 1.0, vUv.x));
+  head *= smoothstep(0.04, 0.14, vUv.x);        // 光头出发后慢慢亮起来：一出发就是最亮的话会扫过矿名（第五轮评审）
+  // 两头淡出：十几条线都汇到调度中心，不淡出的话那里叠成一大团白光（第五轮评审：0.86～1.0 时还是一团白，提前到 0.76～0.96）
+  float ends = smoothstep(0.0, 0.05, vUv.x) * (1.0 - smoothstep(0.76, 0.96, vUv.x));
   gl_FragColor = vec4((uBase * uBaseA + uHead * head) * ends, (uBaseA + head) * ends);
 }`
 
@@ -387,7 +398,8 @@ function buildDynamic() {
     dyn.add(pillar)
     if (s !== 'offline') {
       const cap = new THREE.Mesh(new THREE.SphereGeometry(FX.cap, 12, 8), new THREE.MeshBasicMaterial({ color: hdr(c, 2.2), toneMapped: false, transparent: true, opacity: 0.85 }))
-      cap.position.copy(base).add(new THREE.Vector3(0, h * 0.72, 0)) // 光柱上面已经淡得看不见了，光点放在还看得清的位置
+      // 光柱往上越来越淡，光点放在柱身还看得清的地方（原来在 72% 处，柱身只剩一成多亮度，光点像悬在半空，第五轮评审改 58%）
+      cap.position.copy(base).add(new THREE.Vector3(0, h * 0.58, 0))
       dyn.add(cap)
     }
     // 贴地光圈：一个淡色圆面 + 一圈亮边；平时慢慢扩散，报警、故障扩得快、两圈
@@ -423,22 +435,25 @@ function buildDynamic() {
     }
   }
 
-  // 巡视到的矿：外面套一个冰白圈（报警时刻聚焦该矿期间藏起来，见 alertFrame）
+  // 巡视到的矿：外面套一个圈（报警时刻聚焦该矿期间藏起来，见 alertFrame）。平时冰白；巡视到报警、故障的矿时用状态色，
+  // 圈也放大一点——冰白圈压在红点上会被辉光糊成粉白（第五轮评审：半径 0.8～0.88 → 0.98～1.05）
   const fp = points.find((p) => p.m.code === props.focus)
   focusRing = null
   if (fp) {
     const pos = toWorld(fp.cfg.lon, fp.cfg.lat, H_MINE + 0.05)
     focusRing = new THREE.Group()
     focusRing.userData.code = fp.m.code
-    const fr = flatRing(0.8, 0.88, hdr(ICE, 1.4), 0.95)
+    const tone = { alarm: '#ff6b7f', fault: '#ffb066' }[fp.m.status]
+    const fr = flatRing(0.98, 1.05, tone ? hdr(tone, 1.2) : hdr(ICE, 1.4), 0.95)
     fr.position.copy(pos)
     focusRing.add(fr)
-    ripple(pos, hdr(ICE, 1.1), { scale: 1.6, period: 2.4, r: 0.88, parent: focusRing })
+    ripple(pos, tone ? hdr(tone, 1.0) : hdr(ICE, 1.1), { scale: 1.6, period: 2.4, r: 1.05, parent: focusRing })
     dyn.add(focusRing)
   }
 
   // 集团调度中心：冰白菱形 + 冰白光圈
-  const dia = new THREE.Mesh(new THREE.OctahedronGeometry(0.26), new THREE.MeshBasicMaterial({ color: hdr('#ffffff', 1.6), toneMapped: false }))
+  // 亮度 1.6 → 1.25：十几条飞线也汇在这里，叠成一团白，菱形看不清（第五轮评审）
+  const dia = new THREE.Mesh(new THREE.OctahedronGeometry(0.26), new THREE.MeshBasicMaterial({ color: hdr('#ffffff', 1.25), toneMapped: false }))
   dia.position.copy(hq).add(new THREE.Vector3(0, 0.45, 0))
   dia.scale.set(1, 1.4, 1)
   dyn.add(dia)
@@ -488,7 +503,7 @@ function fitView(geo) {
 //      退回时回到此刻的巡视位置——推近期间巡视换了矿也不会跳
 //   3. 慢漂：方位 ±1.8°、俯仰 ±0.6°（周期 40 秒、52 秒），让人看得出是立体的又不晕。鼠标停在标牌、名册、巡视卡上时
 //      慢慢停下（不是一下刹住），移开再慢慢走起来
-//   4. 开场推近套在最外面：从高处、远处推进来（3.2 秒，先快后慢），落到第 1 层的位置
+//   4. 开场推近套在最外面：从高处、远处推进来（2.6 秒，先快后慢；第五轮评审从 3.2 收短），落到第 1 层的位置
 // 缓动的做法照 Mapbox 的 easeTo：定时长，中途换目标就从此刻的位置接着走（不跳）。
 // 报警的推近量、停留、退回时长来自第三轮评审（推近到视距的 78%～82%、目标点往该矿偏 30%～35%：
 // 只推近不偏的话，边上的矿会被放大推到两翼底下；偏多了徐州的飞线会出画）
@@ -504,6 +519,8 @@ const CAM = {
 const SAFE = { x0: 442, x1: 1458, y0: 160, y1: 1040 }
 // 报警推近时放不下全部：伸进两翼的标牌淡出（压在两翼的字上很乱），退回来再淡入。进出差 10 像素，免得慢漂时在边上反复闪
 const WINGS = { x0: 412, x1: 1488, y0: 140, y1: 1060 }
+// 藏标牌用的框比两翼再往里收 20 像素：标牌淡出要 0.2 秒，等碰到两翼才开始淡，淡完时已压进名册六十来像素（Edge 里实测，第五轮评审）
+const HIDE = { x0: WINGS.x0 + 20, x1: WINGS.x1 - 20, y0: WINGS.y0, y1: WINGS.y1 }
 const lerp = (a, b, k) => a + (b - a) * k
 const clamp01 = (x) => Math.min(1, Math.max(0, x))
 const easeOut = (x) => 1 - Math.pow(1 - x, 3)
@@ -668,7 +685,7 @@ function updateAnchors() {
     if (!e) return false
     const m = was.has(k) ? 10 : 0
     const [x, y] = a[k]
-    return x + e[0] < WINGS.x0 + m || x + e[1] > WINGS.x1 - m || y + e[2] < WINGS.y0 + m || y + e[3] > WINGS.y1 - m
+    return x + e[0] < HIDE.x0 + m || x + e[1] > HIDE.x1 - m || y + e[2] < HIDE.y0 + m || y + e[3] > HIDE.y1 - m
   })
   if (hide.join() !== hiddenTags.value.join()) hiddenTags.value = hide
 }

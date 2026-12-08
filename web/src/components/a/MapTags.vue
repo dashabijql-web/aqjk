@@ -96,10 +96,10 @@ const leaders = computed(() => tags.value.filter((t) => t.L.line).map((t) => {
 <style scoped>
 .tags { position: absolute; inset: 0; pointer-events: none; }
 .leaders { position: absolute; left: 0; top: 0; overflow: visible; }
-.tag { position: absolute; width: 0; height: 0; transition: opacity 0.4s; }
+.tag { position: absolute; width: 0; height: 0; transition: opacity 0.22s; } /* 0.4→0.22 秒：3D 推近时伸进两翼的标牌要尽快藏好（第五轮评审） */
 .tag.off { opacity: 0; }
 .tag.off .box { pointer-events: none; }
-.leaders line { transition: opacity 0.4s; }
+.leaders line { transition: opacity 0.22s; }
 .leaders line.off { opacity: 0; }
 .box {
   position: absolute;
@@ -114,6 +114,9 @@ const leaders = computed(() => tags.value.filter((t) => t.L.line).map((t) => {
 
 /* 正常的矿：只写矿名，不加框 */
 .box.plain .nm { color: #d4eaff; text-shadow: 0 0 3px rgba(0, 8, 20, 0.95), 0 0 7px rgba(0, 8, 20, 0.9); }
+/* 3D 版（MapStage3D 给的 in3d）：顶面、亮边、光柱都比 2D 亮，光晕压不住，百贯沟、森泰、张双楼的字发虚 →
+   加一圈深色描边（描边画在字下面，不吃字形），字再提亮一点（第五轮评审） */
+.tags.in3d .box.plain .nm { color: #eef8ff; -webkit-text-stroke: 2.5px rgba(2, 10, 24, 0.88); paint-order: stroke fill; text-shadow: 0 0 8px rgba(2, 10, 24, 0.95); }
 
 /* 报警、故障、离线、调度中心：「细边色条」（2026-12-07 用户选定）——半透深底 + 1px 细状态边 + 左侧 3px 色条 + 内嵌浅色小徽章 */
 .box:not(.plain) {
