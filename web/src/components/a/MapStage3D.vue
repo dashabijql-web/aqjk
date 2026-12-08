@@ -529,9 +529,8 @@ onMounted(async () => {
       }`,
   }))
   const bloom = new UnrealBloomPass(new THREE.Vector2(W, H), ST.bloom.strength, ST.bloom.radius, 1) // 阈值 1：只有颜色超过 1 的发光体才泛光
-  // 门槛做成软过渡（亮度 1.0～1.4 之间渐渐出光）。默认 0.01 几乎是一刀切：亮度刚过 1 的细线（比如海岸线）
-  // 镜头一漂、覆盖的像素一变，光晕就忽有忽无，看着像在眨（2026-12-08 查闪烁时发现）
-  bloom.highPassUniforms.smoothWidth.value = 0.4
+  // 门槛保持默认（0.01，亮度过 1 就出光）。12-08 曾改成 0.4 的软过渡想治海岸线"眨眼"，结果没用，
+  // 反而让海岸线（1.05）的光晕几乎没了、有矿省份外轮廓（1.3）弱了两成，已改回
   composer.addPass(bloom)
   composer.addPass(new OutputPass())
 
