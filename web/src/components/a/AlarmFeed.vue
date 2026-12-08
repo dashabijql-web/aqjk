@@ -2,7 +2,7 @@
   <div class="feed">
     <!-- 进行中：报警红、故障橙，置顶 -->
     <div v-if="!live.length" class="calm"><i />当前没有进行中的报警和故障</div>
-    <div v-for="a in live.slice(0, MAX_LIVE)" :key="a.id" class="card" :class="a.level">
+    <div v-for="a in live.slice(0, MAX_LIVE)" :key="a.id" class="card" :class="[a.level, { sweep: a.id === fresh }]">
       <div class="l1">
         <span class="chip">{{ a.typeName }}</span>
         <span class="mine">{{ a.mineName }}</span>
@@ -32,16 +32,21 @@
 import { computed } from 'vue'
 import { useNow } from '../../composables/useNow'
 import { parseTime, duration, hhmmss } from '../../utils/format'
+import { isGasOver } from '../../config/dict'
 
-const props = defineProps({ alarms: { type: Array, required: true } })
+const props = defineProps({
+  alarms: { type: Array, required: true },
+  fresh: { type: String, default: null }, // 报警时刻（④）刚弹出的那条：卡片扫过一道亮光
+})
 const MAX_LIVE = 2
 const now = useNow()
 
 // 标校是例行标定，不算报警，这里也不显示
 const shown = computed(() => props.alarms.filter((a) => a.level !== 'info'))
-// 进行中：报警排在故障前面，同级按开始时间新的在前
+// 进行中：甲烷、CO 超限最前（只有它们触发报警时刻），然后是其余报警、故障；同级按开始时间新的在前
 const RANK = { alarm: 0, warn: 1, fault: 2 }
-const live = computed(() => shown.value.filter((a) => a.ongoing).sort((a, b) => RANK[a.level] - RANK[b.level] || parseTime(b.start) - parseTime(a.start)))
+const rank = (a) => (isGasOver(a) ? -1 : RANK[a.level])
+const live = computed(() => shown.value.filter((a) => a.ongoing).sort((a, b) => rank(a) - rank(b) || parseTime(b.start) - parseTime(a.start)))
 const ended = computed(() => shown.value.filter((a) => !a.ongoing).slice(0, live.value.length ? 4 : 7))
 
 const liveSeconds = (a) => Math.max(0, Math.round((now.value - parseTime(a.start)) / 1000))
@@ -74,6 +79,22 @@ const valueText = (a) => (a.value == null ? '' : typeof a.value === 'number' ? `
 .card.fault { background: linear-gradient(90deg, rgba(255, 154, 46, 0.16), rgba(255, 154, 46, 0.03)); border-left-color: var(--fault); }
 .card.alarm { animation: breathe 2.4s ease-in-out infinite; }
 @keyframes breathe { 50% { background-color: rgba(255, 61, 87, 0.08); } }
+/* 报警时刻（④）：新卡从上面滑进来，扫过一道亮光 */
+.card.sweep { overflow: hidden; animation: cardIn 0.5s ease-out both, breathe 2.4s ease-in-out 0.5s infinite; }
+@keyframes cardIn { from { opacity: 0; transform: translateY(-10px); } }
+.card.sweep::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 40%;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgba(255, 120, 140, 0), rgba(255, 160, 175, 0.45), rgba(255, 120, 140, 0));
+  transform: translateX(-100%);
+  animation: sweep 1.1s ease-in-out 0.3s both;
+}
+@keyframes sweep { to { transform: translateX(260%); } }
 .l1 { display: flex; align-items: center; gap: 8px; }
 .chip { padding: 1px 7px; font-size: 13px; color: #fff; background: var(--alarm); }
 .fault .chip { color: #1d1102; background: var(--fault); }

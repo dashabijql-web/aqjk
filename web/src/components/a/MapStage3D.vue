@@ -3,7 +3,7 @@
        标牌、南海诸岛小框、图例和 2D 版共用同一套网页元素：3D 坐标投影成屏幕像素传给 MapTags -->
   <div class="stage">
     <div ref="el" class="gl" />
-    <MapTags :mines="mines" :anchors="anchors" :hidden="hiddenTags" :pad="8" @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" />
+    <MapTags :mines="mines" :anchors="anchors" :hidden="hiddenTags" :pad="8" :fx="fx" :fx-text="fxText" @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" />
     <ScsInset />
     <MapLegend />
   </div>
@@ -35,6 +35,9 @@ const props = defineProps({
   mines: { type: Array, required: true },
   focus: { type: String, default: null },
   paused: Boolean, // 鼠标停在标牌、名册、巡视卡上（巡视已暂停）：镜头慢漂也停下
+  fx: { type: Object, default: null }, // 报警时刻（④）：{ key, code, style }——冲击波/雷达波、红色双环、飞线提亮
+  fxText: { type: String, default: '' },
+  cam: { type: Object, default: null }, // 报警时刻要推近的矿：{ key, code }；横幅退了变回 null，镜头跟着退回
 })
 const emit = defineEmits(['select', 'hover'])
 const el = ref(null)
@@ -413,6 +416,7 @@ function buildDynamic() {
         },
         vertexShader: FLOW_VS, fragmentShader: FLOW_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
       })
+      mat.userData = { code: cfg.code, baseA: mat.uniforms.uBaseA.value, head: mat.uniforms.uHead.value.clone() }
       flowMats.push(mat)
       dyn.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(a, mid, hq), 120, 0.028, 6, false), mat))
     }
@@ -594,6 +598,11 @@ function alarmFocus(code, { hold = CAM.alarm.hold, at = clock } = {}) {
   Object.assign(alarm, { t0: at, w0, hold })
   return CAM.alarm.in + hold + CAM.alarm.out
 }
+// 横幅退了（到时间、被关掉、超限恢复）：镜头现在就退回，不等原定的停留时间
+function alarmRelease(at = clock) {
+  if (!alarm || at >= alarm.t0 + CAM.alarm.in + alarm.hold) return
+  alarm.hold = Math.max(0, at - alarm.t0 - CAM.alarm.in)
+}
 function alarmWeight(now) {
   if (!alarm) return 0
   const { t0, w0, hold } = alarm
@@ -635,17 +644,6 @@ function moveCamera(t) {
   }
   const d = CAM.drift
   setCamera(v.yaw + d.yaw * Math.sin((2 * Math.PI * s) / d.yawT), v.pitch + d.pitch * Math.sin((2 * Math.PI * s) / d.pitchT), dist, target)
-}
-
-// 临时：看报警推近的效果（④ 接上真正的触发条件后删）。?alarmcam=新安 或 ?alarmcam=夏阔坦,张双楼,新安（轮流）：
-// 开场后第 6 秒推近一次，之后每 20 秒一次。配合 ?still=1&at=秒数 可以截推近过程中的某一帧
-const ALARM_DEMO = (Q.get('alarmcam') || '').split(',').map((n) => MINES.find((m) => m.name === n || m.code === n)?.code).filter(Boolean)
-let demo = { next: INTRO + 2.8, i: 0 }
-function alarmDemo(t) {
-  while (ALARM_DEMO.length && t >= demo.next) {
-    alarmFocus(ALARM_DEMO[demo.i++ % ALARM_DEMO.length], { at: demo.next })
-    demo.next += 20
-  }
 }
 
 let lastKey = ''
@@ -693,12 +691,92 @@ function backgroundTexture() {
   return t
 }
 
+// ---------- 报警时刻（④）的三维效果 ----------
+// 不放进 dyn（dyn 每次刷新数据都整组重建），单独一组，到时间自己删掉。
+//   方案 1、2：该矿一圈大冲击波（1.8 秒扩到约 180 像素宽，和 2D 一样）；方案 3：连发 3 圈雷达波（到约 200 像素宽）
+//   都有：该矿套红色双环呼吸 6 秒；该矿飞线变亮、光点跑快（5 秒一趟 → 2.4 秒），其余飞线压暗；镜头推近见 alarmFocus
+const SPOT_S = 6
+const RED = '#ff3d57'
+let fxGroup = null
+let fxItems = [] // { t0, life, update(dt) }
+const spot = { code: null, t0: -1e9 }
+const flowClock = {} // 各条飞线自己的钟：报警那条跑快时不跳（数据刷新重建飞线也接着走）
+let flowLast = null
+// 0→1（0.4 秒）→ 停 → 0（最后 0.6 秒）
+const spotEnv = (t) => { const d = t - spot.t0; return d < 0 || d > SPOT_S ? 0 : Math.min(1, d / 0.4, (SPOT_S - d) / 0.6) }
+
+function addFx(life, meshes, update) {
+  meshes.forEach((m) => fxGroup.add(m))
+  fxItems.push({ t0: clock, life, meshes, update })
+}
+// 一圈从矿点扩出去的红环：亮细边 + 宽淡边（辉光会把亮边晕开）
+function wave(pos, { r1, dur, delay = 0, k = 2.6 }) {
+  const thin = flatRing(0.9, 1, hdr(RED, k), 0)
+  const wide = flatRing(0.62, 1, hdr(RED, 1.1), 0)
+  for (const m of [thin, wide]) { m.position.copy(pos); m.renderOrder = 5 }
+  addFx(delay + dur, [thin, wide], (dt) => {
+    const f = clamp01((dt - delay) / dur)
+    const sc = 0.4 + (r1 - 0.4) * easeOut(f)
+    thin.scale.setScalar(sc)
+    wide.scale.setScalar(sc)
+    const a = dt < delay ? 0 : Math.min(1, f / 0.1) * Math.pow(1 - f, 1.3)
+    thin.material.opacity = a
+    wide.material.opacity = a * 0.22
+  })
+}
+function startFx(fx) {
+  if (!scene || !view) return
+  const m = MINES.find((x) => x.code === fx.code)
+  if (!m) return
+  const pos = toWorld(m.lon, m.lat, H_MINE + 0.06)
+  if (fx.style === 3) for (let i = 0; i < 3; i++) wave(pos, { r1: 4.6, dur: 1.6, delay: i * 0.4, k: 2.2 })
+  else wave(pos, { r1: 4.2, dur: 1.8 })
+  // 红色双环：一圈定住的 + 两圈慢慢往外呼吸
+  const fixed = flatRing(0.86, 0.95, hdr(RED, 2), 0)
+  const rings = [0, 1].map(() => flatRing(0.86, 0.95, hdr(RED, 1.6), 0))
+  for (const r of [fixed, ...rings]) r.position.copy(pos)
+  addFx(SPOT_S, [fixed, ...rings], (dt) => {
+    const env = Math.min(1, dt / 0.4, (SPOT_S - dt) / 0.6)
+    fixed.material.opacity = 0.95 * env
+    rings.forEach((r, i) => {
+      const f = ((dt / 1.6 + i / 2) % 1 + 1) % 1
+      r.scale.setScalar(1 + 0.6 * f)
+      r.material.opacity = env * Math.min(1, f / 0.15) * Math.pow(1 - f, 1.5)
+    })
+  })
+  Object.assign(spot, { code: fx.code, t0: clock })
+}
+function alertFrame(t) {
+  // 一次性的效果：到时间删掉
+  fxItems = fxItems.filter((it) => {
+    const dt = t - it.t0
+    if (dt > it.life) {
+      it.meshes.forEach((m) => { fxGroup.remove(m); m.geometry.dispose(); m.material.dispose() })
+      return false
+    }
+    it.update(dt)
+    return true
+  })
+  // 飞线：聚焦的那条提亮、跑快，其余压暗
+  const env = spotEnv(t)
+  const dt = flowLast == null ? 0 : Math.min(0.1, Math.max(0, t - flowLast))
+  flowLast = t
+  for (const mat of flowMats) {
+    const { code, baseA, head } = mat.userData
+    const on = env > 0 && code === spot.code
+    flowClock[code] = (flowClock[code] ?? t) + dt * (on ? 1 + env * (5 / 2.4 - 1) : 1)
+    mat.uniforms.uTime.value = flowClock[code]
+    mat.uniforms.uBaseA.value = on ? lerp(baseA, 0.95, env) : baseA * lerp(1, 0.35, env)
+    mat.uniforms.uHead.value.copy(head).multiplyScalar(on ? lerp(1, 1.4, env) : lerp(1, 0.3, env))
+  }
+}
+
 function render(t) {
   clock = t
-  if (view) { alarmDemo(t); moveCamera(t); updateAnchors() }
+  if (view) { moveCamera(t); updateAnchors() }
   for (const f of animStatic) f(t)
   for (const f of anim) f(t)
-  for (const m of flowMats) m.uniforms.uTime.value = t
+  alertFrame(t)
   composer.render()
 }
 
@@ -744,6 +822,8 @@ onMounted(async () => {
   view = fitView(geo)
   probe = camera.clone()
   buildDynamic()
+  fxGroup = new THREE.Group()
+  scene.add(fxGroup)
   // 先摆到全景、让标牌画出来（要量它们多宽），再定巡视位置
   setCamera(view.yaw, view.pitch, view.dist, view.target)
   updateAnchors()
@@ -766,8 +846,12 @@ watch(() => props.mines.map((m) => `${m.status}${m.alarmNow || 0}/${m.faultNow |
 }))
 watch(() => [props.mines, props.focus], () => { buildDynamic(); if (STILL && composer && view) render(AT ?? 2.2 + INTRO) }, { deep: true })
 
-// ④ 报警时刻用：mapRef.alarmFocus(矿编码) 推近该矿、停一会儿再退回（见上面 alarmFocus）
-defineExpose({ alarmFocus })
+// 报警时刻（④）：效果按 fx.key 放一次；镜头跟着横幅——横幅在（而且用户没在操作，或点了"定位查看"）就推近停着，横幅退了就退回
+watch(() => props.fx && props.fx.key, () => props.fx && startFx(props.fx))
+watch(() => props.cam && `${props.cam.key}:${props.cam.code}`, (k) => {
+  if (k) alarmFocus(props.cam.code, { hold: 3600 })
+  else alarmRelease()
+})
 
 onBeforeUnmount(() => {
   cancelAnimationFrame(raf)

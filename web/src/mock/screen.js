@@ -189,10 +189,23 @@ function simulate(t0, t1) {
 // ---------- 初始状态：从 48 小时前开始模拟到现在 ----------
 const now0 = Date.now()
 simulate(now0 - 48 * 3600000, now0)
+// 录屏、截图用：?fire=8 = 开页面后第 8 秒新安"一采区轨道上山回风"CO 超限（真实测点、真实报警值 24ppm，读数照真实的样子先升后降，持续 5 分钟）；
+// 可以写多个、指定矿：?fire=8,20:百贯沟（只有真实 CO 超限过的矿能指定：新安、百贯沟、天山俄矿、赛尔六矿）。
+// 页面在这几个时刻会多取一次数（App.vue），不用等 10 秒一次的刷新。带 fire 时开页面那条新安 CO 超限不放，开场是平静的
+export const MOCK_FIRE_AT = []
+const FIRES = []
+for (const item of (new URLSearchParams(location.search).get('fire') || '').split(',').filter(Boolean)) {
+  const [sec, name] = item.split(':')
+  const m = name ? MINES.find((x) => x.name === name || x.code === name) : MINES.find((x) => x.name === '新安')
+  const e = m && CO_EVENTS.find((x) => x[0] === m.code)
+  if (!e || !(Number(sec) >= 0)) continue
+  FIRES.push({ at: now0 + Number(sec) * 1000, e })
+  MOCK_FIRE_AT.push(Number(sec))
+}
 // 页面打开时固定有这几条进行中的（都是真实发生过的测点）：
 {
   // 1. 新安 CO 超限（报警），3 分钟前开始
-  state.events.push(makeCoEvent(CO_EVENTS[0], now0 - 200000, 900))
+  if (!FIRES.length) state.events.push(makeCoEvent(CO_EVENTS[0], now0 - 200000, 900))
   // 2. 郭家河一个掘进面的两台局扇"断电"（2026-12-07 18:44 真实情况就是这样，局扇一停常常一两个小时）
   const fan = SOURCES['610301006605'].find((s) => s[0] === '002' && s[1] === '1001')
   for (const p of fan[4].slice(0, 2)) {
@@ -241,6 +254,11 @@ function tick() {
   const now = Date.now()
   simulate(state.last, now)
   state.last = now
+  for (const f of FIRES) {
+    if (f.done || now < f.at) continue
+    f.done = true
+    state.events.push(makeCoEvent(f.e, f.at, 300))
+  }
   if (now >= state.nextCo) {
     const total = CO_EVENTS.reduce((s, e) => s + e[5], 0)
     let r = rand() * total

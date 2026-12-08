@@ -43,6 +43,7 @@
 <script setup>
 import { ref, reactive, computed, provide, onMounted, onBeforeUnmount, watch } from 'vue'
 import { fetchScreen, USE_MOCK } from './api'
+import { MOCK_FIRE_AT } from './mock/screen'
 import { GAS } from './config/dict'
 import { beep } from './utils/sound'
 import ScreenHeader from './components/ScreenHeader.vue'
@@ -91,10 +92,11 @@ async function load() {
 }
 
 // ---- 新出现的报警响一声（浏览器要求先点一下页面才能出声，所以默认关） ----
+// 方案甲只给甲烷、CO 超限响（在 LayoutA 的报警时刻里）；这里只管旧布局
 const sound = ref(false)
 const seen = new Set()
 watch(data, (d) => {
-  if (!d) return
+  if (!d || LAYOUT !== 'old') return
   const fresh = d.alarms.filter((a) => a.ongoing && a.level === 'alarm' && !seen.has(a.id))
   fresh.forEach((a) => seen.add(a.id))
   if (fresh.length && sound.value && seen.size > fresh.length) beep()
@@ -112,6 +114,8 @@ function setGas(k) {
 onMounted(() => {
   load()
   timer = setInterval(load, REFRESH)
+  // 演示数据 ?fire=8：到点多取一次数，报警时刻不用等 10 秒一次的刷新（见 mock/screen.js）
+  if (USE_MOCK) MOCK_FIRE_AT.forEach((s) => setTimeout(load, s * 1000 + 50))
   setGas('ch4')
   window.addEventListener('resize', fit)
 })

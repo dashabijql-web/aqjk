@@ -1,11 +1,12 @@
 <template>
   <div class="layout-a" :class="{ 'is-3d': V3D }">
     <!-- 底层：全屏地图（默认 2D；?v=3d 是 B 版 3D 地图，外围共用） -->
-    <component :is="V3D ? MapStage3D : MapStage" class="map" :mines="data ? data.mines : []" :focus="focus" :paused="paused" @select="select" @hover="(on) => (hoverMap = on)" />
+    <component :is="V3D ? MapStage3D : MapStage" class="map" :mines="data ? data.mines : []" :focus="focus" :paused="paused"
+      :fx="fx" :fx-text="fxText" :cam="cam" @select="select" @hover="(on) => (hoverMap = on)" />
     <!-- 暗幕：两侧和顶部压暗，保证文字清楚；地图在下面自然隐去 -->
     <div class="curtain l" /><div class="curtain r" /><div class="curtain t" /><div class="curtain b" />
 
-    <TopBar :mock="mock" :sound="sound" :update-time="data?.updateTime" :refresh-seconds="refreshSeconds" @toggle-sound="$emit('toggle-sound')" />
+    <TopBar :mock="mock" :sound="sound" :fx="fx" :update-time="data?.updateTime" :refresh-seconds="refreshSeconds" @toggle-sound="$emit('toggle-sound')" />
 
     <template v-if="data">
       <KpiRow class="kpi" :kpi="data.kpi" :regions="data.regions" />
@@ -28,14 +29,18 @@
       <aside class="wing right">
         <section>
           <WingTitle title="实时报警" :sub="liveSub" />
-          <AlarmFeed :alarms="data.alarms" />
+          <AlarmFeed :alarms="data.alarms" :fresh="fx && fx.id" />
         </section>
         <section @mouseenter="hoverRoster = true" @mouseleave="hoverRoster = false">
           <WingTitle :title="`${data.mines.length} 座矿井`" :sub="paused ? '巡视已暂停' : `自动巡视 ${focusIndex + 1}/${data.mines.length}`" />
-          <MineRoster :mines="data.mines" :focus="focus" @select="select" />
+          <MineRoster :mines="data.mines" :focus="focus" :fx="fx" @select="select" />
         </section>
       </aside>
     </template>
+
+    <!-- 报警时刻（④）：四边红晕 + 横幅（只给甲烷、CO 超限） -->
+    <AlarmMoment :fx="fx" :moment="am.moment.value" :alarm="am.alarm.value" :others="am.others.value"
+      @close="am.close" @locate="locate" @switch="am.switchTo" @hover="am.hover" />
   </div>
 </template>
 
@@ -53,6 +58,10 @@ import TrendChart from '../components/a/TrendChart.vue'
 import AlarmFeed from '../components/a/AlarmFeed.vue'
 import MineRoster from '../components/a/MineRoster.vue'
 import PatrolCard from '../components/a/PatrolCard.vue'
+import AlarmMoment from '../components/a/AlarmMoment.vue'
+import { useAlarmMoment } from '../composables/useAlarmMoment'
+import { GAS_SENSOR } from '../config/dict'
+import { chime } from '../utils/sound'
 
 const props = defineProps({
   data: { type: Object, default: null },
@@ -74,7 +83,8 @@ const focus = ref(null)
 const hoverMap = ref(false)
 const hoverCard = ref(false)
 const hoverRoster = ref(false)
-const holdUntil = ref(0)
+const holdUntil = ref(0) // 手动点了某个矿：停 30 秒
+const lockUntil = ref(0) // 报警时刻：巡视停在报警的矿上
 const paused = computed(() => hoverMap.value || hoverCard.value || hoverRoster.value)
 const focusIndex = computed(() => Math.max(0, props.data?.mines.findIndex((m) => m.code === focus.value) ?? 0))
 const focusMine = computed(() => props.data?.mines.find((m) => m.code === focus.value) || null)
@@ -90,7 +100,7 @@ watch(() => props.data, (d) => {
 
 function next() {
   const ms = props.data?.mines
-  if (!ms || STILL || paused.value || Date.now() < holdUntil.value) return
+  if (!ms || STILL || paused.value || Date.now() < Math.max(holdUntil.value, lockUntil.value)) return
   const i = ms.findIndex((m) => m.code === focus.value)
   focus.value = ms[(i + 1) % ms.length].code
 }
@@ -102,7 +112,53 @@ function select(code) {
 let timer
 function restart() { clearInterval(timer); timer = setInterval(next, PATROL_MS) }
 onMounted(restart)
-onBeforeUnmount(() => clearInterval(timer))
+onBeforeUnmount(() => { clearInterval(timer); clearTimeout(fxTimer) })
+
+// ---- 报警时刻（④）：只给甲烷、CO 超限。规则在 useAlarmMoment 里；三种样子 ?alert=1/2/3（用户选定后删掉另外两种） ----
+const ALERT = [1, 2, 3].includes(Number(Q.get('alert'))) ? Number(Q.get('alert')) : 1
+const BANNER_S = { 1: 8, 2: 8, 3: 6 }[ALERT] // 横幅停几秒（3D 镜头推近后停到横幅退场再退回）
+const FX_KEEP_MS = 11000 // 各处一次性的动画最长 10 秒（方案 3 标牌展开读数），放完再清掉
+const fx = ref(null) // 这一次的效果：{ key, id, code, style, light }
+let fxTimer
+const data = computed(() => props.data)
+// 用户正在操作：鼠标停在地图、名册、巡视卡上，或刚点过某个矿（30 秒内）——这时不抢巡视和镜头
+const operating = () => paused.value || Date.now() < holdUntil.value
+const am = useAlarmMoment(data, {
+  seconds: () => BANNER_S,
+  operating,
+  onStart(m) {
+    fx.value = { key: m.key, id: m.id, code: m.code, style: ALERT, light: m.light }
+    clearTimeout(fxTimer)
+    fxTimer = setTimeout(() => (fx.value = null), FX_KEEP_MS)
+    if (m.steal) lockOn(m.code)
+    if (props.sound) chime()
+  },
+})
+// 巡视停在该矿：横幅在的时候不换，退场后再走一个完整的 15 秒
+function lockOn(code) {
+  focus.value = code
+  lockUntil.value = Date.now() + (BANNER_S + 2) * 1000
+  restart()
+}
+// 横幅上的"定位查看"（用户在操作时没抢）：当成用户点了这个矿
+function locate() {
+  const m = am.moment.value
+  if (!m) return
+  am.locate()
+  select(m.code)
+}
+// 3D 镜头推近：横幅在、而且抢了镜头（或点了定位查看）
+const cam = computed(() => {
+  const m = am.moment.value
+  return m && m.steal ? { key: m.key, code: m.code } : null
+})
+// 方案 3：地图标牌临时多一行读数
+const fxText = computed(() => {
+  const a = am.alarm.value || props.data?.alarms.find((x) => x.id === fx.value?.id)
+  if (!a || typeof a.value !== 'number') return ''
+  const u = a.unit === '%CH4' ? '%' : a.unit
+  return `${GAS_SENSOR[a.sensorType] === 'co' ? 'CO' : '甲烷'} ${a.value}${u} / 报警值 ${a.alarmValue}${u}`
+})
 </script>
 
 <style scoped>

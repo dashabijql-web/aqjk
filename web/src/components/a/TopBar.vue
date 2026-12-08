@@ -1,7 +1,10 @@
 <template>
   <header class="top">
     <!-- 不画几何线框：一束顶光托起标题，下面一条中心亮、两头渐隐的水平光轴（第二轮评审后用户选「深空顶光」，2026-12-07） -->
-    <i class="beam" /><i class="axis" />
+    <i class="beam" :key="'b' + (fx ? fx.key : 0)" :class="{ dim: fx && fx.style !== 3 }" /><i class="axis" />
+    <!-- 报警时刻（④）：方案 1、2 顶光转暗红 4.4 秒后退回；方案 3 光轴转红、从中间往两头各扫两道红光 -->
+    <i v-if="fx && fx.style !== 3" :key="'r' + fx.key" class="beam red" />
+    <i v-if="fx && fx.style === 3" :key="'s' + fx.key" class="axis red"><b class="l" /><b class="r" /></i>
 
     <div class="side left">
       <span v-if="mock" class="demo">演示数据</span>
@@ -24,7 +27,7 @@
 import { computed } from 'vue'
 import { useNow } from '../../composables/useNow'
 
-defineProps({ mock: Boolean, sound: Boolean, updateTime: String, refreshSeconds: Number })
+defineProps({ mock: Boolean, sound: Boolean, updateTime: String, refreshSeconds: Number, fx: { type: Object, default: null } })
 defineEmits(['toggle-sound'])
 
 const now = useNow()
@@ -73,6 +76,39 @@ const timeText = computed(() => {
   pointer-events: none;
   background: linear-gradient(90deg, rgba(120, 220, 255, 0), rgba(200, 245, 255, 0.75) 50%, rgba(120, 220, 255, 0));
 }
+/* 报警时刻：顶光 0.4 秒转暗红，停到 4.4 秒，0.8 秒退回冷青（和四边红晕同一个节奏） */
+.beam.dim { animation: beamDim 5.2s ease-in-out both; }
+@keyframes beamDim { 0% { opacity: 1; } 8% { opacity: 0.1; } 85% { opacity: 0.1; } 100% { opacity: 1; } }
+.beam.red {
+  opacity: 0;
+  background: radial-gradient(ellipse 50% 50% at 50% 40%, rgba(255, 61, 87, 0.34), rgba(255, 61, 87, 0) 100%);
+  animation: beamRed 5.2s ease-in-out both;
+}
+@keyframes beamRed { 0% { opacity: 0; } 8% { opacity: 1; } 85% { opacity: 1; } 100% { opacity: 0; } }
+/* 方案 3：光轴转正红 3.6 秒，两道红光从中间往两头扫（扫两遍） */
+.axis.red {
+  overflow: visible;
+  background: linear-gradient(90deg, rgba(255, 61, 87, 0), rgba(255, 120, 135, 0.95) 50%, rgba(255, 61, 87, 0));
+  animation: axisRed 3.6s ease-in-out both;
+}
+@keyframes axisRed { 0% { opacity: 0; } 8% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; } }
+.axis.red b {
+  position: absolute;
+  top: -1px;
+  left: 50%;
+  width: 160px;
+  height: 3px;
+  margin-left: -80px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, rgba(255, 61, 87, 0), #ffd0d6 50%, rgba(255, 61, 87, 0));
+  box-shadow: 0 0 10px rgba(255, 61, 87, 0.9);
+  opacity: 0;
+  animation: 1.8s cubic-bezier(0.3, 0, 0.6, 1) 2 both;
+}
+.axis.red b.l { animation-name: sweepL; }
+.axis.red b.r { animation-name: sweepR; }
+@keyframes sweepL { 0% { transform: translateX(0); opacity: 0; } 15% { opacity: 1; } 100% { transform: translateX(-520px); opacity: 0; } }
+@keyframes sweepR { 0% { transform: translateX(0); opacity: 0; } 15% { opacity: 1; } 100% { transform: translateX(520px); opacity: 0; } }
 .title {
   position: absolute;
   left: 50%;

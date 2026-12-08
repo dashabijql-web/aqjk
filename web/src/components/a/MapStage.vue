@@ -4,7 +4,7 @@
     <canvas ref="baseEl" class="base" />
     <canvas ref="flowEl" class="base" />
     <div ref="el" class="chart" />
-    <MapTags :mines="mines" :anchors="anchors" @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" />
+    <MapTags :mines="mines" :anchors="anchors" :fx="fx" :fx-text="fxText" waves :ratio="GROUND[1] / GROUND[0]" @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" />
     <ScsInset />
     <MapLegend />
   </div>
@@ -26,6 +26,9 @@ const props = defineProps({
   mines: { type: Array, required: true },
   focus: { type: String, default: null },
   paused: Boolean, // 3D 版拿来停镜头慢漂；2D 地图不动，用不到（声明了免得落到根元素上变成 paused="false"）
+  fx: { type: Object, default: null }, // 报警时刻（④）：{ key, code, style }
+  fxText: { type: String, default: '' },
+  cam: { type: Object, default: null }, // 3D 版报警推近用；2D 不动地图，用不到
 })
 const emit = defineEmits(['select', 'hover'])
 const el = ref(null)
@@ -61,11 +64,31 @@ const rgba = (hex, a) => {
 // 贴地的椭圆：和地图厚度一样是"略微俯视"的感觉
 const GROUND = [30, 12]
 
+// 报警时刻（④）：2D 地图不缩放、不平移（四层叠在一起，缩放会把底图拉糊，也容易看晕），只动光影（第三轮评审第一部分第 2 条）：
+// 该矿冲击波（MapTags 里画）、套红色双环；该矿飞线变粗变亮、光点跑快，其余飞线压暗；6 秒后恢复。标牌轻跳也在 MapTags 里
+const SPOT_MS = 6000
+const spot = ref(null) // 正在聚焦的矿编码
+let spotTimer
+watch(() => props.fx && props.fx.key, () => {
+  if (!props.fx) return
+  spot.value = props.fx.code
+  clearTimeout(spotTimer)
+  spotTimer = setTimeout(() => (spot.value = null), SPOT_MS)
+})
+
 function buildOption() {
   const byCode = Object.fromEntries(props.mines.map((m) => [m.code, m]))
   const points = MINES.map((cfg) => ({ cfg, m: byCode[cfg.code] })).filter((x) => x.m)
   const maxSensors = Math.max(1, ...points.map((p) => p.m.sensors))
   const focusPt = points.find((p) => p.m.code === props.focus)
+  const spotPt = spot.value && points.find((p) => p.m.code === spot.value)
+  // 飞线：平时各自的样子；聚焦时该矿那条提亮提速，其余压暗到 0.15
+  const flowLine = (p) => {
+    const red = p.m.status === 'alarm'
+    if (spotPt && p === spotPt) return { lineStyle: { color: STATUS.alarm.color, width: 2.2, opacity: 0.95 }, effect: { color: '#ffd0d6', period: 2.4, symbolSize: 5 } }
+    if (spotPt) return { lineStyle: { color: red ? STATUS.alarm.color : STATUS.normal.color, opacity: 0.15 }, effect: { color: rgba(ICE, 0.25) } }
+    return { lineStyle: { color: red ? STATUS.alarm.color : STATUS.normal.color, opacity: red ? 0.65 : 0.4 }, effect: { color: red ? '#ffb3bd' : ICE } }
+  }
 
   return {
     animation: true,
@@ -82,11 +105,7 @@ function buildOption() {
         lineStyle: { width: 1.2, curveness: 0.2 },
         data: points
           .filter((p) => p.m.status !== 'offline')
-          .map((p) => ({
-            coords: [[p.cfg.lon, p.cfg.lat], [HQ.lon, HQ.lat]],
-            lineStyle: { color: p.m.status === 'alarm' ? STATUS.alarm.color : STATUS.normal.color, opacity: p.m.status === 'alarm' ? 0.65 : 0.4 },
-            effect: { color: p.m.status === 'alarm' ? '#ffb3bd' : ICE },
-          })),
+          .map((p) => ({ coords: [[p.cfg.lon, p.cfg.lat], [HQ.lon, HQ.lat]], ...flowLine(p) })),
       },
       // 贴地光圈：每个矿一圈椭圆，慢慢往外扩；调度中心用冰白
       {
@@ -147,6 +166,19 @@ function buildOption() {
         rippleEffect: { brushType: 'stroke', scale: 1.7, period: 2.4, number: 1, color: rgba(ICE, 0.8) },
         itemStyle: { color: 'rgba(0,0,0,0)', borderColor: rgba(ICE, 0.95), borderWidth: 1.6 },
         data: focusPt ? [{ value: [focusPt.cfg.lon, focusPt.cfg.lat] }] : [],
+      },
+      // 报警时刻：该矿套一个红色双环（呼吸）
+      {
+        name: 'spot',
+        type: 'effectScatter',
+        coordinateSystem: 'geo',
+        zlevel: 3,
+        silent: true,
+        symbolSize: [GROUND[0] * 2.2, GROUND[1] * 2.2],
+        showEffectOn: 'render',
+        rippleEffect: { brushType: 'stroke', scale: 1.6, period: 1.6, number: 2, color: rgba(STATUS.alarm.color, 0.9) },
+        itemStyle: { color: rgba(STATUS.alarm.color, 0.1), borderColor: rgba('#ff6b7f', 0.95), borderWidth: 1.6, shadowColor: STATUS.alarm.color, shadowBlur: 10 },
+        data: spotPt ? [{ value: [spotPt.cfg.lon, spotPt.cfg.lat] }] : [],
       },
       // 矿井点（矿名和标牌在 MapTags.vue 里，网页元素叠在上面）
       {
@@ -211,8 +243,8 @@ onMounted(async () => {
   drawBase(baseEl.value, { geo, relief, proj, W, H, dpr })
   stopFlow = startBorderFlow(flowEl.value, { lines: geo.mineOutline, proj, W, H, dpr, still: STILL })
 })
-watch(() => [props.mines, props.focus], () => chart && chart.setOption(buildOption()), { deep: true })
-onBeforeUnmount(() => { chart && chart.dispose(); stopFlow && stopFlow() })
+watch(() => [props.mines, props.focus, spot.value], () => chart && chart.setOption(buildOption()), { deep: true })
+onBeforeUnmount(() => { chart && chart.dispose(); stopFlow && stopFlow(); clearTimeout(spotTimer) })
 </script>
 
 <style scoped>

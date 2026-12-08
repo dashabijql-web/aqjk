@@ -10,6 +10,7 @@
     <template v-for="g in groups" :key="g.key">
       <div class="group">{{ g.name }}</div>
       <div v-for="m in g.mines" :key="m.code" class="row" :class="[m.status, { focus: m.code === focus }]" @click="$emit('select', m.code)">
+        <i v-if="fx && fx.code === m.code" :key="fx.key" class="flash" />
         <span class="name"><i class="dot" />{{ m.name }}</span>
         <span class="num" :class="{ over: over(m.ch4At), zero: !m.ch4At?.value }">{{ m.ch4At ? m.ch4At.value.toFixed(2) : '—' }}</span>
         <span class="num" :class="{ over: over(m.coAt), zero: !m.coAt?.value }">{{ m.coAt ? m.coAt.value : '—' }}</span>
@@ -24,7 +25,7 @@
 import { computed } from 'vue'
 import { REGIONS } from '../../config/mines'
 
-const props = defineProps({ mines: { type: Array, required: true }, focus: String })
+const props = defineProps({ mines: { type: Array, required: true }, focus: String, fx: { type: Object, default: null } })
 defineEmits(['select'])
 const GAS_TIP = '井下环境测点此刻的最高值（不含抽采管道、正在标校和故障的测点）；超过该测点自己的报警值才变红'
 
@@ -74,4 +75,14 @@ function stText(m) {
 .alarm .st { color: #ff6b7f; }
 .fault .st { color: #ffa24a; }
 .offline .st, .offline .name { color: #7d8ba0; }
+/* 报警时刻（④）：这一行底色泛红两次（0.8 秒一次） */
+.flash {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgba(255, 61, 87, 0.42), rgba(255, 61, 87, 0.08));
+  opacity: 0;
+  animation: flash 0.8s ease-in-out 2 both;
+}
+@keyframes flash { 50% { opacity: 1; } }
 </style>
