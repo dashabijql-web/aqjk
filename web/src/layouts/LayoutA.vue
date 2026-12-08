@@ -1,8 +1,8 @@
 <template>
   <div class="layout-a" :class="{ 'is-3d': V3D }">
     <!-- 底层：全屏地图（默认 2D；?v=3d 是 B 版 3D 地图，外围共用） -->
-    <component :is="V3D ? MapStage3D : MapStage" class="map" :mines="data ? data.mines : []" :focus="focus" :paused="paused"
-      :fx="fx" :fx-text="fxText" :cam="cam" @select="select" @hover="(on) => (hoverMap = on)" />
+    <component :is="V3D ? MapStage3D : MapStage" class="map" :mines="data ? data.mines : []" :focus="focus" :paused="hovering"
+      :fx="fx" :cam="cam" @select="select" @hover="(on) => (hoverMap = on)" />
     <!-- 暗幕：两侧和顶部压暗，保证文字清楚；地图在下面自然隐去 -->
     <div class="curtain l" /><div class="curtain r" /><div class="curtain t" /><div class="curtain b" />
 
@@ -21,7 +21,7 @@
           <WingTitle title="近 24 小时报警" sub="超限、断电、馈电异常" />
           <TrendChart :trend="data.trend24h" />
         </section>
-        <PatrolCard class="patrol" :mine="focusMine" :index="focusIndex" :total="data.mines.length" :paused="paused" :period="PATROL_MS"
+        <PatrolCard class="patrol" :mine="focusMine" :index="focusIndex" :total="data.mines.length" :paused="paused" :period="wait" :cycle="cycle"
           @mouseenter="hoverCard = true" @mouseleave="hoverCard = false" />
       </aside>
 
@@ -29,10 +29,17 @@
       <aside class="wing right">
         <section>
           <WingTitle title="实时报警" :sub="liveSub" />
-          <AlarmFeed :alarms="data.alarms" :fresh="fx && fx.id" />
+          <AlarmFeed :alarms="data.alarms" :fresh="fx && fx.id" @select="select" />
         </section>
         <section @mouseenter="hoverRoster = true" @mouseleave="hoverRoster = false">
-          <WingTitle :title="`${data.mines.length} 座矿井`" :sub="paused ? '巡视已暂停' : `自动巡视 ${focusIndex + 1}/${data.mines.length}`" />
+          <WingTitle :title="`${data.mines.length} 座矿井`">
+            <!-- 点一下暂停 / 继续自动巡视（第三轮评审第二部分第 3 条）；鼠标停在名册上本来就会临时暂停，所以平时写"点击暂停" -->
+            <template #sub>
+              <button class="patrol-btn" :class="{ on: userPaused }" :title="userPaused ? '点击继续自动巡视' : '点击暂停自动巡视（鼠标移开也不再轮换）'" @click="userPaused = !userPaused">
+                {{ userPaused ? '巡视已暂停' : '自动巡视' }} {{ focusIndex + 1 }}/{{ data.mines.length }} · {{ userPaused ? '点击继续' : '点击暂停' }}
+              </button>
+            </template>
+          </WingTitle>
           <MineRoster :mines="data.mines" :focus="focus" :fx="fx" @select="select" />
         </section>
       </aside>
@@ -45,7 +52,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
+import { ref, computed, watch, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import MapStage from '../components/a/MapStage.vue'
 // 3D 版用到 three.js，只在 ?v=3d 时才加载，2D 版不多下载
 const MapStage3D = defineAsyncComponent(() => import('../components/a/MapStage3D.vue'))
@@ -60,7 +67,6 @@ import MineRoster from '../components/a/MineRoster.vue'
 import PatrolCard from '../components/a/PatrolCard.vue'
 import AlarmMoment from '../components/a/AlarmMoment.vue'
 import { useAlarmMoment } from '../composables/useAlarmMoment'
-import { GAS_SENSOR } from '../config/dict'
 import { chime } from '../utils/sound'
 
 const props = defineProps({
@@ -77,15 +83,20 @@ const liveSub = computed(() => {
   return k.alarmNow + k.faultNow ? `进行中 报警 ${k.alarmNow} · 故障 ${k.faultNow}` : '当前无进行中的报警'
 })
 
-// ---- 自动巡视：每 15 秒轮到下一个矿；鼠标放在名册、巡视卡、地图矿点上时暂停；点哪个矿就看哪个 ----
-const PATROL_MS = 15000
+// ---- 自动巡视：按名册顺序轮流看；鼠标放在名册、巡视卡、地图矿点上时暂停；点哪个矿就看哪个 ----
+// 停多久（2026-12-09，第四轮评审方案 B）：有进行中报警的矿 20 秒，其余 12 秒（原来一律 15 秒）；手动点选后至少 30 秒。
+// 每换一个矿（或暂停结束）按这个矿重新计时，巡视卡底下的进度条用同一个数，切换的时刻和进度条走满对得上
+const PATROL_MS = { alarm: 20000, other: 12000 }
+const HOLD_MS = 30000
 const focus = ref(null)
 const hoverMap = ref(false)
 const hoverCard = ref(false)
 const hoverRoster = ref(false)
+const userPaused = ref(false) // 点了名册右上的"自动巡视"：一直停着，再点才走
 const holdUntil = ref(0) // 手动点了某个矿：停 30 秒
 const lockUntil = ref(0) // 报警时刻：巡视停在报警的矿上
-const paused = computed(() => hoverMap.value || hoverCard.value || hoverRoster.value)
+const hovering = computed(() => hoverMap.value || hoverCard.value || hoverRoster.value)
+const paused = computed(() => hovering.value || userPaused.value)
 const focusIndex = computed(() => Math.max(0, props.data?.mines.findIndex((m) => m.code === focus.value) ?? 0))
 const focusMine = computed(() => props.data?.mines.find((m) => m.code === focus.value) || null)
 
@@ -98,47 +109,56 @@ watch(() => props.data, (d) => {
   focus.value = (want && d.mines.find((m) => m.name === want || m.code === want)?.code) || d.mines[0].code
 }, { immediate: true })
 
+const wait = ref(PATROL_MS.other) // 这一轮要停多久（毫秒），巡视卡进度条用
+const cycle = ref(0) // 每重新计时一次 +1，巡视卡进度条从头走
+let timer
+function schedule() {
+  clearTimeout(timer)
+  cycle.value++
+  if (STILL || paused.value || !focusMine.value) return
+  const now = Date.now()
+  wait.value = Math.max(focusMine.value.status === 'alarm' ? PATROL_MS.alarm : PATROL_MS.other, holdUntil.value - now, lockUntil.value - now)
+  timer = setTimeout(next, wait.value)
+}
 function next() {
   const ms = props.data?.mines
-  if (!ms || STILL || paused.value || Date.now() < Math.max(holdUntil.value, lockUntil.value)) return
+  if (!ms) return
   const i = ms.findIndex((m) => m.code === focus.value)
   focus.value = ms[(i + 1) % ms.length].code
 }
+// 换了矿、暂停或继续：重新计时
+watch([focus, paused], schedule)
 function select(code) {
+  holdUntil.value = Date.now() + HOLD_MS // 手动点选后停 30 秒再继续巡视
   focus.value = code
-  holdUntil.value = Date.now() + 30000 // 手动点选后停 30 秒再继续巡视
-  restart()
+  schedule()
 }
-let timer
-function restart() { clearInterval(timer); timer = setInterval(next, PATROL_MS) }
-onMounted(restart)
-onBeforeUnmount(() => { clearInterval(timer); clearTimeout(fxTimer) })
+onBeforeUnmount(() => { clearTimeout(timer); clearTimeout(fxTimer) })
 
-// ---- 报警时刻（④）：只给甲烷、CO 超限。规则在 useAlarmMoment 里；三种样子 ?alert=1/2/3（用户选定后删掉另外两种） ----
-const ALERT = [1, 2, 3].includes(Number(Q.get('alert'))) ? Number(Q.get('alert')) : 1
-const BANNER_S = { 1: 8, 2: 8, 3: 6 }[ALERT] // 横幅停几秒（3D 镜头推近后停到横幅退场再退回）
-const FX_KEEP_MS = 11000 // 各处一次性的动画最长 10 秒（方案 3 标牌展开读数），放完再清掉
-const fx = ref(null) // 这一次的效果：{ key, id, code, style, light }
+// ---- 报警时刻（④）：只给甲烷、CO 超限。规则在 useAlarmMoment 里；三种做法录屏对比后定了「顶光红晕 + 细边横幅」（2026-12-09） ----
+const BANNER_S = 8 // 横幅停几秒（地图聚焦、3D 镜头推近都停到横幅退场）
+const FX_KEEP_MS = 10000 // 各处一次性的动画最长 8 秒，放完再清掉
+const fx = ref(null) // 这一次的效果：{ key, id, code, light }
 let fxTimer
 const data = computed(() => props.data)
-// 用户正在操作：鼠标停在地图、名册、巡视卡上，或刚点过某个矿（30 秒内）——这时不抢巡视和镜头
+// 用户正在操作：鼠标停在地图、名册、巡视卡上，点了"暂停巡视"，或刚点过某个矿（30 秒内）——这时不抢巡视和镜头
 const operating = () => paused.value || Date.now() < holdUntil.value
 const am = useAlarmMoment(data, {
   seconds: () => BANNER_S,
   operating,
   onStart(m) {
-    fx.value = { key: m.key, id: m.id, code: m.code, style: ALERT, light: m.light }
+    fx.value = { key: m.key, id: m.id, code: m.code, light: m.light }
     clearTimeout(fxTimer)
     fxTimer = setTimeout(() => (fx.value = null), FX_KEEP_MS)
     if (m.steal) lockOn(m.code)
     if (props.sound) chime()
   },
 })
-// 巡视停在该矿：横幅在的时候不换，退场后再走一个完整的 15 秒
+// 巡视停在该矿：至少停到横幅退场后 2 秒；该矿此时已是报警状态，按报警矿停 20 秒算
 function lockOn(code) {
-  focus.value = code
   lockUntil.value = Date.now() + (BANNER_S + 2) * 1000
-  restart()
+  focus.value = code
+  schedule()
 }
 // 横幅上的"定位查看"（用户在操作时没抢）：当成用户点了这个矿
 function locate() {
@@ -151,13 +171,6 @@ function locate() {
 const cam = computed(() => {
   const m = am.moment.value
   return m && m.steal ? { key: m.key, code: m.code } : null
-})
-// 方案 3：地图标牌临时多一行读数
-const fxText = computed(() => {
-  const a = am.alarm.value || props.data?.alarms.find((x) => x.id === fx.value?.id)
-  if (!a || typeof a.value !== 'number') return ''
-  const u = a.unit === '%CH4' ? '%' : a.unit
-  return `${GAS_SENSOR[a.sensorType] === 'co' ? 'CO' : '甲烷'} ${a.value}${u} / 报警值 ${a.alarmValue}${u}`
 })
 </script>
 
@@ -198,4 +211,8 @@ const fxText = computed(() => {
 .wing.right { right: 36px; width: 396px; }
 /* 左翼三块均匀排开（原来巡视卡贴底、上面空一大截） */
 .wing.left { justify-content: space-between; gap: 0; }
+/* 名册右上"自动巡视 7/11 · 点击暂停" */
+.patrol-btn { padding: 0; font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
+.patrol-btn:hover { color: #cfe6ff; }
+.patrol-btn.on { color: #ffc47e; }
 </style>

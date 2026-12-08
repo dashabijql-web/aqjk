@@ -32,7 +32,8 @@
       <span>最后上传 {{ ago(mine.lastTime, now) }}</span>
       <span>{{ paused ? '巡视已暂停' : `自动巡视 ${index + 1}/${total}` }}</span>
     </div>
-    <div class="bar"><i :key="mine.code + paused" :class="{ run: !paused }" :style="{ animationDuration: period + 'ms' }" /></div>
+    <!-- 进度条：走满就换下一个矿（每次重新计时 cycle 加一，进度条从头走） -->
+    <div class="bar"><i :key="cycle" :class="{ run: !paused }" :style="{ animationDuration: period + 'ms' }" /></div>
   </div>
 </template>
 
@@ -47,7 +48,8 @@ const props = defineProps({
   index: Number,
   total: Number,
   paused: Boolean,
-  period: { type: Number, default: 15000 },
+  period: { type: Number, default: 12000 }, // 这个矿停多久（毫秒）：报警矿 20 秒、其余 12 秒、手动点选后 30 秒
+  cycle: { type: Number, default: 0 },
 })
 const el = ref(null)
 const now = useNow()

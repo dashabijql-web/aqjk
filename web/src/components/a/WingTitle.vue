@@ -3,7 +3,7 @@
   <div class="wt">
     <i class="mark" />
     <span class="t">{{ title }}</span>
-    <span v-if="sub" class="s">{{ sub }}</span>
+    <span v-if="sub || $slots.sub" class="s"><slot name="sub">{{ sub }}</slot></span>
   </div>
 </template>
 

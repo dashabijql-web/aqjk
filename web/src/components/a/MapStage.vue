@@ -4,7 +4,7 @@
     <canvas ref="baseEl" class="base" />
     <canvas ref="flowEl" class="base" />
     <div ref="el" class="chart" />
-    <MapTags :mines="mines" :anchors="anchors" :fx="fx" :fx-text="fxText" waves :ratio="GROUND[1] / GROUND[0]" @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" />
+    <MapTags :mines="mines" :anchors="anchors" :fx="fx" waves :ratio="GROUND[1] / GROUND[0]" @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" />
     <ScsInset />
     <MapLegend />
   </div>
@@ -26,8 +26,7 @@ const props = defineProps({
   mines: { type: Array, required: true },
   focus: { type: String, default: null },
   paused: Boolean, // 3D 版拿来停镜头慢漂；2D 地图不动，用不到（声明了免得落到根元素上变成 paused="false"）
-  fx: { type: Object, default: null }, // 报警时刻（④）：{ key, code, style }
-  fxText: { type: String, default: '' },
+  fx: { type: Object, default: null }, // 报警时刻（④）：{ key, code }
   cam: { type: Object, default: null }, // 3D 版报警推近用；2D 不动地图，用不到
 })
 const emit = defineEmits(['select', 'hover'])
@@ -65,8 +64,9 @@ const rgba = (hex, a) => {
 const GROUND = [30, 12]
 
 // 报警时刻（④）：2D 地图不缩放、不平移（四层叠在一起，缩放会把底图拉糊，也容易看晕），只动光影（第三轮评审第一部分第 2 条）：
-// 该矿冲击波（MapTags 里画）、套红色双环；该矿飞线变粗变亮、光点跑快，其余飞线压暗；6 秒后恢复。标牌轻跳也在 MapTags 里
-const SPOT_MS = 6000
+// 该矿雷达波（MapTags 里画）、套红色双环；该矿飞线变粗变亮、光点跑快，其余飞线压暗；8 秒后和横幅一起恢复（第四轮评审：原来 6 秒，
+// 横幅还在聚焦就先灭了）。聚焦期间该矿不画冰白巡视圈（和红双环叠在一起糊成粉白）。标牌轻跳也在 MapTags 里
+const SPOT_MS = 8000
 const spot = ref(null) // 正在聚焦的矿编码
 let spotTimer
 watch(() => props.fx && props.fx.key, () => {
@@ -165,7 +165,7 @@ function buildOption() {
         showEffectOn: 'render',
         rippleEffect: { brushType: 'stroke', scale: 1.7, period: 2.4, number: 1, color: rgba(ICE, 0.8) },
         itemStyle: { color: 'rgba(0,0,0,0)', borderColor: rgba(ICE, 0.95), borderWidth: 1.6 },
-        data: focusPt ? [{ value: [focusPt.cfg.lon, focusPt.cfg.lat] }] : [],
+        data: focusPt && focusPt !== spotPt ? [{ value: [focusPt.cfg.lon, focusPt.cfg.lat] }] : [],
       },
       // 报警时刻：该矿套一个红色双环（呼吸）
       {

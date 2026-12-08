@@ -2,7 +2,8 @@
   <div class="feed">
     <!-- 进行中：报警红、故障橙，置顶 -->
     <div v-if="!live.length" class="calm"><i />当前没有进行中的报警和故障</div>
-    <div v-for="a in live.slice(0, MAX_LIVE)" :key="a.id" class="card" :class="[a.level, { sweep: a.id === fresh }]">
+    <!-- 点卡片：地图、巡视卡跳到这个矿（第三轮评审第二部分第 3 条） -->
+    <div v-for="a in live.slice(0, MAX_LIVE)" :key="a.id" class="card" :class="[a.level, { sweep: a.id === fresh }]" :title="`点击查看${a.mineName}`" @click="$emit('select', a.mineCode)">
       <div class="l1">
         <span class="chip">{{ a.typeName }}</span>
         <span class="mine">{{ a.mineName }}</span>
@@ -38,6 +39,7 @@ const props = defineProps({
   alarms: { type: Array, required: true },
   fresh: { type: String, default: null }, // 报警时刻（④）刚弹出的那条：卡片扫过一道亮光
 })
+defineEmits(['select'])
 const MAX_LIVE = 2
 const now = useNow()
 
@@ -76,6 +78,8 @@ const valueText = (a) => (a.value == null ? '' : typeof a.value === 'number' ? `
   background: linear-gradient(90deg, rgba(255, 61, 87, 0.2), rgba(255, 61, 87, 0.04));
   border-left: 3px solid var(--alarm);
 }
+.card { cursor: pointer; }
+.card:hover { filter: brightness(1.18); }
 .card.fault { background: linear-gradient(90deg, rgba(255, 154, 46, 0.16), rgba(255, 154, 46, 0.03)); border-left-color: var(--fault); }
 .card.alarm { animation: breathe 2.4s ease-in-out infinite; }
 @keyframes breathe { 50% { background-color: rgba(255, 61, 87, 0.08); } }

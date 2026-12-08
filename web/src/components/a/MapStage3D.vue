@@ -3,7 +3,7 @@
        标牌、南海诸岛小框、图例和 2D 版共用同一套网页元素：3D 坐标投影成屏幕像素传给 MapTags -->
   <div class="stage">
     <div ref="el" class="gl" />
-    <MapTags :mines="mines" :anchors="anchors" :hidden="hiddenTags" :pad="8" :fx="fx" :fx-text="fxText" @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" />
+    <MapTags :mines="mines" :anchors="anchors" :hidden="hiddenTags" :pad="8" :fx="fx" @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" />
     <ScsInset />
     <MapLegend />
   </div>
@@ -35,8 +35,7 @@ const props = defineProps({
   mines: { type: Array, required: true },
   focus: { type: String, default: null },
   paused: Boolean, // 鼠标停在标牌、名册、巡视卡上（巡视已暂停）：镜头慢漂也停下
-  fx: { type: Object, default: null }, // 报警时刻（④）：{ key, code, style }——冲击波/雷达波、红色双环、飞线提亮
-  fxText: { type: String, default: '' },
+  fx: { type: Object, default: null }, // 报警时刻（④）：{ key, code }——雷达波、红色双环、飞线提亮
   cam: { type: Object, default: null }, // 报警时刻要推近的矿：{ key, code }；横幅退了变回 null，镜头跟着退回
 })
 const emit = defineEmits(['select', 'hover'])
@@ -339,11 +338,11 @@ function flatRing(r0, r1, color, opacity) {
   return m
 }
 // 一圈圈往外扩的光圈（扩得不大、越扩越淡：陕甘一带几个矿挨得近，扩大了会叠成一片）
-function ripple(pos, color, { scale, period, number = 1, r = FX.ring, max = FX.rippleMax }) {
+function ripple(pos, color, { scale, period, number = 1, r = FX.ring, max = FX.rippleMax, parent = dyn }) {
   for (let k = 0; k < number; k++) {
     const m = flatRing(r * 0.88, r, color, 1)
     m.position.copy(pos)
-    dyn.add(m)
+    parent.add(m)
     anim.push((t) => {
       const f = ((t / period + k / number) % 1 + 1) % 1
       m.scale.setScalar(1 + (scale - 1) * f)
@@ -422,14 +421,18 @@ function buildDynamic() {
     }
   }
 
-  // 巡视到的矿：外面套一个冰白圈
+  // 巡视到的矿：外面套一个冰白圈（报警时刻聚焦该矿期间藏起来，见 alertFrame）
   const fp = points.find((p) => p.m.code === props.focus)
+  focusRing = null
   if (fp) {
     const pos = toWorld(fp.cfg.lon, fp.cfg.lat, H_MINE + 0.05)
+    focusRing = new THREE.Group()
+    focusRing.userData.code = fp.m.code
     const fr = flatRing(0.8, 0.88, hdr(ICE, 1.4), 0.95)
     fr.position.copy(pos)
-    dyn.add(fr)
-    ripple(pos, hdr(ICE, 1.1), { scale: 1.6, period: 2.4, r: 0.88 })
+    focusRing.add(fr)
+    ripple(pos, hdr(ICE, 1.1), { scale: 1.6, period: 2.4, r: 0.88, parent: focusRing })
+    dyn.add(focusRing)
   }
 
   // 集团调度中心：冰白菱形 + 冰白光圈
@@ -693,11 +696,13 @@ function backgroundTexture() {
 
 // ---------- 报警时刻（④）的三维效果 ----------
 // 不放进 dyn（dyn 每次刷新数据都整组重建），单独一组，到时间自己删掉。
-//   方案 1、2：该矿一圈大冲击波（1.8 秒扩到约 180 像素宽，和 2D 一样）；方案 3：连发 3 圈雷达波（到约 200 像素宽）
-//   都有：该矿套红色双环呼吸 6 秒；该矿飞线变亮、光点跑快（5 秒一趟 → 2.4 秒），其余飞线压暗；镜头推近见 alarmFocus
-const SPOT_S = 6
+//   该矿连发 3 圈红色雷达波（隔 0.4 秒，各 1.6 秒扩到半径 3.6，约 160 像素宽）；套红色双环呼吸 8 秒（和横幅一起退）；
+//   该矿飞线变亮、光点跑快（5 秒一趟 → 2.4 秒），其余飞线压暗；冰白巡视圈这 8 秒藏起来（和红双环叠在一起被辉光糊成粉白）；
+//   镜头推近见 alarmFocus。（2026-12-09 第四轮评审：雷达波从方案 3 借来、半径 4.6→3.6；聚焦 6→8 秒；压暗的飞线光头要压到辉光门槛以下）
+const SPOT_S = 8
 const RED = '#ff3d57'
 let fxGroup = null
+let focusRing = null // 冰白巡视圈（buildDynamic 里建）
 let fxItems = [] // { t0, life, update(dt) }
 const spot = { code: null, t0: -1e9 }
 const flowClock = {} // 各条飞线自己的钟：报警那条跑快时不跳（数据刷新重建飞线也接着走）
@@ -729,8 +734,7 @@ function startFx(fx) {
   const m = MINES.find((x) => x.code === fx.code)
   if (!m) return
   const pos = toWorld(m.lon, m.lat, H_MINE + 0.06)
-  if (fx.style === 3) for (let i = 0; i < 3; i++) wave(pos, { r1: 4.6, dur: 1.6, delay: i * 0.4, k: 2.2 })
-  else wave(pos, { r1: 4.2, dur: 1.8 })
+  for (let i = 0; i < 3; i++) wave(pos, { r1: 3.6, dur: 1.6, delay: i * 0.4, k: 1.9 })
   // 红色双环：一圈定住的 + 两圈慢慢往外呼吸
   const fixed = flatRing(0.86, 0.95, hdr(RED, 2), 0)
   const rings = [0, 1].map(() => flatRing(0.86, 0.95, hdr(RED, 1.6), 0))
@@ -759,6 +763,7 @@ function alertFrame(t) {
   })
   // 飞线：聚焦的那条提亮、跑快，其余压暗
   const env = spotEnv(t)
+  if (focusRing) focusRing.visible = !(env > 0 && focusRing.userData.code === spot.code)
   const dt = flowLast == null ? 0 : Math.min(0.1, Math.max(0, t - flowLast))
   flowLast = t
   for (const mat of flowMats) {
@@ -766,8 +771,9 @@ function alertFrame(t) {
     const on = env > 0 && code === spot.code
     flowClock[code] = (flowClock[code] ?? t) + dt * (on ? 1 + env * (5 / 2.4 - 1) : 1)
     mat.uniforms.uTime.value = flowClock[code]
-    mat.uniforms.uBaseA.value = on ? lerp(baseA, 0.95, env) : baseA * lerp(1, 0.35, env)
-    mat.uniforms.uHead.value.copy(head).multiplyScalar(on ? lerp(1, 1.4, env) : lerp(1, 0.3, env))
+    // 压暗的光头要压到辉光门槛（1）以下：张扬版光头 3.4 × 0.3 = 1.02 还会泛光，成了悬空的白条（第四轮评审），改 0.15
+    mat.uniforms.uBaseA.value = on ? lerp(baseA, 0.95, env) : baseA * lerp(1, 0.22, env)
+    mat.uniforms.uHead.value.copy(head).multiplyScalar(on ? lerp(1, 1.4, env) : lerp(1, 0.15, env))
   }
 }
 

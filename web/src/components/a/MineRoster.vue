@@ -11,6 +11,8 @@
       <div class="group">{{ g.name }}</div>
       <div v-for="m in g.mines" :key="m.code" class="row" :class="[m.status, { focus: m.code === focus }]" @click="$emit('select', m.code)">
         <i v-if="fx && fx.code === m.code" :key="fx.key" class="flash" />
+        <!-- 状态变坏（正常→报警/故障/离线，或报警、故障条数增加）时整行泛一下；恢复不闪（每天两三百条开关量恢复，闪起来右翼会花）。报警时刻那一行已经在闪，不重复 -->
+        <i v-else-if="worse[m.code]" :key="'w' + worse[m.code].key" class="worse" :class="worse[m.code].st" />
         <span class="name"><i class="dot" />{{ m.name }}</span>
         <span class="num" :class="{ over: over(m.ch4At), zero: !m.ch4At?.value }">{{ m.ch4At ? m.ch4At.value.toFixed(2) : '—' }}</span>
         <span class="num" :class="{ over: over(m.coAt), zero: !m.coAt?.value }">{{ m.coAt ? m.coAt.value : '—' }}</span>
@@ -22,7 +24,7 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { REGIONS } from '../../config/mines'
 
 const props = defineProps({ mines: { type: Array, required: true }, focus: String, fx: { type: Object, default: null } })
@@ -32,6 +34,35 @@ const GAS_TIP = '井下环境测点此刻的最高值（不含抽采管道、正
 // 名册顺序固定（按片区），不随状态跳来跳去，领导找自己关心的矿位置不变；出问题的行靠颜色区分
 const groups = computed(() => Object.entries(REGIONS).map(([key, r]) => ({ key, name: r.name, mines: props.mines.filter((m) => m.region === key) })))
 const over = (g) => g && g.alarm != null && g.value >= g.alarm
+
+// 名册状态变化轻闪（第 10 项；第四轮评审：只在变坏时闪）
+const RANK = { normal: 0, fault: 1, offline: 1, alarm: 2 }
+const worse = ref({}) // 编码 → { key, st }
+let prev = null
+let seq = 0
+watch(() => props.mines, (ms) => {
+  if (prev) {
+    const add = {}
+    for (const m of ms) {
+      const p = prev[m.code]
+      if (!p) continue
+      const bad = RANK[m.status] > RANK[p.status]
+        || (m.status === p.status && m.status === 'alarm' && m.alarmNow > p.alarmNow)
+        || (m.status === p.status && m.status === 'fault' && m.faultNow > p.faultNow)
+      // 报警时刻那一行已经在闪（fx），不再记；记下的 1.5 秒后清掉，免得报警时刻的闪动结束后它才冒出来再闪一次
+      if (bad && !(props.fx && props.fx.code === m.code)) add[m.code] = { key: ++seq, st: m.status }
+    }
+    if (Object.keys(add).length) {
+      worse.value = { ...worse.value, ...add }
+      setTimeout(() => {
+        const left = { ...worse.value }
+        for (const [code, w] of Object.entries(add)) if (left[code] === w) delete left[code]
+        worse.value = left
+      }, 1500)
+    }
+  }
+  prev = Object.fromEntries(ms.map((m) => [m.code, { status: m.status, alarmNow: m.alarmNow, faultNow: m.faultNow }]))
+}, { immediate: true })
 function stText(m) {
   if (m.status === 'offline') return '离线'
   if (m.status === 'alarm') return `报警 ${m.alarmNow}`
@@ -85,4 +116,14 @@ function stText(m) {
   animation: flash 0.8s ease-in-out 2 both;
 }
 @keyframes flash { 50% { opacity: 1; } }
+.worse {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(90deg, rgba(255, 61, 87, 0.3), rgba(255, 61, 87, 0.05));
+  animation: flash 1.2s ease-in-out both;
+}
+.worse.fault { background: linear-gradient(90deg, rgba(255, 154, 46, 0.28), rgba(255, 154, 46, 0.05)); }
+.worse.offline { background: linear-gradient(90deg, rgba(140, 156, 180, 0.26), rgba(140, 156, 180, 0.04)); }
 </style>
