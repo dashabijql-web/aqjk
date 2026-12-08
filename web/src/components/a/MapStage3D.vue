@@ -94,6 +94,11 @@ const toWorld = (lon, lat, h = 0) => new THREE.Vector3((lon - LON0) * ASPECT, h,
 const hdr = (hex, k) => new THREE.Color(hex).multiplyScalar(k) // 乘到超过 1，辉光才会挑中它
 const color3 = (c) => (Array.isArray(c) ? new THREE.Color(c[0], c[1], c[2]) : new THREE.Color(c))
 const deg = (d) => (d * Math.PI) / 180
+// 贴着侧壁、顶边的线和光墙，和省份的面在同一个位置，镜头一动显卡每帧判断"谁在前"的结果会变，就一闪一闪（深度冲突）。
+// 让它们在深度上往前让一点，结果就固定了（2026-12-08 用户发现的闪烁）。
+// 让多少：深度缓冲 24 位、近平面 0.5、镜头距离约 60 时，1 个单位约 0.0004 个世界单位；线和侧壁在屏幕上实际差约 0.03，
+// 取 100 个单位（约 0.04）。只让 4 个单位时海岸线上还有零星的像素在眨
+const FRONT = { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -100 }
 
 let renderer, composer, scene, camera, raf, dpr, W, H
 let view = null // 镜头最终位置：{ yaw, pitch, dist, target }
@@ -209,7 +214,7 @@ function wall(rings, h0, h1, { color, alpha, scan }) {
   const m = new THREE.ShaderMaterial({
     uniforms: { uColor: { value: hdr(color, 1.6) }, uAlpha: { value: alpha }, uTime: { value: 0 }, uScan: { value: scan } },
     vertexShader: WALL_VS, fragmentShader: WALL_FS,
-    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, ...FRONT,
   })
   if (scan) animStatic.push((t) => { m.uniforms.uTime.value = t })
   return new THREE.Mesh(g, m)
@@ -227,7 +232,7 @@ function flowLine(r, h, color, width) {
   const dash = Math.min(6, period * 0.18)
   const g = new LineGeometry()
   g.setPositions(pts.flatMap((v) => [v.x, v.y, v.z]))
-  const m = new LineMaterial({ color, linewidth: width * dpr, dashed: true, dashSize: dash, gapSize: period - dash, toneMapped: false, transparent: true, depthWrite: false })
+  const m = new LineMaterial({ color, linewidth: width * dpr, dashed: true, dashSize: dash, gapSize: period - dash, toneMapped: false, transparent: true, depthWrite: false, ...FRONT })
   m.onBeforeCompile = (sh) => {
     sh.fragmentShader = sh.fragmentShader.replace(DASH_LINE, 'float dashF = mod( vLineDistance + dashOffset, dashSize + gapSize ); if ( dashF > dashSize ) discard; alpha *= pow( dashF / dashSize, 1.8 );')
   }
@@ -284,7 +289,7 @@ function buildProvinces(full, relief) {
       if (r.length < 2) continue
       const g = new LineGeometry()
       g.setPositions(r.flatMap(([lon, lat]) => { const v = toWorld(lon, lat, h); return [v.x, v.y, v.z] }))
-      scene.add(new Line2(g, new LineMaterial({ color, linewidth: width * dpr, toneMapped: false })))
+      scene.add(new Line2(g, new LineMaterial({ color, linewidth: width * dpr, toneMapped: false, ...FRONT })))
     }
   }
   line(geo.outline, 0.02, hdr('#22e4ff', ST.outline), 1.2)
@@ -350,7 +355,8 @@ function ripple(pos, color, { scale, period, number = 1, r = 0.42, max = 0.7 }) 
     anim.push((t) => {
       const f = ((t / period + k / number) % 1 + 1) % 1
       m.scale.setScalar(1 + (scale - 1) * f)
-      m.material.opacity = max * Math.pow(1 - f, 1.5)
+      // 先淡入再扩散淡出：直接从最亮开始的话，每圈开头会"啪"地亮一下，看着像在闪
+      m.material.opacity = max * Math.min(1, f / 0.15) * Math.pow(1 - f, 1.5)
     })
   }
 }
@@ -548,7 +554,11 @@ onMounted(async () => {
   composer.setPixelRatio(dpr)
   composer.setSize(W, H)
   composer.addPass(new RenderPass(scene, camera))
-  composer.addPass(new UnrealBloomPass(new THREE.Vector2(W, H), ST.bloom.strength, ST.bloom.radius, 1)) // 阈值 1：只有颜色超过 1 的发光体才泛光
+  const bloom = new UnrealBloomPass(new THREE.Vector2(W, H), ST.bloom.strength, ST.bloom.radius, 1) // 阈值 1：只有颜色超过 1 的发光体才泛光
+  // 门槛做成软过渡（亮度 1.0～1.4 之间渐渐出光）。默认 0.01 几乎是一刀切：亮度刚过 1 的细线（比如海岸线）
+  // 镜头一漂、覆盖的像素一变，光晕就忽有忽无，看着像在眨（2026-12-08 查闪烁时发现）
+  bloom.highPassUniforms.smoothWidth.value = 0.4
+  composer.addPass(bloom)
   composer.addPass(new OutputPass())
 
   const [full, relief] = await Promise.all([loadChinaGeo(), loadRelief().catch(() => null)])
