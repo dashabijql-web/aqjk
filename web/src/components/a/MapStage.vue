@@ -28,8 +28,10 @@ const props = defineProps({
   paused: Boolean, // 3D 版拿来停镜头慢漂；2D 地图不动，用不到（声明了免得落到根元素上变成 paused="false"）
   fx: { type: Object, default: null }, // 报警时刻（④）：{ key, code }
   cam: { type: Object, default: null }, // 3D 版报警推近用；2D 不动地图，用不到
+  go: Boolean, // 3D 版入场用（开场推近从这一刻算起）；2D 的入场是 LayoutA 里的 CSS 动画，用不到
 })
-const emit = defineEmits(['select', 'hover'])
+// ready：底图画完了（入场动画 ⑥ 以它为第 0 秒）
+const emit = defineEmits(['select', 'hover', 'ready'])
 const el = ref(null)
 const baseEl = ref(null)
 const flowEl = ref(null)
@@ -242,6 +244,7 @@ onMounted(async () => {
   const relief = await loadRelief().catch(() => null) // 晕渲图没加载到也照样画，只是没有地形
   drawBase(baseEl.value, { geo, relief, proj, W, H, dpr })
   stopFlow = startBorderFlow(flowEl.value, { lines: geo.mineOutline, proj, W, H, dpr, still: STILL })
+  emit('ready')
 })
 watch(() => [props.mines, props.focus, spot.value], () => chart && chart.setOption(buildOption()), { deep: true })
 onBeforeUnmount(() => { chart && chart.dispose(); stopFlow && stopFlow(); clearTimeout(spotTimer) })

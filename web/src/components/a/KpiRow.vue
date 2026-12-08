@@ -5,7 +5,7 @@
       <svg class="ico" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" class="ring" /><g transform="translate(4 4)"><path d="M7 20 L12 6 L17 20 M9.2 14 H14.8 M12 6 V20" /><circle cx="12" cy="5" r="1.8" /></g></svg>
       <div class="body">
         <div class="label">在线矿井</div>
-        <div class="v"><CountUp :value="kpi.minesOnline" /><span class="of num">/ {{ kpi.minesTotal }}</span><small>座</small></div>
+        <div class="v"><CountUp :value="kpi.minesOnline" :delay="roll(0)" /><span class="of num">/ {{ kpi.minesTotal }}</span><small>座</small></div>
         <div class="sub">{{ regionText }}</div>
       </div>
     </div>
@@ -13,7 +13,7 @@
       <svg class="ico" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" class="ring" /><g transform="translate(4 4)"><circle cx="12" cy="16" r="1.4" /><path d="M8.6 12.6 a4.8 4.8 0 0 1 6.8 0 M5.8 9.8 a8.8 8.8 0 0 1 12.4 0" /></g></svg>
       <div class="body">
         <div class="label">测点在线率</div>
-        <div class="v"><CountUp :value="onlineRate" :digits="1" /><small>%</small></div>
+        <div class="v"><CountUp :value="onlineRate" :digits="1" :delay="roll(1)" /><small>%</small></div>
         <div class="sub"><span class="num">{{ fmt(kpi.sensorsOnline) }} / {{ fmt(kpi.sensors) }}</span> 个测点有数据</div>
       </div>
     </div>
@@ -21,7 +21,7 @@
       <svg class="ico" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" class="ring" /><g transform="translate(4 4)"><path d="M12 5 L19.5 18.5 H4.5 Z M12 10 V13.6 M12 15.6 V16" /></g></svg>
       <div class="body">
         <div class="label">当前报警</div>
-        <div class="v"><CountUp :value="kpi.alarmNow" /><small>条</small></div>
+        <div class="v"><CountUp :value="kpi.alarmNow" :delay="roll(2)" /><small>条</small></div>
         <div class="sub">另有故障 <span class="num">{{ kpi.faultNow }}</span> 条进行中</div>
       </div>
     </div>
@@ -29,7 +29,7 @@
       <svg class="ico" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" class="ring" /><g transform="translate(4 4)"><circle cx="12" cy="12" r="7" /><path d="M12 8 V12 L14.8 13.8" /></g></svg>
       <div class="body">
         <div class="label">今日报警</div>
-        <div class="v"><CountUp :value="kpi.alarmToday" /><small>次</small></div>
+        <div class="v"><CountUp :value="kpi.alarmToday" :delay="roll(3)" /><small>次</small></div>
         <div class="sub">
           <template v-if="diff != null">较昨日同时 <span class="num">{{ diff > 0 ? '↑' : diff < 0 ? '↓' : '' }}{{ Math.abs(diff) }}%</span> · </template>
           故障 <span class="num">{{ kpi.faultToday }}</span> 次
@@ -42,8 +42,11 @@
 <script setup>
 import { computed } from 'vue'
 import CountUp from '../CountUp.vue'
+import { T } from '../../composables/useIntro'
 
 const props = defineProps({ kpi: { type: Object, required: true }, regions: { type: Array, default: () => [] } })
+// 入场（⑥）：第 i 项上浮出来后 0.1 秒开始滚（上浮的时间表在 LayoutA 的 CSS 里，同一个 T）
+const roll = (i) => T.kpi + i * T.kpiStep + 0.1
 const fmt = (n) => (n ?? 0).toLocaleString('en-US')
 const onlineRate = computed(() => (props.kpi.sensors ? (props.kpi.sensorsOnline / props.kpi.sensors) * 100 : 0))
 const regionText = computed(() => props.regions.map((r) => `${r.name.replace('片区', '').replace('矿井', '')} ${r.online}`).join(' · '))

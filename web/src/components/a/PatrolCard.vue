@@ -42,6 +42,7 @@ import { ref, computed } from 'vue'
 import { useChart } from '../../utils/echarts'
 import { useNow } from '../../composables/useNow'
 import { ago } from '../../utils/format'
+import { T, onIntroAt } from '../../composables/useIntro'
 
 const props = defineProps({
   mine: { type: Object, default: null },
@@ -81,7 +82,7 @@ const curve = computed(() => {
 
 const CYAN = '#4fd8ff'
 const RED = '#ff4d64'
-useChart(el, () => {
+const { replay } = useChart(el, () => {
   const { data: d, alarm } = curve.value
   return {
     grid: { left: 2, right: 2, top: 6, bottom: 2 },
@@ -103,6 +104,8 @@ useChart(el, () => {
     }],
   }
 }, () => props.mine?.code + curve.value.data.join() + curve.value.alarm)
+// 入场（⑥）：左翼第 3 块（巡视卡）滑进来时小曲线重画一遍
+onIntroAt(T.wing + 2 * T.wingStep, replay)
 </script>
 
 <style scoped>

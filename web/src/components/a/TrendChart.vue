@@ -12,12 +12,13 @@
 import { ref } from 'vue'
 import { useChart, tooltipStyle } from '../../utils/echarts'
 import { NUM_FONT } from '../../config/fonts'
+import { T, onIntroAt } from '../../composables/useIntro'
 
 const props = defineProps({ trend: { type: Array, required: true } })
 const el = ref(null)
 
 // 冷色：历史统计不用红橙；实线是近 24 小时，虚线是再往前 24 小时
-useChart(el, () => ({
+const { replay } = useChart(el, () => ({
   grid: { left: 30, right: 8, top: 30, bottom: 24 },
   tooltip: {
     ...tooltipStyle,
@@ -73,6 +74,8 @@ useChart(el, () => ({
     },
   ],
 }), () => props.trend)
+// 入场（⑥）：左翼第 2 块滑进来时折线从左往右重画一遍
+onIntroAt(T.wing + T.wingStep, replay)
 </script>
 
 <style scoped>

@@ -4,6 +4,7 @@
 
 <script setup>
 import { ref, watch, onMounted, computed } from 'vue'
+import { onIntroAt, useIntroState } from '../composables/useIntro'
 
 // 数字变化时滚动过去，而不是直接跳
 const props = defineProps({
@@ -11,6 +12,7 @@ const props = defineProps({
   digits: { type: Number, default: 0 },
   duration: { type: Number, default: 1200 },
   separator: { type: Boolean, default: true },
+  delay: { type: Number, default: 0 }, // 入场动画（⑥）：开场后第几秒才开始滚，之前停在 0
 })
 const shown = ref(0)
 let raf = 0
@@ -30,8 +32,12 @@ function animate(from, to) {
   raf = requestAnimationFrame(step)
 }
 
-onMounted(() => animate(0, props.value || 0))
-watch(() => props.value, (v, old) => animate(old || 0, v || 0))
+// 入场中（方案甲开页那 3 秒）：等到自己出场的时刻再从 0 滚上去；没有入场就挂载时直接滚
+const intro = useIntroState()
+let held = !!intro && intro.phase !== 'done'
+if (held) onIntroAt(props.delay, () => { held = false; animate(0, props.value || 0) })
+onMounted(() => held || animate(0, props.value || 0))
+watch(() => props.value, (v, old) => held || animate(old || 0, v || 0))
 
 const text = computed(() => {
   const v = shown.value.toFixed(props.digits)

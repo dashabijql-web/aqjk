@@ -1,8 +1,9 @@
 <template>
-  <div class="layout-a" :class="{ 'is-3d': V3D }">
+  <!-- 入场动画（⑥）：intro = 入场中（各块的 CSS 动画在下面"入场编排"一节），wait = 还在等地图和数据（动画停在第一帧，都看不见） -->
+  <div class="layout-a" :class="{ 'is-3d': V3D, intro: intro.phase !== 'done', wait: intro.phase === 'wait' }" :style="introVars">
     <!-- 底层：全屏地图（默认 2D；?v=3d 是 B 版 3D 地图，外围共用） -->
     <component :is="V3D ? MapStage3D : MapStage" class="map" :mines="data ? data.mines : []" :focus="focus" :paused="hovering"
-      :fx="fx" :cam="cam" @select="select" @hover="(on) => (hoverMap = on)" />
+      :fx="fx" :cam="cam" :go="intro.phase !== 'wait'" @select="select" @hover="(on) => (hoverMap = on)" @ready="mapReady = true" />
     <!-- 暗幕：两侧和顶部压暗，保证文字清楚；地图在下面自然隐去 -->
     <div class="curtain l" /><div class="curtain r" /><div class="curtain t" /><div class="curtain b" />
 
@@ -13,25 +14,25 @@
 
       <!-- 左翼：片区概况、近 24 小时趋势、巡视卡 -->
       <aside class="wing left">
-        <section>
+        <section style="--i: 0">
           <WingTitle title="片区概况" />
           <RegionRows :regions="data.regions" />
         </section>
-        <section>
+        <section style="--i: 1">
           <WingTitle title="近 24 小时报警" sub="超限、断电、馈电异常" />
           <TrendChart :trend="data.trend24h" />
         </section>
-        <PatrolCard class="patrol" :mine="focusMine" :index="focusIndex" :total="data.mines.length" :paused="paused" :period="wait" :cycle="cycle"
+        <PatrolCard class="patrol" style="--i: 2" :mine="focusMine" :index="focusIndex" :total="data.mines.length" :paused="paused" :period="wait" :cycle="cycle"
           @mouseenter="hoverCard = true" @mouseleave="hoverCard = false" />
       </aside>
 
       <!-- 右翼：实时报警、11 矿名册 -->
       <aside class="wing right">
-        <section>
+        <section style="--i: 0">
           <WingTitle title="实时报警" :sub="liveSub" />
           <AlarmFeed :alarms="data.alarms" :fresh="fx && fx.id" @select="select" />
         </section>
-        <section @mouseenter="hoverRoster = true" @mouseleave="hoverRoster = false">
+        <section style="--i: 1" @mouseenter="hoverRoster = true" @mouseleave="hoverRoster = false">
           <WingTitle :title="`${data.mines.length} 座矿井`">
             <!-- 点一下暂停 / 继续自动巡视（第三轮评审第二部分第 3 条）；鼠标停在名册上本来就会临时暂停，所以平时写"点击暂停" -->
             <template #sub>
@@ -67,6 +68,7 @@ import MineRoster from '../components/a/MineRoster.vue'
 import PatrolCard from '../components/a/PatrolCard.vue'
 import AlarmMoment from '../components/a/AlarmMoment.vue'
 import { useAlarmMoment } from '../composables/useAlarmMoment'
+import { provideIntro, introVars, T } from '../composables/useIntro'
 import { chime } from '../utils/sound'
 
 const props = defineProps({
@@ -115,7 +117,7 @@ let timer
 function schedule() {
   clearTimeout(timer)
   cycle.value++
-  if (STILL || paused.value || !focusMine.value) return
+  if (STILL || paused.value || !focusMine.value || intro.phase === 'wait') return // 入场前不计时，巡视卡滑进来时才开始（见下面入场动画）
   const now = Date.now()
   wait.value = Math.max(focusMine.value.status === 'alarm' ? PATROL_MS.alarm : PATROL_MS.other, holdUntil.value - now, lockUntil.value - now)
   timer = setTimeout(next, wait.value)
@@ -133,7 +135,17 @@ function select(code) {
   focus.value = code
   schedule()
 }
-onBeforeUnmount(() => { clearTimeout(timer); clearTimeout(fxTimer) })
+onBeforeUnmount(() => { clearTimeout(timer); clearTimeout(fxTimer); clearTimeout(introTimer) })
+
+// ---- 入场动画（⑥）：第 0 秒 = 地图准备好 + 数据到了；时间表在 composables/useIntro.js 的 T ----
+const mapReady = ref(false)
+let introTimer
+const { intro, go } = provideIntro({
+  still: STILL,
+  // 巡视卡滑进来的那一刻才开始计时，进度条从头走（不然露面时已经走了一截）
+  onGo: () => { introTimer = setTimeout(schedule, (T.wing + 2 * T.wingStep) * 1000) },
+})
+watch(() => mapReady.value && !!props.data, (ok) => ok && go(), { immediate: true })
 
 // ---- 报警时刻（④）：只给甲烷、CO 超限。规则在 useAlarmMoment 里；三种做法录屏对比后定了「顶光红晕 + 细边横幅」（2026-12-09） ----
 const BANNER_S = 8 // 横幅停几秒（地图聚焦、3D 镜头推近都停到横幅退场）
@@ -215,4 +227,54 @@ const cam = computed(() => {
 .patrol-btn { padding: 0; font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
 .patrol-btn:hover { color: #cfe6ff; }
 .patrol-btn.on { color: #ffc47e; }
+
+/* ---- 入场编排（⑥，2026-12-09）----
+   时间表是 composables/useIntro.js 的 T，写成 CSS 变量 --t-xxx（秒）放在根元素上；第 0 秒 = 地图准备好 + 数据到了。
+   .intro：入场中，下面这些动画生效（3.4 秒后去掉，各块回到平常的样式，和动画最后一帧一样，不会跳）；
+   .wait：还在等地图和数据，动画停在第一帧（全都看不见）。动画都带 both：开始前停在第一帧、结束后停在最后一帧。
+   会动的块都是两条动画叠着：透明度用 ease-out 慢慢显出来，位移用"强调减速"曲线（Material 3 的 emphasized decelerate：
+   起步快、落位前很慢）。只用一条强调减速时透明度头 0.1 秒就到六成，看着是"啪"地冒出来，没有滑入感（录屏看出来的）。
+   各块自己有 transform 的（顶栏标题、光轴、KPI 整排用 translateX(-50%) 居中）只动里面的元素，或把 translateX 写进关键帧。
+   每块的起步时刻写在 --d 里 */
+.layout-a { --intro-play: running; --ease-enter: cubic-bezier(0.05, 0.7, 0.1, 1); }
+.layout-a.wait { --intro-play: paused; }
+
+/* 地图：2D 整块从 1.05 倍轻推近到原大、画布淡入；3D 画布淡入（推近是镜头自己做的） */
+.intro:not(.is-3d) .map { transform-origin: 50% 55%; animation: introZoom 1.6s var(--ease-enter) var(--t-map) both; animation-play-state: var(--intro-play); }
+.intro:not(.is-3d) .map :deep(.base),
+.intro:not(.is-3d) .map :deep(.chart) { animation: introFade 1s ease-out var(--t-map) both; animation-play-state: var(--intro-play); }
+.intro.is-3d .map :deep(.gl) { animation: introFade 0.6s ease-out var(--t-map) both; animation-play-state: var(--intro-play); }
+/* 地图上的标牌、南海小框、图例：地图基本落定再出（3D 等镜头推近到八成五） */
+.intro .map :deep(.tags),
+.intro .map :deep(.scs),
+.intro .map :deep(.legend) { animation: introFade 0.6s ease-out var(--t-tags2d) both; animation-play-state: var(--intro-play); }
+.intro.is-3d .map :deep(.tags),
+.intro.is-3d .map :deep(.scs),
+.intro.is-3d .map :deep(.legend) { animation-delay: var(--t-tags3d); }
+
+/* 顶栏：顶光亮起、光轴从中间往两头展开 → 标题字距收拢落位 → 两边小字 */
+.intro .top :deep(.beam) { animation: introFade 0.8s ease-out var(--t-glow) both; animation-play-state: var(--intro-play); }
+.intro .top :deep(.axis) { animation: introAxis 0.9s var(--ease-enter) var(--t-glow) both; animation-play-state: var(--intro-play); }
+.intro .top :deep(h1) { --d: var(--t-title); animation: introFade 0.8s ease-out var(--d) both, introTitle 1s var(--ease-enter) var(--d) both; animation-play-state: var(--intro-play); }
+.intro .top :deep(.side) { --d: var(--t-side); animation: introFade 0.6s ease-out var(--d) both, introDown 0.7s var(--ease-enter) var(--d) both; animation-play-state: var(--intro-play); }
+
+/* 4 个大数字：逐个上浮（数字滚动在 KpiRow 里按同一张时间表起步） */
+.intro .kpi :deep(.k) { --d: var(--t-kpi); animation: introFade 0.6s ease-out var(--d) both, introUp 0.8s var(--ease-enter) var(--d) both; animation-play-state: var(--intro-play); }
+.intro .kpi :deep(.k:nth-child(2)) { --d: calc(var(--t-kpi) + var(--t-kpi-step)); }
+.intro .kpi :deep(.k:nth-child(3)) { --d: calc(var(--t-kpi) + 2 * var(--t-kpi-step)); }
+.intro .kpi :deep(.k:nth-child(4)) { --d: calc(var(--t-kpi) + 3 * var(--t-kpi-step)); }
+
+/* 两翼：同时从两边滑入，各翼里从上到下错开（每块的序号 --i 写在模板里） */
+.intro .wing > * { --d: calc(var(--t-wing) + var(--i, 0) * var(--t-wing-step)); }
+.intro .wing.left > * { animation: introFade 0.6s ease-out var(--d) both, introFromLeft 0.9s var(--ease-enter) var(--d) both; animation-play-state: var(--intro-play); }
+.intro .wing.right > * { animation: introFade 0.6s ease-out var(--d) both, introFromRight 0.9s var(--ease-enter) var(--d) both; animation-play-state: var(--intro-play); }
+
+@keyframes introFade { from { opacity: 0; } }
+@keyframes introZoom { from { transform: scale(1.05); } }
+@keyframes introAxis { from { opacity: 0; transform: translateX(-50%) scaleX(0); } to { opacity: 1; transform: translateX(-50%) scaleX(1); } }
+@keyframes introTitle { from { letter-spacing: 22px; transform: translateY(-6px); } }
+@keyframes introDown { from { transform: translateY(-6px); } }
+@keyframes introUp { from { transform: translateY(14px); } }
+@keyframes introFromLeft { from { transform: translateX(-28px); } }
+@keyframes introFromRight { from { transform: translateX(28px); } }
 </style>

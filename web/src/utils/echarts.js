@@ -16,7 +16,9 @@ export function useChart(elRef, buildOption, source, onReady) {
   })
   if (source) watch(source, () => chart && chart.setOption(buildOption()), { deep: true })
   onBeforeUnmount(() => chart && chart.dispose())
-  return { getChart: () => chart }
+  // 从头再画一遍（带 ECharts 自己的出场动画）：入场动画（⑥）时图表挂载那一遍是在看不见的时候画的
+  const replay = () => { if (chart) { chart.clear(); chart.setOption(buildOption(), true) } }
+  return { getChart: () => chart, replay }
 }
 
 // 深色玻璃风格的提示框

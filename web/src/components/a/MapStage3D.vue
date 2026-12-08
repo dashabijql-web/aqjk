@@ -37,8 +37,10 @@ const props = defineProps({
   paused: Boolean, // 鼠标停在标牌、名册、巡视卡上（巡视已暂停）：镜头慢漂也停下
   fx: { type: Object, default: null }, // 报警时刻（④）：{ key, code }——雷达波、红色双环、飞线提亮
   cam: { type: Object, default: null }, // 报警时刻要推近的矿：{ key, code }；横幅退了变回 null，镜头跟着退回
+  go: Boolean, // 入场动画（⑥）开始了：开场推近从这一刻算起，和外围的错开出场对上
 })
-const emit = defineEmits(['select', 'hover'])
+// ready：场景建好了（入场动画以"地图和数据都到了"为第 0 秒，LayoutA 收到后把 go 设成 true）
+const emit = defineEmits(['select', 'hover', 'ready'])
 const el = ref(null)
 const anchors = ref(null)
 const hiddenTags = ref([])
@@ -837,12 +839,23 @@ onMounted(async () => {
   patrolTo(props.focus)
 
   if (STILL) render(AT ?? 2.2 + INTRO)
-  else {
-    const t0 = performance.now()
-    const loop = (now) => { render((now - t0) / 1000); raf = requestAnimationFrame(loop) }
-    raf = requestAnimationFrame(loop)
-  }
+  built = true
+  emit('ready')
+  if (props.go) start()
 })
+
+// 渲染循环：入场开始（go）才起步，开场推近、慢漂的钟都从这一刻算（数据比地图晚到时，镜头也等数据）。
+// 在这之前画布还没画过（是黑的），LayoutA 的入场 CSS 让它先藏着、到时淡入
+let built = false
+let started = false
+function start() {
+  if (STILL || !built || started) return
+  started = true
+  const t0 = performance.now()
+  const loop = (now) => { render((now - t0) / 1000); raf = requestAnimationFrame(loop) }
+  raf = requestAnimationFrame(loop)
+}
+watch(() => props.go, (g) => g && start())
 
 watch(() => props.focus, patrolTo)
 // 有矿的状态变了，标牌宽窄跟着变：等标牌重画完，按新宽度再核一次巡视位置（没变就不动）
