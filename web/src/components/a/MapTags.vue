@@ -2,9 +2,9 @@
   <!-- 地图上的矿名和状态标牌：用网页元素叠在地图上（不画在 ECharts 画布里），样式自由、字清楚，3D 版也能直接用 -->
   <div class="tags">
     <svg class="leaders" :viewBox="`0 0 ${w} ${h}`" :width="w" :height="h">
-      <line v-for="l in leaders" :key="l.key" :x1="l.x1" :y1="l.y1" :x2="l.x2" :y2="l.y2" stroke="rgba(160, 225, 255, 0.7)" stroke-width="1" />
+      <line v-for="l in leaders" :key="l.key" :class="{ off: off.has(l.key) }" :x1="l.x1" :y1="l.y1" :x2="l.x2" :y2="l.y2" stroke="rgba(160, 225, 255, 0.7)" stroke-width="1" />
     </svg>
-    <div v-for="t in tags" :key="t.key" class="tag" :style="{ left: t.x + 'px', top: t.y + 'px' }">
+    <div v-for="t in tags" :key="t.key" class="tag" :class="{ off: off.has(t.key) }" :data-k="t.key" :style="{ left: t.x + 'px', top: t.y + 'px' }">
       <div class="box" :class="[t.cls, { plain: t.plain }]" :style="t.style"
         @click="t.code && $emit('select', t.code)" @mouseenter="t.code && $emit('hover', true)" @mouseleave="t.code && $emit('hover', false)">
         <span class="nm">{{ t.name }}</span>
@@ -24,7 +24,9 @@ const props = defineProps({
   w: { type: Number, default: 1920 },
   h: { type: Number, default: 1080 },
   pad: { type: Number, default: 0 }, // 标签再离点位远多少像素（3D 版的贴地光圈大一些）
+  hidden: { type: Array, default: () => [] }, // 暂时藏起来的标牌（3D 版报警推近时，被推到两翼底下的会压在两翼的字上）
 })
+const off = computed(() => new Set(props.hidden))
 defineEmits(['select', 'hover'])
 
 // 每种状态：主色、浅色（徽章里的字）、深底
@@ -86,7 +88,11 @@ const leaders = computed(() => tags.value.filter((t) => t.L.line).map((t) => {
 <style scoped>
 .tags { position: absolute; inset: 0; pointer-events: none; }
 .leaders { position: absolute; left: 0; top: 0; overflow: visible; }
-.tag { position: absolute; width: 0; height: 0; }
+.tag { position: absolute; width: 0; height: 0; transition: opacity 0.4s; }
+.tag.off { opacity: 0; }
+.tag.off .box { pointer-events: none; }
+.leaders line { transition: opacity 0.4s; }
+.leaders line.off { opacity: 0; }
 .box {
   position: absolute;
   display: flex;

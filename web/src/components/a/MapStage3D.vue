@@ -3,14 +3,14 @@
        标牌、南海诸岛小框、图例和 2D 版共用同一套网页元素：3D 坐标投影成屏幕像素传给 MapTags -->
   <div class="stage">
     <div ref="el" class="gl" />
-    <MapTags :mines="mines" :anchors="anchors" :pad="8" @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" />
+    <MapTags :mines="mines" :anchors="anchors" :hidden="hiddenTags" :pad="8" @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" />
     <ScsInset />
     <MapLegend />
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted, onBeforeUnmount, watch, inject } from 'vue'
+import { ref, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import * as THREE from 'three'
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
@@ -34,11 +34,12 @@ const AT = Q.has('at') ? Number(Q.get('at')) : null // 截图用：配合 ?still
 const props = defineProps({
   mines: { type: Array, required: true },
   focus: { type: String, default: null },
+  paused: Boolean, // 鼠标停在标牌、名册、巡视卡上（巡视已暂停）：镜头慢漂也停下
 })
 const emit = defineEmits(['select', 'hover'])
 const el = ref(null)
 const anchors = ref(null)
-const scale = inject('screenScale', { value: 1 })
+const hiddenTags = ref([])
 
 // ---------- 视觉参数（⑤d：三种方向对比后用户选了 1「深空浮雕」，并按 Claude 的建议从 2「冰晶厚墙」借了厚度，2026-12-08） ----------
 // 起点是 Gemini 第三轮评审给的参数（docs/布局评审-Gemini-第三轮.md 第三部分），按截图调过；另外两种的截图在 docs/3D方向/。
@@ -442,14 +443,14 @@ function buildDynamic() {
 }
 
 // ---------- 镜头 ----------
-function setCamera(yaw, pitch, dist, target) {
+function setCamera(yaw, pitch, dist, target, cam = camera) {
   const p = deg(pitch)
   const y = deg(yaw)
-  camera.position.set(target.x + dist * Math.cos(p) * Math.sin(y), target.y + dist * Math.sin(p), target.z + dist * Math.cos(p) * Math.cos(y))
-  camera.lookAt(target)
-  camera.updateMatrixWorld()
+  cam.position.set(target.x + dist * Math.cos(p) * Math.sin(y), target.y + dist * Math.sin(p), target.z + dist * Math.cos(p) * Math.cos(y))
+  cam.lookAt(target)
+  cam.updateMatrixWorld()
 }
-const toScreen = (v) => { const q = v.clone().project(camera); return [((q.x + 1) / 2) * W, ((1 - q.y) / 2) * H] }
+const toScreen = (v, cam = camera) => { const q = v.clone().project(cam); return [((q.x + 1) / 2) * W, ((1 - q.y) / 2) * H] }
 
 // 自动定镜头距离和目标点：让全国轮廓在屏幕上落到 FRAME 这个框里（和 2D 版的大小、位置差不多），换了俯视角也不用手调
 function fitView(geo) {
@@ -472,17 +473,179 @@ function fitView(geo) {
   return { yaw, pitch, dist, target }
 }
 
-// 开场：从高处、远处推近（3.2 秒，先快后慢）；之后极慢地漂：方位 ±1.8°、俯仰 ±0.6°（周期 40 秒、52 秒），让人看得出是立体的又不晕
-const ease = (x) => 1 - Math.pow(1 - x, 3)
+// 镜头动作（⑤e，2026-12-08）。分几层叠起来，各管各的，互不打架：
+//   1. 巡视：轮到哪个矿，目标点往该矿挪一点（patrol.k），1.5 秒缓动过去；只平移，不俯冲、不转
+//   2. 报警推近：权重 0→1（推近）→ 停 → 1→0（退回），按权重把"巡视位置"和"推近位置"混起来。
+//      退回时回到此刻的巡视位置——推近期间巡视换了矿也不会跳
+//   3. 慢漂：方位 ±1.8°、俯仰 ±0.6°（周期 40 秒、52 秒），让人看得出是立体的又不晕。鼠标停在标牌、名册、巡视卡上时
+//      慢慢停下（不是一下刹住），移开再慢慢走起来
+//   4. 开场推近套在最外面：从高处、远处推进来（3.2 秒，先快后慢），落到第 1 层的位置
+// 缓动的做法照 Mapbox 的 easeTo：定时长，中途换目标就从此刻的位置接着走（不跳）。
+// 报警的推近量、停留、退回时长来自第三轮评审（推近到视距的 78%～82%、目标点往该矿偏 30%～35%：
+// 只推近不偏的话，边上的矿会被放大推到两翼底下；偏多了徐州的飞线会出画）
+// 挪多少还要过一道"安全框"：所有标牌（矿名、状态牌、调度中心牌子）都得留在两翼之间，不然会压在两翼的字上。
+// 全景时调度中心的牌子离右翼只有约 80 像素，所以往西挪得少（约 60 像素）、往东挪得多（2026-12-08 截图量的）。
+// 做法和 Mapbox 的 padding 一个意思：给地图划出不被侧栏挡住的那块，镜头只在那块里取景
+const CAM = {
+  patrol: { k: 0.2, dur: 1.5 }, // 0.25 时巡视到张双楼整张图要横移约 107 像素，偏大；0.2 约 85
+  alarm: { k: 0.33, dist: [0.8, 0.94], in: 1.4, hold: 7.5, out: 1.8 }, // dist：先试 0.8，放不下报警矿和调度中心就少推近一点，最多到 0.94
+  drift: { yaw: 1.8, yawT: 40, pitch: 0.6, pitchT: 52, settle: 0.45 }, // settle：停下、走起来的快慢（秒，越小越快）
+}
+// 两翼之间（左翼右边 412、右翼左边 1488，各让 30 像素：只让 16 时调度中心的牌子贴着名册，太挤）；上面让开顶栏和大数字，下面让开图例
+const SAFE = { x0: 442, x1: 1458, y0: 160, y1: 1040 }
+// 报警推近时放不下全部：伸进两翼的标牌淡出（压在两翼的字上很乱），退回来再淡入。进出差 10 像素，免得慢漂时在边上反复闪
+const WINGS = { x0: 412, x1: 1488, y0: 140, y1: 1060 }
+const lerp = (a, b, k) => a + (b - a) * k
+const clamp01 = (x) => Math.min(1, Math.max(0, x))
+const easeOut = (x) => 1 - Math.pow(1 - x, 3)
+const easeInOut = (x) => (1 - Math.cos(Math.PI * x)) / 2 // 起步、收尾都缓，中段也不冲
+const easeInOutStrong = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(2 - 2 * x, 3) / 2) // 报警推近用，更果断一点
+
+// 一组数（镜头目标点 x、z，视距倍数）从当前值缓动到新值；中途换目标就从此刻的值接着走
+const glide = (v) => ({ a: v, b: v, t0: 0, dur: 0, ease: easeInOut })
+function glideAt(g, now) {
+  const k = g.dur ? g.ease(clamp01((now - g.t0) / g.dur)) : 1
+  return g.a.map((a, i) => lerp(a, g.b[i], k))
+}
+function glideTo(g, to, now, dur, ease = easeInOut) {
+  Object.assign(g, { a: glideAt(g, now), b: to, t0: now, dur, ease })
+}
+// 全景的目标点往某个矿挪 k（0 = 不挪，1 = 矿在画面正中），视距乘 dk：[x, z, dk]
+function toward(code, k, dk = 1) {
+  const m = MINES.find((x) => x.code === code)
+  if (!m) return [view.target.x, view.target.z, dk]
+  const p = toWorld(m.lon, m.lat, 0)
+  return [lerp(view.target.x, p.x, k), lerp(view.target.z, p.z, k), dk]
+}
+
+// 各标牌相对自己的点位往四边伸出多远（按 1920×1080 的像素）：{ 编码或 'hq': [左, 右, 上, 下] }。
+// 标牌宽窄随状态变（"玉华 故障 1"比"玉华"宽），所以每次要挪镜头时现量；点位本身连光圈算 ±14 像素
+let extCache = {}
+function tagExtents() {
+  const out = (extCache = {})
+  const stage = el.value?.getBoundingClientRect()
+  if (!stage || !stage.width) return out
+  const s = stage.width / W // 整屏等比缩放的倍数
+  for (const t of el.value.parentElement.querySelectorAll('.tag[data-k]')) {
+    const o = t.getBoundingClientRect() // 外层宽高为 0，左上角就在点位上
+    const b = t.firstElementChild.getBoundingClientRect()
+    out[t.dataset.k] = [Math.min(-14, (b.left - o.left) / s), Math.max(14, (b.right - o.left) / s), Math.min(-14, (b.top - o.top) / s), Math.max(14, (b.bottom - o.top) / s)]
+  }
+  return out
+}
+// 镜头在 pose（[x, z, dk]）时，checks 里每一项（点位 key 往四边伸出 e、要落在框 box 里）是不是都满足。
+// 慢漂左右各转 1.8°，两头都要放得下
+let probe = null // 试位置用的镜头，不动真镜头
+const probeTarget = new THREE.Vector3()
+const DOT = [-14, 14, -14, 14] // 只看点位（连光圈）
+function fits(pose, checks) {
+  const v = view
+  probeTarget.set(pose[0], v.target.y, pose[1])
+  for (const yaw of [v.yaw - CAM.drift.yaw, v.yaw + CAM.drift.yaw]) {
+    setCamera(yaw, v.pitch, v.dist * pose[2], probeTarget, probe)
+    for (const { key, e, box } of checks) {
+      const p = key === 'hq' ? HQ : MINES.find((m) => m.code === key)
+      const [x, y] = toScreen(toWorld(p.lon, p.lat, H_MINE + 0.1), probe)
+      if (x + e[0] < box.x0 || x + e[1] > box.x1 || y + e[2] < box.y0 || y + e[3] > box.y1) return false
+    }
+  }
+  return true
+}
+// 往该矿挪 k，放不下就往回收（二分），找能放下的最大挪动量；不挪也放不下返回 null
+function plan(code, k, dk, checks) {
+  if (fits(toward(code, k, dk), checks)) return toward(code, k, dk)
+  if (!fits(toward(code, 0, dk), checks)) return null
+  let lo = 0, hi = k
+  for (let i = 0; i < 8; i++) { const mid = (lo + hi) / 2; if (fits(toward(code, mid, dk), checks)) lo = mid; else hi = mid }
+  return toward(code, lo, dk)
+}
+
+let clock = 0 // 最近一帧的时间（秒）
+let patrol = null // 第 1 层：巡视位置（glide）
+let alarm = null // 第 2 层：{ t0, w0, hold, g: 推近的目标点 }
+let drift = { s: 0, rate: 1, last: null } // 第 3 层：慢漂自己的钟，暂停时不走
+
+// 巡视：所有标牌都要留在两翼之间
+function patrolTo(code) {
+  if (!view) return
+  const ext = tagExtents()
+  const checks = [...MINES.map((m) => m.code), 'hq'].map((key) => ({ key, e: ext[key] || DOT, box: SAFE }))
+  const to = plan(code, CAM.patrol.k, 1, checks) || toward(code, 0)
+  if (!patrol || STILL) patrol = glide(to) // 截图时直接就位
+  else if (to.some((x, i) => Math.abs(x - patrol.b[i]) > 1e-4)) glideTo(patrol, to, clock, CAM.patrol.dur)
+}
+
+// 报警推近：推近该矿 → 停 hold 秒 → 退回。返回整套动作的秒数（④ 拿来和横幅对时间）。
+// 上一次还没退完又来一次：从此刻的位置接着推过去，停留重新计时
+// 推近时放不下全部，只保证：报警矿连标牌在安全框里；调度中心的点位（飞线汇到的地方）不进两翼——
+// 它的牌子放不下就淡出（最西边的矿报警时会这样；要是连牌子也保住，镜头几乎不能往西挪，推近就成了以徐州为中心放大）。
+// 先试推到 80%，放不下就少推一点
+function alarmFocus(code, { hold = CAM.alarm.hold, at = clock } = {}) {
+  if (!view) return 0
+  const ext = tagExtents()
+  const checks = [{ key: code, e: ext[code] || DOT, box: SAFE }, { key: 'hq', e: DOT, box: WINGS }]
+  const [d0, d1] = CAM.alarm.dist
+  let to = null
+  for (let dk = d0; !to && dk <= d1 + 1e-6; dk += 0.02) to = plan(code, CAM.alarm.k, dk, checks)
+  to = to || toward(code, 0, d1)
+  const w0 = alarmWeight(at)
+  if (alarm && w0 > 0) glideTo(alarm.g, to, at, CAM.alarm.in, easeInOutStrong)
+  else alarm = { g: glide(to) }
+  Object.assign(alarm, { t0: at, w0, hold })
+  return CAM.alarm.in + hold + CAM.alarm.out
+}
+function alarmWeight(now) {
+  if (!alarm) return 0
+  const { t0, w0, hold } = alarm
+  const { in: tin, out } = CAM.alarm
+  if (now < t0 + tin) return lerp(w0, 1, easeInOutStrong(clamp01((now - t0) / tin)))
+  if (now < t0 + tin + hold) return 1
+  return 1 - easeInOut(clamp01((now - t0 - tin - hold) / out))
+}
+
+// 慢漂的钟：平时和真实时间一样走；鼠标停在标牌、名册、巡视卡上时慢慢减速到停，移开再慢慢加速
+function driftClock(t) {
+  if (STILL) return Math.max(0, t - INTRO)
+  const dt = drift.last == null ? 0 : Math.min(0.1, Math.max(0, t - drift.last)) // 切走标签页再回来，别一下跳一大截
+  drift.last = t
+  if (t < INTRO) return 0
+  drift.rate += ((props.paused ? 0 : 1) - drift.rate) * (1 - Math.exp(-dt / CAM.drift.settle))
+  drift.s += dt * drift.rate
+  return drift.s
+}
+
+const target = new THREE.Vector3()
 function moveCamera(t) {
   const v = view
-  if (STILL && AT == null) return setCamera(v.yaw, v.pitch, v.dist, v.target)
-  if (t < INTRO) {
-    const k = ease(t / INTRO)
-    return setCamera(v.yaw - 14 * (1 - k), v.pitch + (78 - v.pitch) * (1 - k), v.dist * (1 + 0.75 * (1 - k)), v.target)
+  const s = driftClock(t)
+  let [x, z, dk] = glideAt(patrol, t)
+  const w = alarmWeight(t)
+  if (w > 0) {
+    const [ax, az, adk] = glideAt(alarm.g, t)
+    x = lerp(x, ax, w)
+    z = lerp(z, az, w)
+    dk = lerp(dk, adk, w)
   }
-  const s = t - INTRO
-  setCamera(v.yaw + 1.8 * Math.sin((2 * Math.PI * s) / 40), v.pitch + 0.6 * Math.sin((2 * Math.PI * s) / 52), v.dist, v.target)
+  target.set(x, v.target.y, z)
+  const dist = v.dist * dk
+  if (STILL && AT == null) return setCamera(v.yaw, v.pitch, dist, target)
+  if (t < INTRO) {
+    const k = easeOut(t / INTRO)
+    return setCamera(v.yaw - 14 * (1 - k), v.pitch + (78 - v.pitch) * (1 - k), dist * (1 + 0.75 * (1 - k)), target)
+  }
+  const d = CAM.drift
+  setCamera(v.yaw + d.yaw * Math.sin((2 * Math.PI * s) / d.yawT), v.pitch + d.pitch * Math.sin((2 * Math.PI * s) / d.pitchT), dist, target)
+}
+
+// 临时：看报警推近的效果（④ 接上真正的触发条件后删）。?alarmcam=新安 或 ?alarmcam=夏阔坦,张双楼,新安（轮流）：
+// 开场后第 6 秒推近一次，之后每 20 秒一次。配合 ?still=1&at=秒数 可以截推近过程中的某一帧
+const ALARM_DEMO = (Q.get('alarmcam') || '').split(',').map((n) => MINES.find((m) => m.name === n || m.code === n)?.code).filter(Boolean)
+let demo = { next: INTRO + 2.8, i: 0 }
+function alarmDemo(t) {
+  while (ALARM_DEMO.length && t >= demo.next) {
+    alarmFocus(ALARM_DEMO[demo.i++ % ALARM_DEMO.length], { at: demo.next })
+    demo.next += 20
+  }
 }
 
 let lastKey = ''
@@ -492,7 +655,19 @@ function updateAnchors() {
     hq: toScreen(toWorld(HQ.lon, HQ.lat, H_MINE + 0.1)),
   }
   const key = Object.values(a).map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join('|') // 没变就不更新，省得标牌层每帧重排
-  if (key !== lastKey) { lastKey = key; anchors.value = a }
+  if (key === lastKey) return
+  lastKey = key
+  anchors.value = a
+  // 伸进两翼的标牌藏起来：已经藏着的要退回框里 10 像素才再露出来
+  const was = new Set(hiddenTags.value)
+  const hide = Object.keys(a).filter((k) => {
+    const e = extCache[k]
+    if (!e) return false
+    const m = was.has(k) ? 10 : 0
+    const [x, y] = a[k]
+    return x + e[0] < WINGS.x0 + m || x + e[1] > WINGS.x1 - m || y + e[2] < WINGS.y0 + m || y + e[3] > WINGS.y1 - m
+  })
+  if (hide.join() !== hiddenTags.value.join()) hiddenTags.value = hide
 }
 
 // 页面背景：和 LayoutA 的底色一样（画布不透明，辉光后处理和透明背景一起用容易出问题）
@@ -519,7 +694,8 @@ function backgroundTexture() {
 }
 
 function render(t) {
-  if (view) { moveCamera(t); updateAnchors() }
+  clock = t
+  if (view) { alarmDemo(t); moveCamera(t); updateAnchors() }
   for (const f of animStatic) f(t)
   for (const f of anim) f(t)
   for (const m of flowMats) m.uniforms.uTime.value = t
@@ -566,7 +742,13 @@ onMounted(async () => {
   const [full, relief] = await Promise.all([loadChinaGeo(), loadRelief().catch(() => null)])
   const geo = buildProvinces(full, relief)
   view = fitView(geo)
+  probe = camera.clone()
   buildDynamic()
+  // 先摆到全景、让标牌画出来（要量它们多宽），再定巡视位置
+  setCamera(view.yaw, view.pitch, view.dist, view.target)
+  updateAnchors()
+  await nextTick()
+  patrolTo(props.focus)
 
   if (STILL) render(AT ?? 2.2 + INTRO)
   else {
@@ -576,7 +758,16 @@ onMounted(async () => {
   }
 })
 
+watch(() => props.focus, patrolTo)
+// 有矿的状态变了，标牌宽窄跟着变：等标牌重画完，按新宽度再核一次巡视位置（没变就不动）
+watch(() => props.mines.map((m) => `${m.status}${m.alarmNow || 0}/${m.faultNow || 0}`).join(), () => nextTick(() => {
+  patrolTo(props.focus)
+  if (STILL && composer && view) render(AT ?? 2.2 + INTRO)
+}))
 watch(() => [props.mines, props.focus], () => { buildDynamic(); if (STILL && composer && view) render(AT ?? 2.2 + INTRO) }, { deep: true })
+
+// ④ 报警时刻用：mapRef.alarmFocus(矿编码) 推近该矿、停一会儿再退回（见上面 alarmFocus）
+defineExpose({ alarmFocus })
 
 onBeforeUnmount(() => {
   cancelAnimationFrame(raf)

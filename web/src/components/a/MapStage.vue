@@ -25,6 +25,7 @@ const STILL = new URLSearchParams(location.search).has('still') // 截图用：�
 const props = defineProps({
   mines: { type: Array, required: true },
   focus: { type: String, default: null },
+  paused: Boolean, // 3D 版拿来停镜头慢漂；2D 地图不动，用不到（声明了免得落到根元素上变成 paused="false"）
 })
 const emit = defineEmits(['select', 'hover'])
 const el = ref(null)
