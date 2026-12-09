@@ -54,6 +54,7 @@ export function useAlarmSound(data, enabled, demo = () => false) {
   const lastBurst = new Map() // 测点 → 上次连响 3 组的时刻
   let lastRing = 0 // 上一次真响出来的时刻（浏览器拦着没响出来的不算，解锁后马上补响）
   let burstTimers = []
+  let burstEnd = 0 // 刚超限的连响还没响完时，定时提醒不插进来（不然两组提示音挨着响）
   let sayTimer = null
   let first = true
 
@@ -67,6 +68,7 @@ export function useAlarmSound(data, enabled, demo = () => false) {
   function burst() {
     burstTimers.forEach(clearTimeout)
     burstTimers = BURST_MS.map((ms) => setTimeout(ring, ms))
+    burstEnd = Date.now() + BURST_MS[BURST_MS.length - 1] + 500
   }
 
   watch(data, () => {
@@ -88,7 +90,7 @@ export function useAlarmSound(data, enabled, demo = () => false) {
   // 每秒看一次：有在响的超限、离上次响过了 2 分钟（或者还从没响出来过），就响一组
   const tick = setInterval(() => {
     now.value = Date.now()
-    if (ringing.value.length && now.value - lastRing >= REPEAT_MS) ring()
+    if (ringing.value.length && now.value > burstEnd && now.value - lastRing >= REPEAT_MS) ring()
   }, 1000)
   onBeforeUnmount(() => {
     clearInterval(tick)
@@ -108,6 +110,7 @@ export function useAlarmSound(data, enabled, demo = () => false) {
       for (const a of ringing.value) m.set(a.id, until)
       snoozed.value = m
       burstTimers.forEach(clearTimeout)
+      burstEnd = 0
       clearTimeout(sayTimer)
       stopSpeak()
       now.value = Date.now()
