@@ -13,5 +13,5 @@ for i in $(seq 1 30); do
   [ "$code" = 200 ] && break
   sleep 1
 done
-echo "http://10.208.128.4:8080/aqjk/ -> $code（等了约 ${i} 秒）"
+echo "http://10.208.128.4:8080/aqjk/ -> ${code}（等了约 ${i} 秒）"
 NO_PROXY='*' no_proxy='*' curl -s -m 10 -o /dev/null -w "旧 xjlw -> %{http_code}\n" http://10.208.128.4:8080/xjlw/layuicms/login.html
