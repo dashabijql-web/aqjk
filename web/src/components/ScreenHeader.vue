@@ -39,7 +39,7 @@
 
     <div class="left">
       <span class="tag" v-if="mock">演示数据</span>
-      <span class="scope">新疆片区 · 陕甘片区 · 托管矿井</span>
+      <span class="scope">新疆片区 · 陕甘片区 · 徐州片区 · 托管矿井</span>
       <span class="sep" />
       <span class="refresh"><i class="dot" />每 {{ refreshSeconds }} 秒刷新</span>
     </div>
