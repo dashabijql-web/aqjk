@@ -29,16 +29,17 @@ function spoken(addr) {
     .replace(/\d{4,}(?![\d米])/g, (n) => n.split('').join(' ')) // 工作面编号逐位念："52111" → "5 2 1 1 1"（不然会念成"五万二千……"）
     .replace(/#/g, '号')
 }
-export function sayText(list) {
+export function sayText(list, demo = false) {
   const parts = list.slice(0, 3).map((a) => {
     const co = GAS_SENSOR[a.sensorType] === 'co'
     const v = co ? `${a.value} ppm` : `百分之${a.value}`
     return `${a.mineName}，${spoken(a.address)}，${co ? '一氧化碳' : '甲烷'}超限，${v}`
   })
-  return `注意，${parts.join('；')}${list.length > 3 ? `；另有${list.length - 3}处` : ''}。`
+  // 演示数据时开头先说"演示数据"，免得听的人当成真报警
+  return `${demo ? '演示数据，' : ''}注意，${parts.join('；')}${list.length > 3 ? `；另有${list.length - 3}处` : ''}。`
 }
 
-export function useAlarmSound(data, enabled) {
+export function useAlarmSound(data, enabled, demo = () => false) {
   const now = ref(Date.now())
   const snoozed = ref(new Map()) // 报警 id → 静音到几点
   const live = computed(() => (data.value?.alarms || []).filter((a) => a.ongoing && isGasOver(a)))
@@ -61,7 +62,7 @@ export function useAlarmSound(data, enabled) {
     if (!alarmTone()) return
     lastRing = Date.now()
     clearTimeout(sayTimer)
-    sayTimer = setTimeout(() => { if (enabled() && ringing.value.length) speak(sayText(ringing.value)) }, 1500)
+    sayTimer = setTimeout(() => { if (enabled() && ringing.value.length) speak(sayText(ringing.value, demo())) }, 1500)
   }
   function burst() {
     burstTimers.forEach(clearTimeout)

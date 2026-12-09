@@ -175,7 +175,7 @@ const am = useAlarmMoment(data, {
   },
 })
 // 报警声音（2026-12-09 改）：不再只在弹横幅时轻响一声，改成没结束就隔 2 分钟再响，见 useAlarmSound
-const snd = useAlarmSound(data, () => props.sound)
+const snd = useAlarmSound(data, () => props.sound, () => props.mock)
 // 巡视停在该矿：至少停到横幅退场后 2 秒；该矿此时已是报警状态，按报警矿停 20 秒算
 function lockOn(code) {
   lockUntil.value = Date.now() + (BANNER_S + 2) * 1000
