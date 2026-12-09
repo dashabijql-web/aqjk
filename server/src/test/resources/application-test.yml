@@ -1,0 +1,9 @@
+# 测试用的假连接（不连库），test 配置。不能叫 application.yml：会把正式那份整个挡住。
+aqjk:
+  dbs:
+    xj: { url: "jdbc:oracle:thin:@test-xj:1521:ORCL", username: t, password: t }
+    sg: { url: "jdbc:oracle:thin:@test-sg:1521:XJLW", username: t, password: t }
+    tg: { url: "jdbc:oracle:thin:@test-tg:1522:ORCL", username: t, password: t }
+logging:
+  file:
+    name: ""

@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <!-- 安全监控联网平台后端：接口 + 页面（web/dist 打进 jar），独立部署在 128.4（WinSW 服务 aqjk-api，端口 18080）。
+       版本选择见 docs/改版计划.md 第二阶段"技术栈和部署"和 A0。 -->
+  <parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>4.2.0</version>
+    <relativePath/>
+  </parent>
+
+  <groupId>com.xkjt</groupId>
+  <artifactId>aqjk-server</artifactId>
+  <version>0.3.0</version>
+  <name>aqjk-server</name>
+
+  <properties>
+    <!-- 128.4 是 Windows Server 2012 R2，Temurin 17 是最后一个支持它的版本 -->
+    <java.version>17</java.version>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <!-- 前端打包结果；mvn package 前先在 web 目录 npm run build（build.sh 会做） -->
+    <web.dist>${project.basedir}/../web/dist</web.dist>
+  </properties>
+
+  <!-- 依赖一律走阿里云镜像：id 用 central，盖掉 Maven 默认的中央仓库（只对本项目生效，不动 ~/.m2） -->
+  <repositories>
+    <repository>
+      <id>central</id>
+      <url>https://maven.aliyun.com/repository/public</url>
+      <snapshots><enabled>false</enabled></snapshots>
+    </repository>
+  </repositories>
+  <pluginRepositories>
+    <pluginRepository>
+      <id>central</id>
+      <url>https://maven.aliyun.com/repository/public</url>
+      <snapshots><enabled>false</enabled></snapshots>
+    </pluginRepository>
+  </pluginRepositories>
+
+  <dependencies>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-webmvc</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-configuration-processor</artifactId>
+      <optional>true</optional>
+    </dependency>
+
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-webmvc-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <finalName>aqjk</finalName>
+    <plugins>
+      <!-- 没打包前端就停下，免得把空页面打进 jar（不用 enforcer 的 requireFilesExist：路径里带 .. 时它会误判为不存在） -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-antrun-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>web-dist-exists</id>
+            <phase>validate</phase>
+            <goals><goal>run</goal></goals>
+            <configuration>
+              <target>
+                <fail message="找不到 web/dist/index.html：先在 code/aqjk/web 里 npm run build（或直接用 server/build.sh）">
+                  <condition><not><available file="${web.dist}/index.html"/></not></condition>
+                </fail>
+              </target>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <!-- 页面打进 jar 的 static/，由 Spring Boot 直接提供 -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-resources-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>copy-web-dist</id>
+            <phase>process-resources</phase>
+            <goals><goal>copy-resources</goal></goals>
+            <configuration>
+              <outputDirectory>${project.build.outputDirectory}/static</outputDirectory>
+              <resources>
+                <resource><directory>${web.dist}</directory></resource>
+              </resources>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
+        <executions>
+          <!-- 版本号和打包时间，/api/health 里显示，部署后好确认换上的是哪一版 -->
+          <execution>
+            <goals><goal>build-info</goal></goals>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

@@ -1,0 +1,79 @@
+# 默认配置（不含任何账号密码）。
+# 128.4 上服务目录的 config/application.yml 会盖掉这里的同名项：三个库的连接、以后要改的规则都写在那里（不进仓库，样子见 config-example/）。
+# Mac 上开发用 dev 配置（application-dev.yml），库的连接从项目根目录的交接 md 读。
+
+server:
+  port: 18080
+  shutdown: graceful
+  compression:
+    enabled: true
+    min-response-size: 2KB
+    mime-types: text/html,text/css,application/javascript,text/javascript,application/json,image/svg+xml
+
+spring:
+  application:
+    name: aqjk
+  main:
+    banner-mode: "off"
+  web:
+    resources:
+      # 页面、字体、地图、语音包每次都向服务器确认有没有变（没变回 304）；
+      # 带哈希的 assets/ 另外设成长期缓存（见 WebConfig）
+      cache:
+        cachecontrol:
+          no-cache: true
+
+logging:
+  file:
+    name: logs/aqjk.log
+  charset:
+    file: UTF-8
+  logback:
+    rollingpolicy:
+      max-file-size: 20MB
+      max-history: 30
+      total-size-cap: 1GB
+
+aqjk:
+  # 三个库的连接（url / username / password）只写在仓库外的配置里，这里只放名字
+  dbs:
+    xj:
+      name: 新疆库
+    sg:
+      name: 陕甘库
+    tg:
+      name: 托管库
+
+  # 展示的 11 个矿（和 web/src/config/mines.js 一致；地图位置只在前端）。
+  # region = 页面上归哪个片区；db = 数据在哪个库。两者不一定相同：张双楼数据在陕甘库，但归徐州片区。
+  mines:
+    - { code: "652201028630", name: 哈密,     region: xj, db: xj }
+    - { code: "652923021494", name: 天山俄矿, region: xj, db: xj }
+    - { code: "652923021507", name: 夏阔坦,   region: xj, db: xj }
+    - { code: "654226009814", name: 赛尔六矿, region: xj, db: xj }
+    - { code: "654226019550", name: 赛尔红山, region: xj, db: xj }
+    - { code: "610301006605", name: 郭家河,   region: sg, db: sg }
+    - { code: "620823009201", name: 新安,     region: sg, db: sg }
+    - { code: "620823009202", name: 百贯沟,   region: sg, db: sg }
+    - { code: "620823009203", name: 张双楼,   region: xz, db: sg }
+    - { code: "110201801000", name: 森泰,     region: tg, db: tg }
+    - { code: "141026014453", name: 玉华,     region: tg, db: tg }
+
+  # 现场特例和口径（出处：docs/改版计划.md 第二阶段"4 件数据口径"和第 17 项下面的"分类规则"）。
+  # 要改时在 config/application.yml 里写同名项；列表是整个替换，不是追加。
+  rules:
+    # 甲烷、CO 最高值只取井下环境测点
+    methane-types: ["0001", "0011", "0043"]
+    # 个别矿把类型填错了：玉华照库里错位的字典把激光甲烷填成了 0044（标准里 0044 是氨气）
+    methane-types-by-mine:
+      "141026014453": ["0044"]
+    co-types: ["0004"]
+    # 安装位置带这些词的不算环境测点（抽采管道）
+    pipe-exclude-words: [管道, 管路, 埋管]
+    # 设备开停 1004 里，位置带这些词、又不带"压风机"的，算局部通风机
+    local-fan:
+      sensor-type: "1004"
+      include-words: [局部通风, 局扇, 主扇, 备扇, 主风机, 备风机]
+      exclude-words: [压风机]
+    # 测点多久没数据算不在线（郭家河分批上传，有的晚到 10～18 分钟，所以用 30 分钟）
+    online-window-minutes: 30

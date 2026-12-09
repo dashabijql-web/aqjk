@@ -14,6 +14,11 @@
   - `src/api/index.js` 取数入口，`VITE_USE_MOCK=false` 时改走后端
   - `src/config/fonts.js` 字体统一入口：标题用阿里妈妈数黑体（`var(--title)`），数字用 Barlow Condensed（`var(--num)`，ECharts 里用 `NUM_FONT`）。页面挂载前先等字体加载好（最多 3 秒），免得图表用回退字体画出来
   - `src/assets/fonts/alimama-shuheiti/` 数黑体官方 woff2 原文件和法律声明。**不要裁字、不要转格式**：法律声明不许"转换、拆分"。打包时法律声明会复制一份到 `dist/fonts/`
+- `server/` 后端（2026-12-09 起，第二阶段 A）：Spring Boot 4.2 + Java 17 + Maven，打成一个 jar，页面（`web/dist`）也打进去由它提供，端口 18080。以后在 128.4 上用 WinSW 装成服务 `aqjk-api`
+  - 打包：`bash server/build.sh`（先 `npm run build`，再用 `~/.local/opt/jdk-17` 跑测试、打包，产物 `server/target/aqjk.jar`）；`bash server/build.sh run` 打包后在本机起服务，打开 http://localhost:18080/ ，`/api/health` 看版本
+  - Maven 依赖走阿里云镜像：`pom.xml` 里用 id `central` 声明，只对本项目生效，不动 `~/.m2`
+  - 配置：`src/main/resources/application.yml` 是默认值（11 个矿、现场特例规则 `aqjk.rules`，不含账号密码）。三个库的连接：128.4 上写在服务目录 `config/application.yml`（样子见 `server/config-example/`，不进仓库）；Mac 上用 dev 配置（`--spring.profiles.active=dev`，在 `server` 目录里运行）从项目根目录的交接 md 读。缺了哪个库、矿配错了库，启动时直接报错说清楚
+  - 前端 `npm run dev` 时 `/api` 转给本机 18080
 - `tools/Q.java` 只读查库小工具（Oracle 11.2，Python 驱动连不上，用 JDBC）：
   `java -cp ~/.m2/repository/com/oracle/ojdbc/ojdbc8/19.3.0.0/ojdbc8-19.3.0.0.jar tools/Q.java <xj|sg|tg> "select ..."`
   账号从项目根目录的交接 md 里读，连接设为只读。

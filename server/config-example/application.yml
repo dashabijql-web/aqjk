@@ -1,0 +1,21 @@
+# 128.4 上服务目录 config/application.yml 的样子（真文件不进仓库）。
+# 服务从服务目录启动时，Spring Boot 自动读 ./config/application.yml，盖掉 jar 里的同名项。
+# 账号密码照项目根目录"项目交接-服务器及源码信息.md"的数据库表填；文件只给服务账号和管理员能读。
+aqjk:
+  dbs:
+    xj:
+      url: "jdbc:oracle:thin:@10.208.128.4:1521:ORCL"
+      username: "（填）"
+      password: "（填）"
+    sg:
+      url: "jdbc:oracle:thin:@10.11.100.64:1521:XJLW"
+      username: "（填）"
+      password: "（填）"
+    tg:
+      url: "jdbc:oracle:thin:@10.11.100.60:1522:ORCL"
+      username: "（填）"
+      password: "（填）"
+
+  # 规则要改时在这里写同名项（列表是整个替换）。例：
+  # rules:
+  #   pipe-exclude-words: [管道, 管路, 埋管, 抽采]

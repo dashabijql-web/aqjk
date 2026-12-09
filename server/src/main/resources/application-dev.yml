@@ -1,0 +1,15 @@
+# Mac 上开发用（--spring.profiles.active=dev，在 server 目录里运行）。
+# 三个库的连接从项目根目录的交接 md 读（和 tools/Q.java 一样），md 里那张表的行名写在下面。
+aqjk:
+  handoff-md: ../../../项目交接-服务器及源码信息.md
+  dbs:
+    xj:
+      handoff-row: 新疆联网（新疆库）
+    sg:
+      handoff-row: 新疆联网（陕甘库，主库）
+    tg:
+      handoff-row: 托管矿井
+
+logging:
+  file:
+    name: logs/aqjk-dev.log

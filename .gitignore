@@ -13,3 +13,9 @@ release/*
 
 # 离线语音包的样音原始 wav（留同名 .ogg 进仓库）
 tools/voice/samples/*.wav
+
+# 后端：打包产物、本机日志、本机数据（以后的 SQLite）、真配置（含库的账号密码，样子见 server/config-example/）
+server/target/
+server/logs/
+server/data/
+server/config/
