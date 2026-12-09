@@ -33,7 +33,7 @@ const GAS_TIP = '井下环境测点此刻的最高值（不含抽采管道、正
 
 // 名册顺序固定（按片区），不随状态跳来跳去，领导找自己关心的矿位置不变；出问题的行靠颜色区分
 const groups = computed(() => Object.entries(REGIONS).map(([key, r]) => ({ key, name: r.name, mines: props.mines.filter((m) => m.region === key) })))
-const over = (g) => g && g.alarm != null && g.value >= g.alarm
+const over = (g) => g && g.alarm > 0 && g.value >= g.alarm // 报警值是 0 或空的不判（库里个别测点 ALARM_MAX 填 0）
 
 // 名册状态变化轻闪（第 10 项；第四轮评审：只在变坏时闪）
 const RANK = { normal: 0, fault: 1, offline: 1, alarm: 2 }

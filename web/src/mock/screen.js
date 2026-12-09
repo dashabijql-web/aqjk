@@ -369,7 +369,7 @@ function snapshot() {
       status: offline ? 'offline' : alarmNow ? 'alarm' : faultNow ? 'fault' : 'normal',
       lastTime: fmt(lastTime),
       sensors,
-      sensorsOnline,
+      sensorsOnline: offline ? 0 : sensorsOnline, // 离线矿的测点都算不在线（第七轮评审：玉华离线时顶上还是 99.7%，和传感器板块对不上）
       stations: STATIONS[m.code],
       alarmNow: offline ? 0 : alarmNow, // 进行中的报警（超限、断电、馈电异常）
       faultNow: offline ? 0 : faultNow, // 进行中的故障（断线、基站不通等）
@@ -447,7 +447,7 @@ function snapshot() {
   const sensorKinds = KINDS.map((k, i) => {
     const per = mines.map((m) => {
       const total = SENSOR_KINDS[m.code][i]
-      return { code: m.code, name: m.name, region: m.region, total, online: m.status === 'offline' ? 0 : total }
+      return { code: m.code, name: m.name, region: m.region, total, online: m.status === 'offline' ? 0 : total, offline: m.status === 'offline' }
     })
     const sum = (arr) => ({ total: arr.reduce((s, p) => s + p.total, 0), online: arr.reduce((s, p) => s + p.online, 0) })
     return {

@@ -11,10 +11,11 @@
         <span class="addr" :title="alarm.address">{{ place }}</span>
         <span class="val"><b class="num">{{ alarm.value }}</b>{{ unit }}</span>
         <span class="lim">报警值 <b class="num">{{ alarm.alarmValue }}</b>{{ unit }}<i class="sep">·</i><span class="t num">{{ hhmmss(alarm.start) }}</span></span>
+        <!-- 只写数，矿名放悬停：长地址 + 几个按钮一起出现时横幅会超过两翼之间的宽度（第七轮评审） -->
         <button v-if="others.length" class="cap" :title="others.map((a) => a.mineName + ' ' + a.address).join('\n')" @click="$emit('switch', others[0].id)">
-          另有 {{ others.length }} 矿超限（{{ others.map((a) => a.mineName).join('、') }}）
+          另有 {{ others.length }} 矿超限
         </button>
-        <button v-if="muteable" class="mute" title="这条报警静音 10 分钟，到时还没恢复就接着响" @click="$emit('snooze')">静音 10 分钟</button>
+        <button v-if="muteable" class="mute" title="当前在响的超限报警静音 10 分钟，期间新来的照常响；到时还没恢复就接着响" @click="$emit('snooze')">静音 10 分钟</button>
         <button v-if="!moment.steal" class="loc" @click="$emit('locate')">定位查看</button>
         <button class="x" title="关闭" @click="$emit('close')">×</button>
       </div>
@@ -91,6 +92,7 @@ const place = computed(() => (props.alarm?.address || '').replace(/(一氧化碳
   height: 44px;
   min-width: 580px;
   padding: 0 8px 0 14px;
+  max-width: 1040px; /* 两翼之间 1076px（第七轮评审） */
 }
 
 .chip {
@@ -102,7 +104,7 @@ const place = computed(() => (props.alarm?.address || '').replace(/(一氧化碳
   border-radius: 2px;
 }
 .mine { font-family: var(--title); font-size: 20px; letter-spacing: 2px; color: #fff; }
-.addr { max-width: 280px; overflow: hidden; text-overflow: ellipsis; font-size: 15px; color: #f2d9de; }
+.addr { flex: 0 1 220px; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 15px; color: #f2d9de; }
 .val { margin-left: auto; font-size: 14px; color: #ff9aa8; }
 .val b { font-family: var(--num); font-size: 28px; font-weight: 700; color: #ff6b7f; margin-right: 2px; text-shadow: 0 0 12px rgba(255, 61, 87, 0.55); }
 .lim { font-size: 13px; color: #c9a0a8; }

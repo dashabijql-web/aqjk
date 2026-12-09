@@ -14,13 +14,14 @@ const legend = Object.entries(STATUS).map(([key, v]) => ({ key, ...v }))
 <style scoped>
 .legend {
   position: absolute;
-  left: 760px; /* 不压在海南岛上（海南岛在 x≈1090 一带） */
-  bottom: 30px;
+  left: 890px; /* 和下方的"重点传感器在线"板块居中对齐（板块 432～1348，第七轮评审：原来 760 歪在左边） */
+  bottom: 14px;
   transform: translateX(-50%);
   display: flex;
   gap: 22px;
   font-size: 13px;
   color: #8fb0d2;
+  text-shadow: 0 0 3px #020812, 0 0 6px #020812; /* 下面还露着一段沿海的亮线，字压在上面要看得清（第七轮评审后板块下移） */
   pointer-events: none;
   z-index: 2;
 }

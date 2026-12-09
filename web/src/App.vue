@@ -93,9 +93,11 @@ async function load() {
 
 // ---- 声音总开关（2026-12-09 用户：默认开）：记住上次的选择；浏览器拦着不让出声时，第一次点页面就解锁（顶栏有提示） ----
 // 方案甲只给甲烷、CO 超限响（composables/useAlarmSound）；下面的 beep 只管旧布局
-const sound = ref(localStorage.getItem('aqjk-sound') !== 'off')
+// 演示数据和真实数据分开记（第七轮评审：演示时嫌吵关了，上真数据后不能跟着一直关着）
+const SOUND_KEY = USE_MOCK ? 'aqjk-sound-demo' : 'aqjk-sound'
+const sound = ref(localStorage.getItem(SOUND_KEY) !== 'off')
 watch(sound, (on) => {
-  localStorage.setItem('aqjk-sound', on ? 'on' : 'off')
+  localStorage.setItem(SOUND_KEY, on ? 'on' : 'off')
   if (!on) stopSpeak()
 })
 initAudio()

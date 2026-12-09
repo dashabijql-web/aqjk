@@ -10,7 +10,7 @@
     <div id="map-tip-layer" class="tip-layer" />
 
     <TopBar :mock="mock" :sound="sound" :fx="fx" :update-time="data?.updateTime" :refresh-seconds="refreshSeconds"
-      :ringing="snd.ringing.value.length" :snooze-left="snd.snoozeLeft.value" :audio-ready="audioReady" :voice-ready="voiceReady" @toggle-sound="$emit('toggle-sound')" @snooze="snd.snooze" />
+      :ringing="snd.ringing.value.length" :snooze-left="snd.snoozeLeft.value" :audio-ready="audioReady && !speechBlocked" :voice-ready="voiceReady" @toggle-sound="$emit('toggle-sound')" @snooze="snd.snooze" />
 
     <template v-if="data">
       <KpiRow class="kpi" :kpi="data.kpi" :regions="data.regions" />
@@ -25,7 +25,7 @@
           <WingTitle title="近 24 小时报警" sub="超限、断电、馈电异常" />
           <TrendChart :trend="data.trend24h" />
         </section>
-        <PatrolCard class="patrol" style="--i: 2" :mine="focusMine" :index="focusIndex" :total="data.mines.length" :paused="paused" :period="wait" :cycle="cycle"
+        <PatrolCard class="patrol" style="--i: 2" :mine="focusMine" :index="focusIndex" :total="data.mines.length" :paused="paused" :period="wait" :cycle="cycle" :update-time="data.updateTime"
           @mouseenter="hoverCard = true" @mouseleave="hoverCard = false" />
       </aside>
 
@@ -54,7 +54,7 @@
 
     <!-- 报警时刻（④）：四边红晕 + 横幅（只给甲烷、CO 超限） -->
     <AlarmMoment :fx="fx" :moment="am.moment.value" :alarm="am.alarm.value" :others="am.others.value"
-      :muteable="sound && !!am.alarm.value && snd.isRinging(am.alarm.value.id)"
+      :muteable="sound && audioReady && !!am.alarm.value && snd.isRinging(am.alarm.value.id)"
       @close="am.close" @locate="locate" @switch="am.switchTo" @hover="am.hover" @snooze="snd.snooze" />
   </div>
 </template>
@@ -77,7 +77,7 @@ import SensorBand from '../components/a/SensorBand.vue'
 import AlarmMoment from '../components/a/AlarmMoment.vue'
 import { useAlarmMoment } from '../composables/useAlarmMoment'
 import { provideIntro, introVars, T } from '../composables/useIntro'
-import { audioReady, voiceReady } from '../utils/sound'
+import { audioReady, voiceReady, speechBlocked } from '../utils/sound'
 import { useAlarmSound } from '../composables/useAlarmSound'
 
 const props = defineProps({
@@ -175,7 +175,7 @@ const am = useAlarmMoment(data, {
   },
 })
 // 报警声音（2026-12-09 改）：不再只在弹横幅时轻响一声，改成没结束就隔 2 分钟再响，见 useAlarmSound
-const snd = useAlarmSound(data, () => props.sound, () => props.mock)
+const snd = useAlarmSound(data, () => props.sound, () => props.mock, () => intro.phase === 'done')
 // 巡视停在该矿：至少停到横幅退场后 2 秒；该矿此时已是报警状态，按报警矿停 20 秒算
 function lockOn(code) {
   lockUntil.value = Date.now() + (BANNER_S + 2) * 1000
@@ -219,8 +219,8 @@ const cam = computed(() => {
 .is-3d .curtain.r { width: 520px; background: linear-gradient(270deg, rgba(3, 9, 22, 0.94) 0%, rgba(3, 9, 22, 0.9) 75%, rgba(3, 9, 22, 0) 100%); }
 
 .tip-layer { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
-/* 传感器在线：两翼之间（左翼右边 412、南海小框左边 1366），底边让开图例（y≈1032） */
-.sband { position: absolute; left: 444px; width: 900px; bottom: 60px; z-index: 3; }
+/* 重点传感器在线：两翼之间（左翼右边 412、南海小框左边 1366）；第七轮评审后下移 16px，盖住海南岛底边、让出台湾，底边和南海小框底边对齐 */
+.sband { position: absolute; left: 432px; width: 916px; bottom: 44px; z-index: 3; }
 
 .kpi { position: absolute; top: 74px; left: 50%; transform: translateX(-50%); z-index: 3; }
 

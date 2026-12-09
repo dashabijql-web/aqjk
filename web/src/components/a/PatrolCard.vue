@@ -25,7 +25,7 @@
       </div>
     </div>
     <div class="spark">
-      <div class="k sk"><span>近 24 小时{{ curve.name }}最高值（每小时）</span><span v-if="curve.peak" class="pk">峰值 <b :class="{ over: curve.peak.over }">{{ curve.peak.text }}</b> {{ curve.unit }} · {{ curve.peak.hour }}时</span></div>
+      <div class="k sk"><span title="每小时的最高值">近 24 小时{{ curve.name }}最高</span><span v-if="curve.peak" class="pk">峰值 <b :class="{ over: curve.peak.over }">{{ curve.peak.text }}</b> {{ curve.unit }}<template v-if="curve.peak.hour"> · {{ curve.peak.hour }}时</template></span></div>
       <div ref="el" class="chart" />
     </div>
     <div class="ft">
@@ -41,7 +41,7 @@
 import { ref, computed } from 'vue'
 import { useChart, tooltipStyle } from '../../utils/echarts'
 import { useNow } from '../../composables/useNow'
-import { ago } from '../../utils/format'
+import { ago, parseTime } from '../../utils/format'
 import { T, onIntroAt } from '../../composables/useIntro'
 
 const props = defineProps({
@@ -51,6 +51,7 @@ const props = defineProps({
   paused: Boolean,
   period: { type: Number, default: 12000 }, // 这个矿停多久（毫秒）：报警矿 20 秒、其余 12 秒、手动点选后 30 秒
   cycle: { type: Number, default: 0 },
+  updateTime: { type: String, default: '' }, // 数据更新时间：曲线最后一个点是这一刻所在的整点（不用浏览器自己的钟，跨整点时差 1 分钟会错 1 小时）
 })
 const el = ref(null)
 const now = useNow()
@@ -58,7 +59,7 @@ const now = useNow()
 const stText = computed(() => ({ alarm: '报警', fault: '故障', offline: '离线', normal: '正常' })[props.mine?.status] || '')
 // 读数是 0 时不写位置（全矿都是 0，说不上哪个最高）
 // 超过这个测点自己的报警值才变红
-const over = (g) => g && g.alarm != null && g.value >= g.alarm
+const over = (g) => g && g.alarm > 0 && g.value >= g.alarm // 报警值是 0 或空的不判（库里个别测点 ALARM_MAX 填 0）
 const where = (g, unit) => (!g || !g.value || !g.address ? '' : `${g.address} · 报警值 ${g.alarm}${unit}`)
 
 // 小曲线画甲烷还是 CO：此刻 CO 有读数、或近 24 小时有过 CO 超限，就画 CO（真实情况甲烷平时很低、
@@ -68,20 +69,24 @@ const curve = computed(() => {
   if (!m) return { name: '甲烷', unit: '%', data: [] }
   const co = !!(m.coAt?.value > 0 || m.coAlarm24h > 0)
   const data = (co ? m.coTrend : m.ch4Trend) || []
-  const alarm = co ? m.coTrendAlarm ?? null : null // 甲烷的报警值（0.5～1.5%）比读数高几十倍，画出来曲线就压平了，不画
+  // 甲烷的报警值（0.5～1.5%）比读数高几十倍，画出来曲线就压平了，不画；报警值是 0 或空的也不画、不判超限
+  const alarm = co && m.coTrendAlarm > 0 ? m.coTrendAlarm : null
   let peak = null
-  if (data.length) {
-    const v = Math.max(...data)
+  const vals = data.filter((x) => x != null) // 缺数据的小时是 null，不参与峰值
+  if (vals.length) {
+    const v = Math.max(...vals)
     const i = data.lastIndexOf(v)
-    peak = { text: co ? String(v) : v.toFixed(2), hour: hourOf(i, data.length), over: alarm != null && v >= alarm }
+    // 一整天都是 0：只写"峰值 0"，不写几点（说不上哪个小时最高）
+    peak = { text: co ? String(v) : v.toFixed(2), hour: v > 0 ? hourOf(i, data.length) : '', over: alarm != null && v >= alarm }
   }
   return { name: co ? ' CO ' : '甲烷', unit: co ? 'ppm' : '%', co, data, alarm, peak }
 })
 
 // 第 i 个点是几点（最后一个是当前这个小时）；不是今天的写"昨天"
 function hourOf(i, len) {
-  const t = new Date(new Date().setMinutes(0, 0, 0) - (len - 1 - i) * 3600000)
-  return (t.getDate() === new Date().getDate() ? '' : '昨天 ') + String(t.getHours()).padStart(2, '0')
+  const base = props.updateTime ? parseTime(props.updateTime) : Date.now()
+  const t = new Date(new Date(base).setMinutes(0, 0, 0) - (len - 1 - i) * 3600000)
+  return (t.getDate() === new Date(base).getDate() ? '' : '昨天 ') + String(t.getHours()).padStart(2, '0')
 }
 
 const CYAN = '#4fd8ff'
@@ -102,10 +107,12 @@ const { replay } = useChart(el, () => {
         const p = ps[0]
         const { co, unit, data: arr, alarm: am } = curve.value
         const v = p.value
+        const h = `${hourOf(p.dataIndex, arr.length)}时`
+        if (v == null || v === '-') return `${h} · <span style="color:#8fb0d2">无数据</span>`
         const over = am != null && v >= am
         const txt = co ? String(v) : Number(v).toFixed(2)
-        const tail = am != null ? `<span style="color:#7f9cbd"> · 报警值 ${am}</span>` : ''
-        return `${hourOf(p.dataIndex, arr.length)}时 · 最高 <b style="font-family:var(--num);font-size:15px;color:${over ? '#ff6b7f' : '#f4faff'}">${txt}</b> ${unit}${over ? ' <span style="color:#ff6b7f">超限</span>' : ''}${tail}`
+        const tail = am != null ? `<span style="color:#7f9cbd"> · 报警值 ${am} ${unit}</span>` : ''
+        return `${h} · 最高 <b style="font-family:var(--num);font-size:15px;color:${over ? '#ff6b7f' : '#f4faff'}">${txt}</b> ${unit}${over ? ' <span style="color:#ff6b7f">超限</span>' : ''}${tail}`
       },
     },
     xAxis: { type: 'category', show: false, boundaryGap: false, data: d.map((_, i) => i) },
@@ -114,7 +121,8 @@ const { replay } = useChart(el, () => {
     // 每段都要两头封口：只写 gte 或只写 lt 的开口区间，ECharts 算线的渐变色时会报错、整条线画不出来
     visualMap: { show: false, seriesIndex: 0, dimension: 1, pieces: [{ gte: -1, lt: alarm ?? 1e6, color: CYAN }, { gte: alarm ?? 1e6, lte: 1e7, color: RED }] },
     series: [{
-      type: 'line', smooth: 0.4, symbol: 'none', data: d,
+      // 平时不画点，悬停时那个小时出一个小圆点，46px 高的小图里好对准
+      type: 'line', smooth: 0.4, symbol: 'circle', symbolSize: 5, showSymbol: false, data: d,
       lineStyle: { width: 1.6 },
       areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: 'rgba(34, 200, 255, 0.28)' }, { offset: 1, color: 'rgba(34, 200, 255, 0)' }] } },
       // 报警值：一条很淡的红虚线

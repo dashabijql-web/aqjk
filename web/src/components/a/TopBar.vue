@@ -19,7 +19,8 @@
       <b class="time num">{{ timeText }}</b>
       <!-- 声音（2026-12-09）：有超限在响时给"静音 10 分钟"；都静音着时写还剩几分钟；总开关关着又有超限，开关变红；浏览器还不让出声时提示点一下 -->
       <span v-if="sound && !audioReady" class="hint">点一下页面才能出声</span>
-      <button v-if="sound && ringing" class="mute" @click="$emit('snooze')">静音 10 分钟</button>
+      <!-- 还没解锁时本来就没出声，不放"静音"（第七轮评审） -->
+      <button v-if="sound && audioReady && ringing" class="mute" title="当前在响的超限报警静音 10 分钟，期间新来的照常响" @click="$emit('snooze')">静音 10 分钟</button>
       <span v-else-if="sound && snoozeLeft" class="muted">静音中 · {{ Math.ceil(snoozeLeft / 60000) }} 分后恢复</span>
       <button class="btn" :class="{ on: sound, warn: !sound && (ringing || snoozeLeft) }" :title="!sound && (ringing || snoozeLeft) ? '有甲烷 / CO 超限没结束，声音关着' : sound && !voiceReady ? '这台电脑没有中文语音，超限时只响提示音、不念' : sound ? '语音：' + voiceName() : ''" @click="$emit('toggle-sound')">{{ sound ? '声音 开' : '声音 关' }}</button>
     </div>
@@ -146,6 +147,8 @@ h1 {
 .btn.warn::before { color: #ff4d64; }
 .hint { font-size: 13px; color: #ffb066; animation: hintPulse 1.6s ease-in-out infinite; }
 @keyframes hintPulse { 50% { opacity: 0.45; } }
-.mute { padding: 2px 8px; font-size: 13px; font-family: inherit; color: #021022; background: #ff8a99; border: none; border-radius: 2px; cursor: pointer; }
+/* 半透红底 + 细边，和实时报警卡、横幅一个样子（第七轮评审：原来实心粉块太跳） */
+.mute { padding: 2px 8px; font-size: 13px; font-family: inherit; color: #ffd6dc; background: rgba(255, 61, 87, 0.24); border: 1px solid rgba(255, 107, 127, 0.75); border-radius: 2px; cursor: pointer; }
+.mute:hover { background: rgba(255, 61, 87, 0.36); color: #fff; }
 .muted { font-size: 13px; color: #c9a0a8; }
 </style>

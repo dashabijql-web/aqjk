@@ -1,25 +1,28 @@
 <template>
-  <!-- 传感器在线（2026-12-09 领导要）：地图下方一条，7 格。大数字 = 全集团"在线 / 总数"，下面两行小字 = 各片区在线数（有不在线的变橙）；
-       悬停一格弹出各矿明细。放在两翼之间、图例上方，盖住的是没有矿的华南一带 -->
-  <div class="sband">
+  <!-- 重点传感器在线（2026-12-09 领导要）：地图下方一条，7 格。大数字 = 全集团"在线 / 总数"，下面两行小字 = 各片区在线数（有不在线的变橙，没有这类写"—"）；
+       悬停一格弹出各矿明细。放在两翼之间、图例上方，盖住的是没有矿的华南一带。
+       标题写"重点"：顶上"测点在线率"数的是全部约 3,900 个测点，这 7 类加起来约 2,000 个，免得领导问另一半去哪了（第七轮评审） -->
+  <div class="sband" :class="{ lite: LITE }">
     <div class="hd">
       <i class="mark" />
-      <span class="t">传感器在线</span>
-      <span class="s">在线 / 总数 · 近 30 分钟有数据算在线 · 悬停看各矿</span>
+      <span class="t">重点传感器在线</span>
+      <span class="s" :title="RULE">重点 7 类 · 在线 / 总数 · 悬停看各矿</span>
     </div>
     <div class="cells">
       <div v-for="k in kinds" :key="k.key" class="cell" :class="{ warn: k.online < k.total }" @mouseenter="hover = k.key" @mouseleave="hover = null">
         <div class="lb">{{ k.name }}</div>
         <div class="v"><b class="num">{{ k.online }}</b><i>/{{ k.total }}</i></div>
         <div class="rg">
-          <span v-for="r in k.regions" :key="r.key" :class="{ warn: r.online < r.total, zero: !r.total }">{{ r.name }} <b class="num">{{ r.online }}</b></span>
+          <span v-for="r in k.regions" :key="r.key" :class="{ warn: r.online < r.total, zero: !r.total }">{{ r.name }}<b class="num">{{ r.total ? r.online : '—' }}</b></span>
         </div>
         <div v-if="hover === k.key" class="pop">
           <div class="ph">{{ k.name }} · 各矿在线 / 总数</div>
           <template v-for="g in groups(k)" :key="g.key">
-            <div class="pg">{{ g.name }}</div>
-            <div v-for="m in g.mines" :key="m.code" class="pr" :class="{ warn: m.online < m.total, zero: !m.total }">
-              <span>{{ m.name }}</span><span class="num">{{ m.online }}<i>/{{ m.total }}</i></span>
+            <div class="pg"><span>{{ g.name }}</span><span v-if="g.total" class="num" :class="{ warn: g.online < g.total }">{{ g.online }}<i>/{{ g.total }}</i></span></div>
+            <div v-for="m in g.mines" :key="m.code" class="pr" :class="{ warn: m.total && m.online < m.total, zero: !m.total }">
+              <span>{{ m.name }}<em v-if="m.offline">（离线）</em></span>
+              <span v-if="m.total" class="num">{{ m.online }}<i>/{{ m.total }}</i></span>
+              <span v-else class="na">未接入</span>
             </div>
           </template>
         </div>
@@ -31,26 +34,33 @@
 <script setup>
 import { ref } from 'vue'
 import { REGIONS } from '../../config/mines'
+import { LITE } from '../../config/lite'
 
-defineProps({ kinds: { type: Array, required: true } })
+const props = defineProps({ kinds: { type: Array, required: true } })
+const RULE = '有效测点里近 30 分钟有数据的算在线（接真实数据后再排除断线、故障的）。局扇、主扇、设备开停数的是开停传感器个数，不是风机台数'
 // ?skind=ch4 让某一格一打开就弹着（截图用）
 const hover = ref(new URLSearchParams(location.search).get('skind'))
-const groups = (k) => Object.entries(REGIONS).map(([key, r]) => ({ key, name: r.name, mines: k.mines.filter((m) => m.region === key) }))
+const groups = (k) => Object.entries(REGIONS).map(([key, r]) => {
+  const sub = k.regions.find((x) => x.key === key) || { online: 0, total: 0 }
+  return { key, name: r.name, online: sub.online, total: sub.total, mines: k.mines.filter((m) => m.region === key) }
+})
 </script>
 
 <style scoped>
 .sband {
-  padding: 6px 10px 8px;
+  padding: 6px 8px 8px;
   background: linear-gradient(180deg, rgba(8, 22, 44, 0.78), rgba(4, 12, 26, 0.9));
   border-top: 1px solid rgba(120, 220, 255, 0.28);
   backdrop-filter: blur(6px);
 }
+.sband.lite { backdrop-filter: none; background: rgba(5, 15, 32, 0.92); }
 .hd { display: flex; align-items: center; gap: 9px; height: 24px; padding-left: 4px; }
 .mark { width: 6px; height: 6px; background: #4fd8ff; transform: rotate(45deg); box-shadow: 0 0 8px #4fd8ff; }
 .t { font-family: var(--title); font-size: 16px; letter-spacing: 2px; color: #eaf6ff; }
-.s { margin-left: auto; font-size: 13px; color: #7f9cbd; }
+.s { margin-left: auto; font-size: 13px; color: #7f9cbd; cursor: help; }
 .cells { display: grid; grid-template-columns: repeat(7, 1fr); margin-top: 4px; }
-.cell { position: relative; padding: 2px 10px 0; border-left: 1px solid rgba(120, 170, 230, 0.14); cursor: default; }
+/* 格内边距 7px：Windows 的微软雅黑比 Mac 的苹方宽，"新疆 294 陕甘 172"要留余量（第七轮评审） */
+.cell { position: relative; padding: 2px 7px 0; border-left: 1px solid rgba(120, 170, 230, 0.14); cursor: default; }
 .cell:first-child { border-left: none; }
 .cell:hover { background: rgba(79, 216, 255, 0.06); }
 .lb { font-size: 14px; letter-spacing: 1px; color: #8fb0d2; white-space: nowrap; }
@@ -58,12 +68,12 @@ const groups = (k) => Object.entries(REGIONS).map(([key, r]) => ({ key, name: r.
 .v b { font-family: var(--num); font-size: 28px; font-weight: 600; color: #f4faff; font-variant-numeric: tabular-nums; }
 .v i { font-style: normal; font-family: var(--num); font-size: 15px; font-weight: 500; color: #7f9cbd; margin-left: 2px; }
 .cell.warn .v b { color: #ffb066; }
-.rg { display: grid; grid-template-columns: 1fr 1fr; column-gap: 6px; font-size: 13px; line-height: 17px; color: #7f9cbd; white-space: nowrap; }
-.rg b { font-family: var(--num); font-size: 14px; font-weight: 500; color: #b9d3ec; }
+.rg { display: grid; grid-template-columns: 1fr 1fr; column-gap: 4px; font-size: 13px; line-height: 17px; color: #7f9cbd; white-space: nowrap; }
+.rg b { margin-left: 3px; font-family: var(--num); font-size: 14px; font-weight: 500; color: #b9d3ec; }
 .rg .warn b { color: #ffb066; }
 .rg .zero b { color: #56718f; }
 
-/* 悬停明细：在这一格上方弹出 */
+/* 悬停明细：在这一格上方弹出；第一格、最后一格贴着板块边，不伸到两翼上 */
 .pop {
   position: absolute;
   left: 50%;
@@ -77,12 +87,18 @@ const groups = (k) => Object.entries(REGIONS).map(([key, r]) => ({ key, name: r.
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
   pointer-events: none;
 }
+.cell:first-child .pop { left: 0; transform: none; }
+.cell:last-child .pop { left: auto; right: 0; transform: none; }
 .ph { font-size: 13px; color: #cfe6ff; padding-bottom: 4px; border-bottom: 1px solid rgba(120, 170, 230, 0.16); }
-.pg { margin-top: 6px; font-size: 13px; color: #6f8cab; }
+.pg { display: flex; justify-content: space-between; margin-top: 6px; font-size: 13px; color: #6f8cab; }
+.pg .num { font-family: var(--num); font-size: 14px; color: #8fb0d2; }
+.pg .num i { font-style: normal; color: #6f8cab; }
+.pg .num.warn { color: #ffb066; }
 .pr { display: flex; justify-content: space-between; font-size: 14px; line-height: 20px; color: #dcecfb; }
+.pr em { font-style: normal; font-size: 13px; color: #8a97ab; }
 .pr .num { font-family: var(--num); font-size: 15px; font-variant-numeric: tabular-nums; }
 .pr .num i { font-style: normal; color: #7f9cbd; }
 .pr.warn .num { color: #ffb066; }
 .pr.zero { color: #56718f; }
-.pr.zero .num { color: #56718f; }
+.pr .na { font-size: 13px; color: #56718f; }
 </style>
