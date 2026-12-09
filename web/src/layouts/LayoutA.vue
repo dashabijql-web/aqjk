@@ -1,6 +1,6 @@
 <template>
   <!-- 入场动画（⑥）：intro = 入场中（各块的 CSS 动画在下面"入场编排"一节），wait = 还在等地图和数据（动画停在第一帧，都看不见） -->
-  <div class="layout-a" :class="{ 'is-3d': V3D, intro: intro.phase !== 'done', wait: intro.phase === 'wait' }" :style="introVars">
+  <div class="layout-a" :class="{ 'is-3d': V3D, intro: intro.phase !== 'done', wait: intro.phase === 'wait', 'keep-top': fromLogin }" :style="introVars">
     <!-- 底层：全屏地图（默认 2D；?v=3d 是 B 版 3D 地图，外围共用） -->
     <component :is="V3D ? MapStage3D : MapStage" class="map" :mines="data ? data.mines : []" :alarms="data ? data.alarms : []" :focus="focus" :paused="hovering"
       :fx="fx" :cam="cam" :go="intro.phase !== 'wait'" @select="select" @hover="(on) => (hoverMap = on)" @ready="mapReady = true" />
@@ -85,6 +85,7 @@ const props = defineProps({
   mock: Boolean,
   sound: Boolean,
   refreshSeconds: { type: Number, default: 10 },
+  fromLogin: Boolean, // 从登录页切过来（不刷新页面）：登录页的顶栏和这里同一个位置、同一个样子，顶光、光轴、标题不再重放入场
 })
 defineEmits(['toggle-sound'])
 
@@ -274,6 +275,7 @@ const cam = computed(() => {
 .intro .top :deep(.axis) { animation: introAxis 0.9s var(--ease-enter) var(--t-glow) both; }
 .intro .top :deep(h1) { --d: var(--t-title); animation: introFade 0.8s ease-out var(--d) both, introTitle 1s var(--ease-enter) var(--d) both; }
 .intro .top :deep(.side) { --d: var(--t-side); animation: introFade 0.6s ease-out var(--d) both, introDown 0.7s var(--ease-enter) var(--d) both; animation-play-state: var(--intro-play); }
+.keep-top.intro .top :deep(.beam), .keep-top.intro .top :deep(.axis), .keep-top.intro .top :deep(h1) { animation: none; }
 
 /* 4 个大数字：逐个上浮（数字滚动在 KpiRow 里按同一张时间表起步） */
 .intro .kpi :deep(.k) { --d: var(--t-kpi); animation: introFade 0.6s ease-out var(--d) both, introUp 0.8s var(--ease-enter) var(--d) both; animation-play-state: var(--intro-play); }

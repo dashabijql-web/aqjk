@@ -1,10 +1,12 @@
 <template>
   <div class="viewport">
-    <div class="screen" :style="screenStyle">
+    <!-- 登录页样稿（2026-12-09）：?login 打开；A1a 接后端后改成没登录时显示它。
+         它不放在下面的 .screen 里：地图背景自己按 1920×1080 等比缩放，登录框和文字按真实像素画，
+         1366×768 下字不会被缩到 9 像素（第八轮评审）。登录成功不刷新页面，直接切到首页（声音不用再点一下才解锁） -->
+    <LoginView v-if="showLogin" :fit="fitBox" @login="startData" @done="enterHome" />
+    <div v-else class="screen" :style="screenStyle">
       <!-- 方案甲（2026-12-07 用户选定，默认）；旧布局加 ?layout=old 还能看，甲上线确认后删掉 -->
-      <!-- 登录页样稿（2026-12-09）：?login 打开；A1a 接后端后改成没登录时由后端跳过来 -->
-      <LoginView v-if="LOGIN" />
-      <LayoutA v-else-if="LAYOUT !== 'old'" :data="data" :mock="USE_MOCK" :sound="sound" :refresh-seconds="REFRESH / 1000" @toggle-sound="sound = !sound" />
+      <LayoutA v-if="LAYOUT !== 'old'" :data="data" :mock="USE_MOCK" :sound="sound" :refresh-seconds="REFRESH / 1000" :from-login="fromLogin" @toggle-sound="sound = !sound" />
       <template v-else>
       <div class="bg" />
       <ScreenHeader :mock="USE_MOCK" :sound="sound" :refresh-seconds="REFRESH / 1000" @toggle-sound="sound = !sound" />
@@ -81,6 +83,15 @@ function fit() {
 fit()
 provide('screenScale', scale)
 const screenStyle = computed(() => ({ transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale.value})` }))
+const fitBox = computed(() => ({ s: scale.value, x: offset.x, y: offset.y }))
+
+// ---- 登录页（样稿）→ 首页：不整页刷新 ----
+const showLogin = ref(LOGIN)
+const fromLogin = ref(false) // 从登录页切过来的：首页顶栏标题已经亮着，不再重放入场
+function enterHome() {
+  fromLogin.value = true
+  showLogin.value = false
+}
 
 // ---- 数据 ----
 const data = ref(null)
@@ -122,14 +133,21 @@ function setGas(k) {
   gasTimer = setInterval(() => (gasKind.value = gasKind.value === 'ch4' ? 'co' : 'ch4'), 12000)
 }
 
-onMounted(() => {
-  window.addEventListener('resize', fit)
-  if (LOGIN) return // 登录页不取数据
+// 开始取数：直接打开首页时页面一挂载就取；从登录页进来时，点登录成功那一刻就取（登录框退场的同时把首屏数据取回来）
+let started = false
+function startData() {
+  if (started) return
+  started = true
   load()
   timer = setInterval(load, REFRESH)
   // 演示数据 ?fire=8：到点多取一次数，报警时刻不用等 10 秒一次的刷新（见 mock/screen.js）
   if (USE_MOCK) MOCK_FIRE_AT.forEach((s) => setTimeout(load, s * 1000 + 50))
   setGas('ch4')
+}
+
+onMounted(() => {
+  window.addEventListener('resize', fit)
+  if (!showLogin.value) startData() // 登录页不取数据（登录前不露数据）
 })
 onBeforeUnmount(() => {
   clearInterval(timer)
