@@ -12,7 +12,11 @@ function getCtx() {
 export function initAudio() {
   try {
     const c = getCtx()
-    const sync = () => (audioReady.value = c.state === 'running')
+    const sync = () => {
+      const was = audioReady.value
+      audioReady.value = c.state === 'running'
+      if (audioReady.value && !was) setTimeout(warmUp, 300) // 一解锁就让在线语音热身
+    }
     c.onstatechange = sync
     sync()
     const unlock = () => c.resume().then(sync).catch(() => {})
@@ -122,51 +126,79 @@ function pickVoice() {
   localVoice = localVoice || local[0] || null
   onlineVoice = zh.find((v) => !v.localService && /(晓晓|Xiaoxiao)/.test(v.name)) || null
   voiceReady.value = !!(localVoice || (wantOnline && onlineVoice))
+  if (onlineVoice && typeof warmUp === 'function') setTimeout(warmUp, 300)
 }
 if ('speechSynthesis' in window) {
   pickVoice()
   window.speechSynthesis.addEventListener?.('voiceschanged', pickVoice)
 }
-export const voiceName = () => (wantOnline && onlineVoice && Date.now() > onlineRetryAt ? onlineVoice : localVoice)?.name || ''
+export const voiceName = () => (useOnline() ? onlineVoice : localVoice)?.name || ''
 // 在线语音出错后，10 分钟内先用本机语音，之后再试在线（原来出一次错就整次打开都不再试，会一直念本机的 Tingting / Huihui）
 let onlineRetryAt = 0
-function say(text, voice, onFail) {
-  const u = new SpeechSynthesisUtterance(text)
-  u.voice = voice
-  u.lang = voice.lang
-  u.rate = 0.95
-  u.volume = 1
-  let started = false
-  let guard = null
-  u.onstart = () => { started = true; clearTimeout(guard); console.info('[语音播报]', voice.name, text) }
-  u.onerror = (e) => {
-    clearTimeout(guard)
-    if (!['interrupted', 'canceled'].includes(e.error) && onFail) onFail(e.error)
-  }
-  if (onFail) guard = setTimeout(() => { if (!started) { window.speechSynthesis.cancel(); onFail('8 秒没开口') } }, 8000) // 在线语音第一次要连服务器，开口慢
-  window.speechSynthesis.speak(u)
+const useOnline = () => !!(wantOnline && onlineVoice && Date.now() > onlineRetryAt)
+const ONLINE_START_MS = 8000 // 在线语音多久没开口算连不上（12-09 实测第一次 3.1 秒、之后 1.1～1.4 秒；刷新后有一次 8 秒都没开口）
+
+// 念一句，返回 Promise：念完（或出错、超时）时给 { voice, ok }。在线的没开口就这一句换本机语音念
+function say(text, voice, { volume = 1, startMs = 0 } = {}) {
+  return new Promise((resolve) => {
+    const u = new SpeechSynthesisUtterance(text)
+    u.voice = voice
+    u.lang = voice.lang
+    u.rate = 0.95
+    u.volume = volume
+    let started = false
+    let done = false
+    const t0 = performance.now()
+    const finish = (ok, why) => {
+      if (done) return
+      done = true
+      clearTimeout(guard)
+      clearTimeout(cap)
+      resolve({ voice: voice.name, ok, why, startedMs: started ? started : null })
+    }
+    u.onstart = () => {
+      started = Math.round(performance.now() - t0)
+      clearTimeout(guard)
+      if (volume > 0) console.info('[语音播报]', voice.name, `${started}ms 开口`, text)
+    }
+    u.onend = () => finish(true)
+    u.onerror = (e) => finish(false, e.error)
+    const guard = startMs ? setTimeout(() => { if (!started) { window.speechSynthesis.cancel(); finish(false, `${startMs / 1000} 秒没开口`) } }, startMs) : null
+    const cap = setTimeout(() => finish(!!started, '30 秒没念完'), 30000) // 兜底：浏览器偶尔不发 onend
+    window.speechSynthesis.speak(u)
+  })
 }
-export function speak(text) {
-  if (!('speechSynthesis' in window)) return false
-  const online = wantOnline && onlineVoice && Date.now() > onlineRetryAt
-  if (!online && !localVoice) return false
-  const go = () => {
-    if (online) {
-      say(text, onlineVoice, (why) => {
-        console.warn('[语音播报] 在线语音念不出来（' + why + '），这次换本机语音，10 分钟后再试在线')
-        onlineRetryAt = Date.now() + 10 * 60000
-        if (localVoice) say(text, localVoice)
-      })
-    } else say(text, localVoice)
-  }
-  // 正在念才清空，清空后隔 150ms 再念：Chrome 系浏览器清空后紧接着念，在线语音有时不开口
+// 念报警：返回 Promise（念完才 resolve），连响时等上一句念完再响下一次（12-09 用户：上一句没念完就被新的一组"嘀嘀"打断、从头再念）
+export async function speak(text) {
+  if (!('speechSynthesis' in window)) return null
+  if (!useOnline() && !localVoice) return null
   const ss = window.speechSynthesis
+  // 正在念（多半是热身）才清空，清空后隔 150ms 再念
   if (ss.speaking || ss.pending) {
     ss.cancel()
-    setTimeout(go, 150)
-  } else go()
-  return true
+    await new Promise((r) => setTimeout(r, 150))
+  }
+  if (useOnline()) {
+    const r = await say(text, onlineVoice, { startMs: ONLINE_START_MS })
+    // 念完了、念了一半出的错、被静音或关声音打断的：都不换语音重念；只有一个字都没念出来才换本机语音
+    if (r.ok || r.startedMs != null || ['interrupted', 'canceled'].includes(r.why)) return r
+    console.warn('[语音播报] 在线语音念不出来（' + r.why + '），这次换本机语音，10 分钟后再试在线')
+    onlineRetryAt = Date.now() + 10 * 60000
+    if (!localVoice) return r
+  }
+  return say(text, localVoice)
 }
+// 热身：页面一被点开就用音量 0 念一个字，让在线语音先连上服务器；之后每 3 分钟再热一次（没在念的时候）。
+// 不然真报警时第一句要先连服务器，"嘀嘀"完要等好几秒才开口
+let lastWarm = 0
+export function warmUp() {
+  if (!('speechSynthesis' in window) || !useOnline() || !audioReady.value) return
+  const ss = window.speechSynthesis
+  if (ss.speaking || ss.pending || Date.now() - lastWarm < 60000) return
+  lastWarm = Date.now()
+  say('好', onlineVoice, { volume: 0, startMs: ONLINE_START_MS }).then((r) => console.info('[语音播报] 热身', r.voice, r.ok ? `${r.startedMs}ms 开口` : r.why))
+}
+setInterval(warmUp, 3 * 60000)
 export function stopSpeak() {
   if ('speechSynthesis' in window) window.speechSynthesis.cancel()
 }

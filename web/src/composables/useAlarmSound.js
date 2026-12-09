@@ -5,7 +5,7 @@ import { alarmTone, speak, stopSpeak } from '../utils/sound'
 // 报警声音（2026-12-09 用户定：按 Claude 和 Gemini 的推荐，"正常响，处置完才静音；可以暂时静音，处置完才彻底关"）：
 //   - 只给甲烷、CO 超限（isGasOver），其余报警（局扇停等一天两三百条）不响
 //   - 每次响 = 一组提示音"嘀嘀嘀—嘀嘀" + 1.5 秒后语音念出哪个矿、哪个测点、什么超限、现在多少（用户要的；最多念 3 条，其余说"另有 N 处"）
-//   - 刚超限：连响 2 次（第 0、12 秒，一次提示音 + 语音约 8～10 秒）；同一个测点 10 分钟内又超限，不再连响，只跟着下面的提醒
+//   - 刚超限：连响 2 次（第 1 次念完 3 秒后响第 2 次，上一句没念完绝不打断）；同一个测点 10 分钟内又超限，不再连响，只跟着下面的提醒
 //   - 只要还有没结束、没静音的超限：每 2 分钟再响一组（页面打开时已经在超限的，也按这个响）
 //   - "暂时静音"：此刻在响的这几条静音 10 分钟，到时还没结束就接着响；静音期间新来的超限照样响
 //   - "处置完" = 矿上传了这条报警的结束（超限恢复）：这条从此不再响
@@ -14,7 +14,8 @@ import { alarmTone, speak, stopSpeak } from '../utils/sound'
 const TEST = new URLSearchParams(location.search).has('sndtest')
 export const REPEAT_MS = TEST ? 10000 : 2 * 60000
 export const SNOOZE_MS = TEST ? 20000 : 10 * 60000
-const BURST_MS = [0, 12000]
+const BURST_TIMES = 2
+const BURST_GAP_MS = 3000
 const BURST_DEBOUNCE_MS = 10 * 60000
 const keyOf = (a) => `${a.mineCode}|${a.address}`
 
@@ -51,24 +52,43 @@ export function useAlarmSound(data, enabled, demo = () => false) {
   })
 
   const seen = new Set()
-  const lastBurst = new Map() // 测点 → 上次连响 3 组的时刻
-  let lastRing = 0 // 上一次真响出来的时刻（浏览器拦着没响出来的不算，解锁后马上补响）
-  let burstTimers = []
-  let burstEnd = 0 // 刚超限的连响还没响完时，定时提醒不插进来（不然两组提示音挨着响）
-  let sayTimer = null
+  const lastBurst = new Map() // 测点 → 上次连响的时刻
+  let lastRing = 0 // 上一次响完（念完）的时刻；浏览器拦着没响出来的不算，解锁后马上补响
+  let busy = false // 正在响或念：定时提醒不插进来，下一次连响等这句念完（12-09 用户：没念完就被新的"嘀嘀"打断、从头再念）
+  let gen = 0 // 静音、关声音时加一：正在进行的连响就此打住
+  let bursting = false
   let first = true
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-  function ring() {
-    if (!enabled() || !ringing.value.length) return
-    if (!alarmTone()) return
-    lastRing = Date.now()
-    clearTimeout(sayTimer)
-    sayTimer = setTimeout(() => { if (enabled() && ringing.value.length) speak(sayText(ringing.value, demo())) }, 1500)
+  // 响一次 = 一组提示音 + 1.5 秒后念；念完才 resolve。返回 false = 这次没响出来
+  async function announce(g) {
+    if (!enabled() || !ringing.value.length || g !== gen) return false
+    if (!alarmTone()) return false
+    busy = true
+    try {
+      await sleep(1500)
+      if (enabled() && ringing.value.length && g === gen) await speak(sayText(ringing.value, demo()))
+    } finally {
+      busy = false
+      lastRing = Date.now()
+    }
+    return true
   }
-  function burst() {
-    burstTimers.forEach(clearTimeout)
-    burstTimers = BURST_MS.map((ms) => setTimeout(ring, ms))
-    burstEnd = Date.now() + BURST_MS[BURST_MS.length - 1] + 500
+  // 刚超限：连响 2 次，第 2 次在第 1 次念完 3 秒后
+  // 已经在连响时又来新的：不另起一轮（下一次念的时候会把新的一起念进去）；正在念定时提醒时，等它念完再连响
+  async function burst() {
+    if (bursting) return
+    bursting = true
+    try {
+      while (busy) await sleep(300)
+      const g = gen
+      for (let i = 0; i < BURST_TIMES; i++) {
+        if (i) await sleep(BURST_GAP_MS)
+        if (!(await announce(g))) break
+      }
+    } finally {
+      bursting = false
+    }
   }
 
   watch(data, () => {
@@ -79,7 +99,7 @@ export function useAlarmSound(data, enabled, demo = () => false) {
     const ids = new Set(live.value.map((a) => a.id))
     if ([...snoozed.value.keys()].some((id) => !ids.has(id))) snoozed.value = new Map([...snoozed.value].filter(([id]) => ids.has(id)))
     if (first) {
-      first = false // 打开页面时已经在超限的：不连响，交给每 2 分钟的提醒（第一次提醒马上就来）
+      first = false // 打开页面时已经在超限的：不连响，交给定时提醒（第一次提醒马上就来）
       return
     }
     const loud = fresh.filter((a) => !(t - (lastBurst.get(keyOf(a)) ?? -Infinity) < BURST_DEBOUNCE_MS))
@@ -87,15 +107,15 @@ export function useAlarmSound(data, enabled, demo = () => false) {
     if (loud.length) burst()
   })
 
-  // 每秒看一次：有在响的超限、离上次响过了 2 分钟（或者还从没响出来过），就响一组
+  // 每秒看一次：有在响的超限、没在响或念、离上次响完过了 2 分钟（或者还从没响出来过），就响一次
   const tick = setInterval(() => {
     now.value = Date.now()
-    if (ringing.value.length && now.value > burstEnd && now.value - lastRing >= REPEAT_MS) ring()
+    if (!enabled()) gen++ // 关了声音：正在进行的连响打住
+    if (!busy && !bursting && ringing.value.length && now.value - lastRing >= REPEAT_MS) announce(gen)
   }, 1000)
   onBeforeUnmount(() => {
     clearInterval(tick)
-    burstTimers.forEach(clearTimeout)
-    clearTimeout(sayTimer)
+    gen++
     stopSpeak()
   })
 
@@ -109,9 +129,7 @@ export function useAlarmSound(data, enabled, demo = () => false) {
       const m = new Map(snoozed.value)
       for (const a of ringing.value) m.set(a.id, until)
       snoozed.value = m
-      burstTimers.forEach(clearTimeout)
-      burstEnd = 0
-      clearTimeout(sayTimer)
+      gen++
       stopSpeak()
       now.value = Date.now()
     },
