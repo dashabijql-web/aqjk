@@ -21,7 +21,7 @@
       <span v-if="sound && !audioReady" class="hint">点一下页面才能出声</span>
       <button v-if="sound && ringing" class="mute" @click="$emit('snooze')">静音 10 分钟</button>
       <span v-else-if="sound && snoozeLeft" class="muted">静音中 · {{ Math.ceil(snoozeLeft / 60000) }} 分后恢复</span>
-      <button class="btn" :class="{ on: sound, warn: !sound && (ringing || snoozeLeft) }" :title="!sound && (ringing || snoozeLeft) ? '有甲烷 / CO 超限没结束，声音关着' : sound && !voiceReady ? '这台电脑没有中文语音，超限时只响提示音、不念' : ''" @click="$emit('toggle-sound')">{{ sound ? '声音 开' : '声音 关' }}</button>
+      <button class="btn" :class="{ on: sound, warn: !sound && (ringing || snoozeLeft) }" :title="!sound && (ringing || snoozeLeft) ? '有甲烷 / CO 超限没结束，声音关着' : sound && !voiceReady ? '这台电脑没有中文语音，超限时只响提示音、不念' : sound ? '语音：' + voiceName() : ''" @click="$emit('toggle-sound')">{{ sound ? '声音 开' : '声音 关' }}</button>
     </div>
   </header>
 </template>
@@ -29,6 +29,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useNow } from '../../composables/useNow'
+import { voiceName } from '../../utils/sound'
 
 defineProps({
   mock: Boolean, sound: Boolean, updateTime: String, refreshSeconds: Number, fx: { type: Object, default: null },

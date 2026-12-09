@@ -105,7 +105,7 @@ export const voiceReady = ref(false)
 //   - 排除苹果的玩具语音（Eddy、Flo、Grandma 等，普通话很差，原来就是挑中了 Eddy）和方言语音（东北话、陕西话、粤语、台湾腔）
 //   - 本机语音按这个顺序：Huihui、Yaoyao（Windows 自带的女声）、Xiaoxiao、Tingting（苹果）、Lili，再是 Kangkang（男声），再是别的普通话语音
 //   - 默认优先用微软在线的晓晓（用户听了 Tingting 和晓晓对比，选晓晓）：更自然，但要能上外网，
-//     而且播报的文字会发到微软的服务器合成；念不出来（出错或 8 秒没开口）自动换回本机语音，这次打开页面不再试在线
+//     而且播报的文字会发到微软的服务器合成；念不出来（出错或 8 秒没开口）这一句换本机语音念，10 分钟后再试在线
 const NOVELTY = /^(Eddy|Flo|Grandma|Grandpa|Reed|Rocko|Sandy|Shelley|Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Good News|Jester|Organ|Superstar|Trinoids|Whisper|Wobble|Zarvox)\b/i
 const LOCAL_ORDER = [/Huihui/i, /Yaoyao/i, /Xiaoxiao/i, /Tingting/i, /Lili/i, /Kangkang/i]
 const vp = new URLSearchParams(location.search).get('voice')
@@ -127,7 +127,9 @@ if ('speechSynthesis' in window) {
   pickVoice()
   window.speechSynthesis.addEventListener?.('voiceschanged', pickVoice)
 }
-export const voiceName = () => (wantOnline && onlineVoice ? onlineVoice : localVoice)?.name || ''
+export const voiceName = () => (wantOnline && onlineVoice && Date.now() > onlineRetryAt ? onlineVoice : localVoice)?.name || ''
+// 在线语音出错后，10 分钟内先用本机语音，之后再试在线（原来出一次错就整次打开都不再试，会一直念本机的 Tingting / Huihui）
+let onlineRetryAt = 0
 function say(text, voice, onFail) {
   const u = new SpeechSynthesisUtterance(text)
   u.voice = voice
@@ -136,27 +138,33 @@ function say(text, voice, onFail) {
   u.volume = 1
   let started = false
   let guard = null
-  u.onstart = () => { started = true; clearTimeout(guard) }
+  u.onstart = () => { started = true; clearTimeout(guard); console.info('[语音播报]', voice.name, text) }
   u.onerror = (e) => {
     clearTimeout(guard)
-    if (!['interrupted', 'canceled'].includes(e.error) && onFail) onFail()
+    if (!['interrupted', 'canceled'].includes(e.error) && onFail) onFail(e.error)
   }
-  if (onFail) guard = setTimeout(() => { if (!started) { window.speechSynthesis.cancel(); onFail() } }, 8000) // 在线语音第一次要连服务器，开口慢
+  if (onFail) guard = setTimeout(() => { if (!started) { window.speechSynthesis.cancel(); onFail('8 秒没开口') } }, 8000) // 在线语音第一次要连服务器，开口慢
   window.speechSynthesis.speak(u)
 }
 export function speak(text) {
   if (!('speechSynthesis' in window)) return false
-  window.speechSynthesis.cancel()
-  if (wantOnline && onlineVoice) {
-    say(text, onlineVoice, () => {
-      console.warn('在线语音念不出来，换回本机语音')
-      wantOnline = false
-      if (localVoice) say(text, localVoice)
-    })
-    return true
+  const online = wantOnline && onlineVoice && Date.now() > onlineRetryAt
+  if (!online && !localVoice) return false
+  const go = () => {
+    if (online) {
+      say(text, onlineVoice, (why) => {
+        console.warn('[语音播报] 在线语音念不出来（' + why + '），这次换本机语音，10 分钟后再试在线')
+        onlineRetryAt = Date.now() + 10 * 60000
+        if (localVoice) say(text, localVoice)
+      })
+    } else say(text, localVoice)
   }
-  if (!localVoice) return false
-  say(text, localVoice)
+  // 正在念才清空，清空后隔 150ms 再念：Chrome 系浏览器清空后紧接着念，在线语音有时不开口
+  const ss = window.speechSynthesis
+  if (ss.speaking || ss.pending) {
+    ss.cancel()
+    setTimeout(go, 150)
+  } else go()
   return true
 }
 export function stopSpeak() {
