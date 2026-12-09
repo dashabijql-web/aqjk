@@ -1,6 +1,7 @@
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
-import { isGasOver, GAS_SENSOR } from '../config/dict'
-import { alarmTone, stopTone, speak, stopSpeak } from '../utils/sound'
+import { isGasOver } from '../config/dict'
+import { alarmTone, stopTone, speakAlarm, preloadAlarm, stopSpeak } from '../utils/sound'
+import { isCh4, num } from '../utils/voiceText'
 
 // 报警声音（2026-12-09 用户定：按 Claude 和 Gemini 的推荐，"正常响，处置完才静音；可以暂时静音，处置完才彻底关"）：
 //   - 只给甲烷、CO 超限（isGasOver），其余报警（局扇停等一天两三百条）不响。甲烷断电、馈电异常、主通风机停以后再加（第七轮评审，写后端时查库核实条数）
@@ -21,45 +22,7 @@ const BURST_TIMES = 2
 const BURST_GAP_MS = 3000
 const BURST_DEBOUNCE_MS = 10 * 60000
 const keyOf = (a) => `${a.mineCode}|${a.address}`
-const isCh4 = (a) => GAS_SENSOR[a.sensorType] === 'ch4'
-const num = (v) => (v == null || v === '' || isNaN(Number(v)) ? null : Number(v))
-
-// 念给人听的地址（第七轮评审拿真实测点名试出来的坑）：
-//   去掉"井下其他-"前缀；气体名不管在哪都去掉（后面会说"一氧化碳超限"），连带"高低浓、激光、无线、传感器"，但"瓦斯抽采泵房"这种地名里的不去；
-//   去掉末尾带字母的设备号（"T1""11-T3""2-Y5-2""10-K""C"，念出来是一串字母数字，领导听不懂）；
-//   "800m"念"800米"，"+800"念"800"，开头或字后面的"-500"念"负500"，汉字之间的"-"念成停顿，数字之间的"-"念"杠"；
-//   4 位以上的编号转成中文数字逐位念（"52111"→"五二一一一"；本机语音会无视空格念成"五万二千……"）；"#"念"号"
-const DIGIT = '零一二三四五六七八九'
-export function spoken(addr) {
-  return (addr || '')
-    .replace(/^井下其他[-—]?/, '')
-    .replace(/(高低浓|激光|无线)?(一氧化碳|CO|甲烷|瓦斯)(?![抽泵管])(传感器)?/gi, '')
-    .replace(/传感器/g, '')
-    .replace(/[-\s]*\d*-?[A-Za-z]+[\dA-Za-z]*(-[\dA-Za-z]+)*$/, '')
-    .replace(/(\d)\s*m(?![a-z])/gi, '$1米')
-    .replace(/\+(?=\d)/g, '')
-    .replace(/(^|[^\d])-(?=\d)/g, '$1负')
-    .replace(/([一-龥])-(?=[一-龥])/g, '$1，')
-    .replace(/(\d)-(?=\d)/g, '$1杠')
-    .replace(/\d{4,}(?![\d米])/g, (n) => n.split('').map((d) => DIGIT[d]).join(''))
-    .replace(/#/g, '号')
-    .replace(/[-—\s]+$/, '')
-}
-// 危险度排序：甲烷优先，同类按超限倍数（读数 / 报警值）从高到低（第七轮评审：几条一起时甲烷不能被挤到"另有 N 处"里）
-function rank(list) {
-  const ratio = (a) => (num(a.value) ?? 0) / (num(a.alarmValue) || 1)
-  return [...list].sort((a, b) => (isCh4(b) - isCh4(a)) || (ratio(b) - ratio(a)))
-}
-export function sayText(list, demo = false) {
-  const parts = rank(list).slice(0, 3).map((a) => {
-    const v = num(a.value)
-    const reading = v == null ? '' : isCh4(a) ? `，当前百分之${v}` : `，当前 ${v} ppm`
-    const mine = a.mineName.endsWith('矿') ? a.mineName : `${a.mineName}矿` // 光说"新安""哈密"容易听成地名
-    return `${mine}，${spoken(a.address)}，${isCh4(a) ? '甲烷' : '一氧化碳'}超限${reading}`
-  })
-  // 演示数据时开头先说"演示数据"，免得听的人当成真报警
-  return `${demo ? '演示数据，' : ''}注意，${parts.join('；')}${list.length > 3 ? `；另有${list.length - 3}处` : ''}。`
-}
+// 念法（地址怎么念、排序、整句、语音包拆段）在 utils/voiceText.js，生成离线语音包的脚本也用它
 // 静音期间变严重了：读数涨到静音时 2 倍以上，或者过红线且比静音时高
 export function worse(a, snap) {
   const v = num(a.value)
@@ -93,11 +56,12 @@ export function useAlarmSound(data, enabled, demo = () => false, ready = () => t
   // 响一次 = 一组提示音 + 1.8 秒后念；念完才 resolve。返回 false = 这次没响出来
   async function announce(g) {
     if (!can() || !ringing.value.length || g !== gen) return false
+    preloadAlarm(ringing.value, demo()) // 提示音响的这 1.8 秒里先把语音包的几段取好、解码好
     if (!alarmTone()) return false
     busy = true
     try {
       await sleep(SAY_DELAY_MS)
-      if (can() && ringing.value.length && g === gen) await speak(sayText(ringing.value, demo()))
+      if (can() && ringing.value.length && g === gen) await speakAlarm(ringing.value, demo())
     } finally {
       busy = false
       lastRing = Date.now()

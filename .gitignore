@@ -10,3 +10,6 @@ release/*
 .DS_Store
 .env
 .env.*
+
+# 离线语音包的样音原始 wav（留同名 .ogg 进仓库）
+tools/voice/samples/*.wav

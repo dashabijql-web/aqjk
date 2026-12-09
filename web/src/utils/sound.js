@@ -1,5 +1,6 @@
 // 报警提示音：用 WebAudio 现场合成，不依赖音频文件，内网也能用
 import { ref } from 'vue'
+import { sayParts, sayText, clipId } from './voiceText'
 
 let ctx
 // 浏览器让不让出声：Edge / Chrome 默认"受限"，页面没被点过（或网站没加进"允许自动播放"）时 AudioContext 停在 suspended
@@ -15,9 +16,7 @@ export function initAudio() {
   try {
     const c = getCtx()
     const sync = () => {
-      const was = audioReady.value
       audioReady.value = c.state === 'running'
-      if (audioReady.value && !was) setTimeout(warmUp, 300) // 一解锁就让在线语音热身
     }
     c.onstatechange = sync
     sync()
@@ -123,126 +122,192 @@ export function chime() {
 }
 
 // ---- 语音播报（2026-12-09 用户要：念出哪个矿、哪个测点、报什么警） ----
-// 用浏览器自带的语音合成。Edge 用的是 Windows 本机装的语音（中文 Windows 自带"Huihui"等），内网也能用；
-// 优先挑本机语音（localService）：Edge 另有一种在线语音，内网连不上会念不出来。没有中文语音就只响提示音。
-// 和提示音一样，页面没被点过时浏览器不让念（顶栏会提示"点一下页面才能出声"）
-export const voiceReady = ref(false)
+// 先用离线语音包（public/voice/，Qwen3-TTS 预先生成的一段段录音，报警时按顺序首尾相接放，像火车站报站；全程不连外网，
+// 每台电脑听到的都是同一个声音）；语音包取不到、缺某一段时，这一次整句退回浏览器的本机语音念。
+// 12-09 晚起不再用微软在线语音"晓晓"：领导那台内网电脑上不了外网，接真实数据后矿名、读数也不能发到外网
+// 网址加 ?voice=local 只用本机语音（对比、检查用；记在 localStorage，?voice=pack 改回来）
+const vp = new URLSearchParams(location.search).get('voice')
+if (vp === 'pack' || vp === 'local') localStorage.setItem('aqjk-voice', vp)
+const wantPack = localStorage.getItem('aqjk-voice') !== 'local'
+
+// 语音包：放在页面旁边的 voice/<版本>/，文件名是这段字的哈希（clipId）；换了声音或重新生成就换版本目录，免得浏览器用旧缓存
+const PACK = 'voice/v1/'
+let packInfo = null // voice/v1/index.json：{ voice, count, ... }；取不到 = 没有语音包
+// 开页时取一次；没取到（网络抖了一下），念的时候再取，最多每分钟一次
+let packTriedAt = 0
+function loadPackInfo() {
+  if (!wantPack || packInfo || Date.now() - packTriedAt < 60000) return Promise.resolve()
+  packTriedAt = Date.now()
+  return fetch(PACK + 'index.json')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j) => { packInfo = j?.count ? j : null; syncVoiceReady() })
+    .catch(() => {})
+}
+loadPackInfo()
+// 取到的录音原样留着（每段约 10KB），再用时不用再下；解码每次现做（很快），省内存
+const clipCache = new Map()
+function fetchClip(key) {
+  if (!key) return Promise.reject(new Error('语音包里没有这一句'))
+  let p = clipCache.get(key)
+  if (!p) {
+    p = fetch(PACK + clipId(key) + '.ogg')
+      .then((r) => {
+        if (!r.ok) throw new Error(`${r.status} ${key}`)
+        return r.arrayBuffer()
+      })
+      .then((ab) => {
+        // 开头不是 Ogg 文件头的也当没有（开发服务器对不存在的文件会回首页 HTML，状态还是 200）
+        if (String.fromCharCode(...new Uint8Array(ab, 0, Math.min(4, ab.byteLength))) !== 'OggS') throw new Error(`不是录音 ${key}`)
+        return ab
+      })
+    p.catch(() => clipCache.delete(key)) // 没取到的下次再试
+    clipCache.set(key, p)
+  }
+  return p
+}
+// 一段：先找这句，找不到换 alt（新测点还没生成位置句时，念每矿一句的通用句）
+async function loadPart(part) {
+  try {
+    return await fetchClip(part.key)
+  } catch (e) {
+    if (!part.alt) throw e
+    console.warn('[语音播报] 语音包里没有这个测点，念通用句：', part.key)
+    return fetchClip(part.alt)
+  }
+}
+// 提示音响的时候先把要念的几段取好（不等结果，出错的到念的时候再处理）
+export function preloadAlarm(list, demo) {
+  if (!wantPack || !packInfo) return
+  for (const part of sayParts(list, demo)) loadPart(part).catch(() => {})
+}
+
+// 本机语音（Windows 自带的 Huihui 等）：语音包用不了时才用
 // 挑语音（2026-12-09 用户听了对比：女声标准多了）：
 //   - 排除苹果的玩具语音（Eddy、Flo、Grandma 等，普通话很差，原来就是挑中了 Eddy）和方言语音（东北话、陕西话、粤语、台湾腔）
-//   - 本机语音按这个顺序：Huihui、Yaoyao（Windows 自带的女声）、Xiaoxiao、Tingting（苹果）、Lili，再是 Kangkang（男声），再是别的普通话语音
-//   - 默认优先用微软在线的晓晓（用户听了 Tingting 和晓晓对比，选晓晓）：更自然，但要能上外网，
-//     而且播报的文字会发到微软的服务器合成；念不出来（出错或 8 秒没开口）这一句换本机语音念，10 分钟后再试在线
+//   - 只挑本机语音（localService），按这个顺序：Huihui、Yaoyao（Windows 自带的女声）、Xiaoxiao、Tingting（苹果）、Lili，再是 Kangkang（男声），再是别的普通话语音
 const NOVELTY = /^(Eddy|Flo|Grandma|Grandpa|Reed|Rocko|Sandy|Shelley|Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Good News|Jester|Organ|Superstar|Trinoids|Whisper|Wobble|Zarvox)\b/i
 const LOCAL_ORDER = [/Huihui/i, /Yaoyao/i, /Xiaoxiao/i, /Tingting/i, /Lili/i, /Kangkang/i]
-const vp = new URLSearchParams(location.search).get('voice')
-if (vp === 'online' || vp === 'local') localStorage.setItem('aqjk-voice', vp)
-let wantOnline = localStorage.getItem('aqjk-voice') !== 'local' // 默认在线晓晓（2026-12-09 用户听了对比选的）；网址加 ?voice=local 改成只用本机语音
 let localVoice = null
-let onlineVoice = null
+// 能不能念：有语音包或者有中文本机语音（都没有就只响提示音，顶栏开关悬停会说明）
+export const voiceReady = ref(false)
+function syncVoiceReady() {
+  voiceReady.value = !!((wantPack && packInfo) || localVoice)
+}
 function pickVoice() {
   const vs = window.speechSynthesis.getVoices() || []
-  const zh = vs.filter((v) => /^zh[-_](CN|Hans)$/i.test(v.lang) && !NOVELTY.test(v.name))
-  const local = zh.filter((v) => v.localService)
+  const local = vs.filter((v) => /^zh[-_](CN|Hans)$/i.test(v.lang) && !NOVELTY.test(v.name) && v.localService)
   localVoice = null
   for (const re of LOCAL_ORDER) if (!localVoice) localVoice = local.find((v) => re.test(v.name)) || null
   localVoice = localVoice || local[0] || null
-  onlineVoice = zh.find((v) => !v.localService && /(晓晓|Xiaoxiao)/.test(v.name)) || null
-  voiceReady.value = !!(localVoice || (wantOnline && onlineVoice))
-  if (onlineVoice && typeof warmUp === 'function') setTimeout(warmUp, 300)
+  syncVoiceReady()
 }
 if ('speechSynthesis' in window) {
   pickVoice()
   window.speechSynthesis.addEventListener?.('voiceschanged', pickVoice)
 }
-export const voiceName = () => (useOnline() ? onlineVoice : localVoice)?.name || ''
-// 在线语音出错后，10 分钟内先用本机语音，之后再试在线（原来出一次错就整次打开都不再试，会一直念本机的 Tingting / Huihui）
-let onlineRetryAt = 0
-const useOnline = () => !!(wantOnline && onlineVoice && Date.now() > onlineRetryAt)
-// 在线语音多久没开口算连不上：5 秒（12-09 用户定；Gemini 建议 3.5 秒。实测没热身时第一次 3.1 秒才开口，热身后 0.5 秒）
-const ONLINE_START_MS = 5000
+export const voiceName = () => (wantPack && packInfo ? `离线语音包（${packInfo.voice || 'Qwen3-TTS'}）` : localVoice?.name || '')
 
-// 正在念的那一句：留着引用（Chrome 系浏览器念的过程中可能把没人引用的句子回收掉，之后 onend 不来），静音、关声音时能马上结束
+// 正在念的：留着引用（Chrome 系浏览器念的过程中可能把没人引用的句子回收掉，之后 onend 不来），静音、关声音时能马上结束
 let speakGen = 0
-let active = null // { u, finish }
+let active = null // { finish }
 let pendingTimer = null
 
-// 念一句，返回 Promise：念完（或出错、超时、被停掉）时给 { voice, ok, why, startedMs }
-function say(text, voice, { volume = 1, startMs = 0 } = {}) {
+// 用语音包念：几段都取到、解码好才开始，首尾相接排好时间一起放；念完（或被停掉）时 resolve。
+// 缺段、取不到、解码失败：resolve { ok: false }，由 speakAlarm 退回本机语音
+async function playPack(list, demo, g) {
+  const parts = sayParts(list, demo)
+  let bufs
+  try {
+    const c = getCtx()
+    const raw = await Promise.all(parts.map(loadPart))
+    bufs = await Promise.all(raw.map((ab) => c.decodeAudioData(ab.slice(0)))) // decodeAudioData 会把传进去的缓冲区拿走，给它一份拷贝
+  } catch (e) {
+    return { ok: false, why: e.message || String(e) }
+  }
+  if (g !== speakGen) return { ok: false, why: 'stopped' }
+  const c = getCtx()
+  if (c.state !== 'running') { speechBlocked.value = true; return { ok: false, why: 'not-allowed' } }
   return new Promise((resolve) => {
-    const u = new SpeechSynthesisUtterance(text)
-    u.voice = voice
-    u.lang = voice.lang
-    u.rate = 0.95
-    u.volume = volume
-    let started = null
-    let done = false
+    const bus = c.createGain()
+    bus.connect(c.destination)
+    const srcs = []
+    let t = c.currentTime + 0.05
+    bufs.forEach((b, i) => {
+      t += parts[i].gap || 0
+      const s = c.createBufferSource()
+      s.buffer = b
+      s.connect(bus)
+      s.start(t)
+      srcs.push(s)
+      t += b.duration
+    })
     const t0 = performance.now()
+    let done = false
     const finish = (ok, why) => {
       if (done) return
       done = true
-      clearTimeout(guard)
       clearTimeout(cap)
-      if (active && active.u === u) active = null
-      resolve({ voice: voice.name, ok, why, startedMs: started })
+      if (!ok) {
+        try { bus.gain.setValueAtTime(0, c.currentTime); for (const s of srcs) s.stop() } catch (e) { /* 已经停了 */ }
+      }
+      if (active && active.finish === finish) active = null
+      resolve({ voice: '语音包', ok, why, ms: Math.round(performance.now() - t0) })
     }
-    u.onstart = () => {
-      started = Math.round(performance.now() - t0)
-      clearTimeout(guard)
-      if (volume > 0) console.info('[语音播报]', voice.name, `${started}ms 开口`, text)
+    srcs[srcs.length - 1].onended = () => finish(true)
+    const cap = setTimeout(() => finish(true), (t - c.currentTime) * 1000 + 2000) // 兜底：onended 偶尔不来
+    active = { finish }
+    console.info('[语音播报] 语音包', `${parts.length} 段 ${(t - c.currentTime).toFixed(1)} 秒`, parts.map((p) => p.key).join(' / '))
+  })
+}
+
+// 本机语音念一句，返回 Promise：念完（或出错、超时、被停掉）时给 { voice, ok, why }
+function say(text) {
+  return new Promise((resolve) => {
+    const u = new SpeechSynthesisUtterance(text.replace(/ppm/gi, 'P P M')) // 本机语音念 ppm 拖得很长（12-09 用户听出来的）
+    u.voice = localVoice
+    u.lang = localVoice.lang
+    u.rate = 0.95
+    let done = false
+    const finish = (ok, why) => {
+      if (done) return
+      done = true
+      clearTimeout(cap)
+      if (active && active.finish === finish) active = null
+      resolve({ voice: localVoice.name, ok, why })
     }
+    u.onstart = () => console.info('[语音播报]', localVoice.name, text)
     u.onend = () => finish(true)
     u.onerror = (e) => finish(false, e.error)
-    const guard = startMs ? setTimeout(() => { if (started == null) { window.speechSynthesis.cancel(); finish(false, `${startMs / 1000} 秒没开口`) } }, startMs) : null
-    const cap = setTimeout(() => finish(started != null, '30 秒没念完'), 30000) // 兜底：浏览器偶尔不发 onend
-    active = { u, finish }
+    const cap = setTimeout(() => finish(false, '30 秒没念完'), 30000) // 兜底：浏览器偶尔不发 onend
+    active = { finish, u }
     window.speechSynthesis.speak(u)
   })
 }
+
 // 念报警：返回 Promise（念完才 resolve），连响时等上一句念完再响下一次（12-09 用户：上一句没念完就被新的一组"嘀嘀"打断、从头再念）
-// 用本机语音时把"ppm"写成"P P M"（本机语音念 ppm 拖得很长，12-09 用户听出来的）
-export async function speak(text) {
-  if (!('speechSynthesis' in window)) return null
-  if (!onlineVoice && !localVoice) pickVoice() // 语音列表还没加载好：现场再挑一次（第七轮评审）
-  if (!useOnline() && !localVoice) return null
+export async function speakAlarm(list, demo = false) {
   const g = ++speakGen
+  await loadPackInfo()
+  if (g !== speakGen) return null
+  if (wantPack && packInfo) {
+    const r = await playPack(list, demo, g)
+    if (r.ok || g !== speakGen || r.why === 'not-allowed') return r
+    console.warn('[语音播报] 语音包这次念不了（' + r.why + '），换本机语音')
+  }
+  if (!('speechSynthesis' in window)) return null
+  if (!localVoice) pickVoice() // 语音列表还没加载好：现场再挑一次（第七轮评审）
+  if (!localVoice) return null
   const ss = window.speechSynthesis
-  // 正在念（多半是热身）才清空，清空后隔 150ms 再念
   if (ss.speaking || ss.pending) {
     ss.cancel()
     await new Promise((r) => { pendingTimer = setTimeout(r, 150) })
     if (g !== speakGen) return null // 这 150ms 里被静音、关声音了
   }
-  const local = (t) => say(t.replace(/ppm/gi, 'P P M'), localVoice)
-  if (useOnline()) {
-    const r = await say(text, onlineVoice, { startMs: ONLINE_START_MS })
-    if (g !== speakGen) return r // 被停掉了：不换语音重念
-    // 念完了、念了一半出的错、被打断的：都不换语音重念；只有一个字都没念出来才换本机语音
-    if (r.ok || r.startedMs != null || ['interrupted', 'canceled', 'stopped'].includes(r.why)) return r
-    if (r.why === 'not-allowed') { speechBlocked.value = true; return r } // 没点过页面：不是晓晓坏了，不换语音（第七轮评审）
-    console.warn('[语音播报] 在线语音念不出来（' + r.why + '），这次换本机语音，10 分钟后再试在线')
-    onlineRetryAt = Date.now() + 10 * 60000
-    if (!localVoice) return r
-    return local(text)
-  }
-  const r = await local(text)
+  const r = await say(sayText(list, demo))
   if (r.why === 'not-allowed') speechBlocked.value = true
   return r
 }
-// 热身：页面一被点开就用音量 0 念一个字，让在线语音先连上服务器；之后每 3 分钟再热一次（没在念的时候）。
-// 不然真报警时第一句要先连服务器，"嘀嘀"完要等好几秒才开口
-let lastWarm = 0
-export function warmUp() {
-  if (!('speechSynthesis' in window) || !useOnline() || !audioReady.value) return
-  const ss = window.speechSynthesis
-  if (ss.speaking || ss.pending || active || Date.now() - lastWarm < 60000) return
-  lastWarm = Date.now()
-  say('好', onlineVoice, { volume: 0, startMs: ONLINE_START_MS }).then((r) => {
-    if (r.why === 'not-allowed') speechBlocked.value = true
-    console.info('[语音播报] 热身', r.voice, r.ok ? `${r.startedMs}ms 开口` : r.why)
-  })
-}
-setInterval(warmUp, 3 * 60000)
-// 静音、关声音：排队待念的、正在念的、兜底计时都停掉
+// 静音、关声音：正在放的语音包、排队待念的、正在念的、兜底计时都停掉
 export function stopSpeak() {
   speakGen++
   clearTimeout(pendingTimer)

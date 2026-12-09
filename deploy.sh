@@ -5,8 +5,13 @@ set -e
 cd "$(dirname "$0")/web"
 npx vite build
 REMOTE='D:/apache-tomcat-9.0.12-windows-x64/apache-tomcat-9.0.12/webapps'
-ssh -o BatchMode=yes 128 "if (Test-Path '$REMOTE/aqjk') { Remove-Item '$REMOTE/aqjk' -Recurse -Force }"
-scp -q -r dist "128:$REMOTE/aqjk"
+STAGE='D:/apache-tomcat-9.0.12-windows-x64/apache-tomcat-9.0.12/aqjk-upload' # 在 webapps 外面，Tomcat 不会去部署它
+# 先拷到临时目录（12-09 起带离线语音包，3 千多个小文件，拷要一两分钟），拷完再删旧的、改名换上，页面只空窗几秒
+ssh -o BatchMode=yes 128 "if (Test-Path '$STAGE') { Remove-Item '$STAGE' -Recurse -Force }"
+t0=$(date +%s)
+scp -q -r dist "128:$STAGE"
+echo "拷完 $(find dist -type f | wc -l | tr -d ' ') 个文件，用了 $(( $(date +%s) - t0 )) 秒"
+ssh -o BatchMode=yes 128 "if (Test-Path '$REMOTE/aqjk') { Remove-Item '$REMOTE/aqjk' -Recurse -Force }; Move-Item '$STAGE' '$REMOTE/aqjk'"
 # Tomcat 发现新目录后要几秒才重新加载（12-09 一次超过 3 秒，先返回了 404）：每秒查一次，最多 30 秒
 for i in $(seq 1 30); do
   code=$(NO_PROXY='*' no_proxy='*' curl -s -m 5 -o /dev/null -w "%{http_code}" http://10.208.128.4:8080/aqjk/)

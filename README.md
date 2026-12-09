@@ -17,6 +17,13 @@
 - `tools/Q.java` 只读查库小工具（Oracle 11.2，Python 驱动连不上，用 JDBC）：
   `java -cp ~/.m2/repository/com/oracle/ojdbc/ojdbc8/19.3.0.0/ojdbc8-19.3.0.0.jar tools/Q.java <xj|sg|tg> "select ..."`
   账号从项目根目录的交接 md 里读，连接设为只读。
+- `tools/voice/` 离线语音包（2026-12-09）：报警播报用的录音片段，Qwen3-TTS 在 HP战99 上预先生成，页面报警时按顺序拼起来放（`web/src/utils/sound.js`），不连外网。成品在 `web/public/voice/v1/`（文件名是那句字的哈希，`web/src/utils/voiceText.js` 的 `clipId`）
+  - 念什么：`web/src/utils/voiceText.js`（页面和脚本共用，改了念法要重新生成）
+  - 测点：`sensors.tsv`，三个库只读查有效的甲烷、CO 测点（每个库只查 `mines.js` 里 `db` 是它的矿）：
+    `select mine_code, sensor_type, sensor_code, sensor_address from sensor_info where is_valid='Y' and is_new='Y' and sensor_type in ('0001','0011','0043','0004') and mine_code in (...)`（托管库再加 `'0044'`；Q.java 最多 400 行，要去掉 `setMaxRows` 那行另存一份再查）
+  - `node tools/voice/build-list.mjs` → `list.tsv`（id、类别、页面拼的字、交给语音合成念的字）
+  - HP战99 上（WSL 系统 `vllm`，环境 `/opt/qwen3-tts`，工作目录 `D:\qwen3-tts`，装法见 HP战99 的 `说明.md`）：`gen.py` 念成 wav → `check.py` 用 Qwen3-ASR 听一遍核对 → `post.py` 去静音、拉齐音量、转 Ogg Opus 24kbps，拷回 `web/public/voice/v1/`
+  - 新测点：页面先念每矿通用的"X 矿，一处 CO 测点超限"，把新测点加进 `sensors.tsv` 重新跑一遍（已有的 wav 会跳过）
 
 ## 版本管理
 
