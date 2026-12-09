@@ -28,6 +28,9 @@
           @mouseenter="hoverCard = true" @mouseleave="hoverCard = false" />
       </aside>
 
+      <!-- 地图下方：传感器在线（2026-12-09 领导要） -->
+      <SensorBand v-if="data.sensorKinds" class="sband" :kinds="data.sensorKinds" />
+
       <!-- 右翼：实时报警、11 矿名册 -->
       <aside class="wing right">
         <section style="--i: 0">
@@ -68,6 +71,7 @@ import TrendChart from '../components/a/TrendChart.vue'
 import AlarmFeed from '../components/a/AlarmFeed.vue'
 import MineRoster from '../components/a/MineRoster.vue'
 import PatrolCard from '../components/a/PatrolCard.vue'
+import SensorBand from '../components/a/SensorBand.vue'
 import AlarmMoment from '../components/a/AlarmMoment.vue'
 import { useAlarmMoment } from '../composables/useAlarmMoment'
 import { provideIntro, introVars, T } from '../composables/useIntro'
@@ -211,6 +215,8 @@ const cam = computed(() => {
 .is-3d .curtain.r { width: 520px; background: linear-gradient(270deg, rgba(3, 9, 22, 0.94) 0%, rgba(3, 9, 22, 0.9) 75%, rgba(3, 9, 22, 0) 100%); }
 
 .tip-layer { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+/* 传感器在线：两翼之间（左翼右边 412、南海小框左边 1366），底边让开图例（y≈1032） */
+.sband { position: absolute; left: 444px; width: 900px; bottom: 60px; z-index: 3; }
 
 .kpi { position: absolute; top: 74px; left: 50%; transform: translateX(-50%); z-index: 3; }
 
@@ -275,6 +281,9 @@ const cam = computed(() => {
 .intro .wing > * { --d: calc(var(--t-wing) + var(--i, 0) * var(--t-wing-step)); }
 .intro .wing.left > * { animation: introFade 0.6s ease-out var(--d) both, introFromLeft 0.9s var(--ease-enter) var(--d) both; animation-play-state: var(--intro-play); }
 .intro .wing.right > * { animation: introFade 0.6s ease-out var(--d) both, introFromRight 0.9s var(--ease-enter) var(--d) both; animation-play-state: var(--intro-play); }
+
+/* 传感器在线：和两翼同时，从下往上浮出 */
+.intro .sband { --d: calc(var(--t-wing) + var(--t-wing-step)); animation: introFade 0.6s ease-out var(--d) both, introUp 0.9s var(--ease-enter) var(--d) both; animation-play-state: var(--intro-play); }
 
 @keyframes introFade { from { opacity: 0; } }
 @keyframes introZoom { from { transform: scale(0.95); } }

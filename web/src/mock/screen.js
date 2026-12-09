@@ -6,7 +6,7 @@
 // 数据结构就是以后后端 /api/screen 要返回的结构，接真数据时页面不用改。
 import { MINES, REGIONS, OFFLINE_SECONDS } from '../config/mines'
 import { ALARM_TYPES } from '../config/dict'
-import { SOURCES, SENSORS } from './realData'
+import { SOURCES, SENSORS, SENSOR_KINDS } from './realData'
 
 function seeded(seed) {
   return () => {
@@ -309,6 +309,16 @@ function coOver24h(code, now, coNow) {
 
 // 近 24 小时每小时的 CO 最高值（巡视卡曲线用），第 23 个是当前这个小时：
 // 平时的小读数，加上这一小时里 CO 超限的最高读数（超限读数先升后降，取这一小时内的最大值）
+// 传感器在线板块的 7 类（2026-12-09 领导要：瓦斯、CO、氧气、温度、局扇、主扇，用户加了设备开停）。各类包含哪些类型代码见 realData.js 的 SENSOR_KINDS
+const KINDS = [
+  { key: 'ch4', name: '甲烷' },
+  { key: 'co', name: '一氧化碳' },
+  { key: 'o2', name: '氧气' },
+  { key: 'temp', name: '温度' },
+  { key: 'fanLocal', name: '局部通风机' },
+  { key: 'fanMain', name: '主通风机' },
+  { key: 'onoff', name: '设备开停' },
+]
 const isCoOver = (e) => e.type === '001' && e.sensorType === '0004'
 function coTrendOf(code, now) {
   const hourStart = new Date(now).setMinutes(0, 0, 0)
@@ -433,6 +443,20 @@ function snapshot() {
     byMine.push({ name: m.name, value: sum })
   }
 
+  // 传感器在线板块：按类型，全集团 → 片区 → 各矿；演示数据里离线矿算 0 个在线，其余全在线
+  const sensorKinds = KINDS.map((k, i) => {
+    const per = mines.map((m) => {
+      const total = SENSOR_KINDS[m.code][i]
+      return { code: m.code, name: m.name, region: m.region, total, online: m.status === 'offline' ? 0 : total }
+    })
+    const sum = (arr) => ({ total: arr.reduce((s, p) => s + p.total, 0), online: arr.reduce((s, p) => s + p.online, 0) })
+    return {
+      key: k.key, name: k.name, ...sum(per),
+      regions: Object.entries(REGIONS).map(([key, r]) => ({ key, name: r.short, ...sum(per.filter((p) => p.region === key)) })),
+      mines: per,
+    }
+  })
+
   const todayEvents = events.filter(sinceToday)
   return {
     updateTime: fmt(now),
@@ -451,6 +475,7 @@ function snapshot() {
     },
     regions,
     mines,
+    sensorKinds,
     alarms: [...liveAlarms, ...ended].slice(0, 40),
     trend24h,
     alarm30d: {
