@@ -1,12 +1,15 @@
 <template>
-  <div class="stage">
+  <div class="stage" :class="{ decor }">
     <!-- 底图（晕渲、省份、厚度、发光边）和边界流光自己画在两层画布上；上面的 ECharts 只画点、线、标签 -->
     <canvas ref="baseEl" class="base" />
     <canvas ref="flowEl" class="base" />
     <div ref="el" class="chart" />
-    <MapTags :mines="mines" :alarms="alarms" :anchors="anchors" :point-hover="pointHover" :fx="fx" waves :ratio="GROUND[1] / GROUND[0]" @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" />
-    <ScsInset />
-    <MapLegend />
+    <!-- decor（登录页当背景用）：不要标牌、南海小框、图例，只留地图、飞线、光圈 -->
+    <template v-if="!decor">
+      <MapTags :mines="mines" :alarms="alarms" :anchors="anchors" :point-hover="pointHover" :fx="fx" waves :ratio="GROUND[1] / GROUND[0]" @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" />
+      <ScsInset />
+      <MapLegend />
+    </template>
   </div>
 </template>
 
@@ -31,6 +34,7 @@ const props = defineProps({
   fx: { type: Object, default: null }, // 报警时刻（④）：{ key, code }
   cam: { type: Object, default: null }, // 3D 版报警推近用；2D 不动地图，用不到
   go: Boolean, // 3D 版入场用（开场推近从这一刻算起）；2D 的入场是 LayoutA 里的 CSS 动画，用不到
+  decor: Boolean, // 登录页当背景用（2026-12-09）：只画地图、飞线、光圈，不要标牌、图例，也不接悬停
 })
 // ready：底图画完了（入场动画 ⑥ 以它为第 0 秒）
 const emit = defineEmits(['select', 'hover', 'ready'])
@@ -261,4 +265,6 @@ onBeforeUnmount(() => { chart && chart.dispose(); stopFlow && stopFlow(); clearT
 .stage { position: absolute; inset: 0; }
 .chart { position: absolute; inset: 0; }
 .base { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
+/* 当背景用时不接鼠标（矿点不出手形、不触发悬停） */
+.decor .chart { pointer-events: none; }
 </style>

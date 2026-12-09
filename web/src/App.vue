@@ -2,7 +2,9 @@
   <div class="viewport">
     <div class="screen" :style="screenStyle">
       <!-- 方案甲（2026-12-07 用户选定，默认）；旧布局加 ?layout=old 还能看，甲上线确认后删掉 -->
-      <LayoutA v-if="LAYOUT !== 'old'" :data="data" :mock="USE_MOCK" :sound="sound" :refresh-seconds="REFRESH / 1000" @toggle-sound="sound = !sound" />
+      <!-- 登录页样稿（2026-12-09）：?login 打开；A1a 接后端后改成没登录时由后端跳过来 -->
+      <LoginView v-if="LOGIN" />
+      <LayoutA v-else-if="LAYOUT !== 'old'" :data="data" :mock="USE_MOCK" :sound="sound" :refresh-seconds="REFRESH / 1000" @toggle-sound="sound = !sound" />
       <template v-else>
       <div class="bg" />
       <ScreenHeader :mock="USE_MOCK" :sound="sound" :refresh-seconds="REFRESH / 1000" @toggle-sound="sound = !sound" />
@@ -58,9 +60,11 @@ import AlarmTicker from './components/AlarmTicker.vue'
 import AlarmTrend from './components/AlarmTrend.vue'
 import AlarmAnalysis from './components/AlarmAnalysis.vue'
 import LayoutA from './layouts/LayoutA.vue'
+import LoginView from './views/LoginView.vue'
 
 // 布局：默认方案甲；网址里加 ?layout=old 看旧布局（甲上线确认后删掉旧布局）
 const LAYOUT = new URLSearchParams(location.search).get('layout') || 'a'
+const LOGIN = new URLSearchParams(location.search).has('login')
 
 const REFRESH = 10000 // 协议规定实时数据最多 20 秒传一次，10 秒刷新足够
 
@@ -119,12 +123,13 @@ function setGas(k) {
 }
 
 onMounted(() => {
+  window.addEventListener('resize', fit)
+  if (LOGIN) return // 登录页不取数据
   load()
   timer = setInterval(load, REFRESH)
   // 演示数据 ?fire=8：到点多取一次数，报警时刻不用等 10 秒一次的刷新（见 mock/screen.js）
   if (USE_MOCK) MOCK_FIRE_AT.forEach((s) => setTimeout(load, s * 1000 + 50))
   setGas('ch4')
-  window.addEventListener('resize', fit)
 })
 onBeforeUnmount(() => {
   clearInterval(timer)

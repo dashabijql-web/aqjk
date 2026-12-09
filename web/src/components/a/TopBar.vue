@@ -5,9 +5,12 @@
     <!-- 报警时刻（④）：顶光转暗红，4.4 秒后退回冷青 -->
     <i v-if="fx" :key="'r' + fx.key" class="beam red" />
 
+    <!-- bare（登录页用）：只留标题和日期时钟，不显示数据更新时间、声音 -->
     <div class="side left">
+      <template v-if="!bare">
       <span v-if="mock" class="demo">演示数据</span>
       <span class="upd"><i class="dot" />数据更新 <b class="num">{{ updateTime ? updateTime.slice(11) : '--:--:--' }}</b> · 每 {{ refreshSeconds }} 秒刷新</span>
+      </template>
     </div>
 
     <div class="title">
@@ -18,11 +21,13 @@
       <span class="date">{{ dateText }}</span>
       <b class="time num">{{ timeText }}</b>
       <!-- 声音（2026-12-09）：有超限在响时给"静音 10 分钟"；都静音着时写还剩几分钟；总开关关着又有超限，开关变红；浏览器还不让出声时提示点一下 -->
+      <template v-if="!bare">
       <span v-if="sound && !audioReady" class="hint">点一下页面才能出声</span>
       <!-- 还没解锁时本来就没出声，不放"静音"（第七轮评审） -->
       <button v-if="sound && audioReady && ringing" class="mute" title="当前在响的超限报警静音 10 分钟，期间新来的照常响" @click="$emit('snooze')">静音 10 分钟</button>
       <span v-else-if="sound && snoozeLeft" class="muted">静音中 · {{ Math.ceil(snoozeLeft / 60000) }} 分后恢复</span>
       <button class="btn" :class="{ on: sound, warn: !sound && (ringing || snoozeLeft) }" :title="!sound && (ringing || snoozeLeft) ? '有甲烷 / CO 超限没结束，声音关着' : sound && !voiceReady ? '这台电脑没有中文语音，超限时只响提示音、不念' : sound ? '语音：' + voiceName() : ''" @click="$emit('toggle-sound')">{{ sound ? '声音 开' : '声音 关' }}</button>
+      </template>
     </div>
   </header>
 </template>
@@ -33,7 +38,7 @@ import { useNow } from '../../composables/useNow'
 import { voiceName } from '../../utils/sound'
 
 defineProps({
-  mock: Boolean, sound: Boolean, updateTime: String, refreshSeconds: Number, fx: { type: Object, default: null },
+  mock: Boolean, sound: Boolean, bare: Boolean, updateTime: String, refreshSeconds: Number, fx: { type: Object, default: null },
   ringing: { type: Number, default: 0 }, // 在响的超限条数
   snoozeLeft: { type: Number, default: 0 }, // 都静音着时还剩多久（毫秒）
   audioReady: { type: Boolean, default: true },
