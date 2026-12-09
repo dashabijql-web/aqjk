@@ -9,7 +9,8 @@
     <!-- 地图矿点悬停提示挂在这里（MapTip 用 Teleport 送过来）：压在暗幕上面、两翼下面 -->
     <div id="map-tip-layer" class="tip-layer" />
 
-    <TopBar :mock="mock" :sound="sound" :fx="fx" :update-time="data?.updateTime" :refresh-seconds="refreshSeconds" @toggle-sound="$emit('toggle-sound')" />
+    <TopBar :mock="mock" :sound="sound" :fx="fx" :update-time="data?.updateTime" :refresh-seconds="refreshSeconds"
+      :ringing="snd.ringing.value.length" :snooze-left="snd.snoozeLeft.value" :audio-ready="audioReady" :voice-ready="voiceReady" @toggle-sound="$emit('toggle-sound')" @snooze="snd.snooze" />
 
     <template v-if="data">
       <KpiRow class="kpi" :kpi="data.kpi" :regions="data.regions" />
@@ -53,7 +54,8 @@
 
     <!-- 报警时刻（④）：四边红晕 + 横幅（只给甲烷、CO 超限） -->
     <AlarmMoment :fx="fx" :moment="am.moment.value" :alarm="am.alarm.value" :others="am.others.value"
-      @close="am.close" @locate="locate" @switch="am.switchTo" @hover="am.hover" />
+      :muteable="sound && !!am.alarm.value && snd.isRinging(am.alarm.value.id)"
+      @close="am.close" @locate="locate" @switch="am.switchTo" @hover="am.hover" @snooze="snd.snooze" />
   </div>
 </template>
 
@@ -75,7 +77,8 @@ import SensorBand from '../components/a/SensorBand.vue'
 import AlarmMoment from '../components/a/AlarmMoment.vue'
 import { useAlarmMoment } from '../composables/useAlarmMoment'
 import { provideIntro, introVars, T } from '../composables/useIntro'
-import { chime } from '../utils/sound'
+import { audioReady, voiceReady } from '../utils/sound'
+import { useAlarmSound } from '../composables/useAlarmSound'
 
 const props = defineProps({
   data: { type: Object, default: null },
@@ -169,9 +172,10 @@ const am = useAlarmMoment(data, {
     clearTimeout(fxTimer)
     fxTimer = setTimeout(() => (fx.value = null), FX_KEEP_MS)
     if (m.steal) lockOn(m.code)
-    if (props.sound) chime()
   },
 })
+// 报警声音（2026-12-09 改）：不再只在弹横幅时轻响一声，改成没结束就隔 2 分钟再响，见 useAlarmSound
+const snd = useAlarmSound(data, () => props.sound)
 // 巡视停在该矿：至少停到横幅退场后 2 秒；该矿此时已是报警状态，按报警矿停 20 秒算
 function lockOn(code) {
   lockUntil.value = Date.now() + (BANNER_S + 2) * 1000

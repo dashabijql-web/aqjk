@@ -17,7 +17,11 @@
     <div class="side right">
       <span class="date">{{ dateText }}</span>
       <b class="time num">{{ timeText }}</b>
-      <button class="btn" :class="{ on: sound }" @click="$emit('toggle-sound')">{{ sound ? '声音 开' : '声音 关' }}</button>
+      <!-- 声音（2026-12-09）：有超限在响时给"静音 10 分钟"；都静音着时写还剩几分钟；总开关关着又有超限，开关变红；浏览器还不让出声时提示点一下 -->
+      <span v-if="sound && !audioReady" class="hint">点一下页面才能出声</span>
+      <button v-if="sound && ringing" class="mute" @click="$emit('snooze')">静音 10 分钟</button>
+      <span v-else-if="sound && snoozeLeft" class="muted">静音中 · {{ Math.ceil(snoozeLeft / 60000) }} 分后恢复</span>
+      <button class="btn" :class="{ on: sound, warn: !sound && (ringing || snoozeLeft) }" :title="!sound && (ringing || snoozeLeft) ? '有甲烷 / CO 超限没结束，声音关着' : sound && !voiceReady ? '这台电脑没有中文语音，超限时只响提示音、不念' : ''" @click="$emit('toggle-sound')">{{ sound ? '声音 开' : '声音 关' }}</button>
     </div>
   </header>
 </template>
@@ -26,8 +30,14 @@
 import { computed } from 'vue'
 import { useNow } from '../../composables/useNow'
 
-defineProps({ mock: Boolean, sound: Boolean, updateTime: String, refreshSeconds: Number, fx: { type: Object, default: null } })
-defineEmits(['toggle-sound'])
+defineProps({
+  mock: Boolean, sound: Boolean, updateTime: String, refreshSeconds: Number, fx: { type: Object, default: null },
+  ringing: { type: Number, default: 0 }, // 在响的超限条数
+  snoozeLeft: { type: Number, default: 0 }, // 都静音着时还剩多久（毫秒）
+  audioReady: { type: Boolean, default: true },
+  voiceReady: { type: Boolean, default: true }, // 这台电脑有没有中文语音（没有就只响提示音）
+})
+defineEmits(['toggle-sound', 'snooze'])
 
 const now = useNow()
 const p = (n) => String(n).padStart(2, '0')
@@ -131,4 +141,10 @@ h1 {
 .btn::before { content: '◇ '; color: #4fd8ff; }
 .btn.on { color: #dff8ff; }
 .btn.on::before { content: '◆ '; }
+.btn.warn { color: #ff8a99; }
+.btn.warn::before { color: #ff4d64; }
+.hint { font-size: 13px; color: #ffb066; animation: hintPulse 1.6s ease-in-out infinite; }
+@keyframes hintPulse { 50% { opacity: 0.45; } }
+.mute { padding: 2px 8px; font-size: 13px; font-family: inherit; color: #021022; background: #ff8a99; border: none; border-radius: 2px; cursor: pointer; }
+.muted { font-size: 13px; color: #c9a0a8; }
 </style>

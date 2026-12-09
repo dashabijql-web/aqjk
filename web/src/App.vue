@@ -45,7 +45,7 @@ import { ref, reactive, computed, provide, onMounted, onBeforeUnmount, watch } f
 import { fetchScreen, USE_MOCK } from './api'
 import { MOCK_FIRE_AT } from './mock/screen'
 import { GAS } from './config/dict'
-import { beep } from './utils/sound'
+import { beep, initAudio, stopSpeak } from './utils/sound'
 import ScreenHeader from './components/ScreenHeader.vue'
 import Panel from './components/Panel.vue'
 import KpiBar from './components/KpiBar.vue'
@@ -91,9 +91,14 @@ async function load() {
   }
 }
 
-// ---- 新出现的报警响一声（浏览器要求先点一下页面才能出声，所以默认关） ----
-// 方案甲只给甲烷、CO 超限响（在 LayoutA 的报警时刻里）；这里只管旧布局
-const sound = ref(false)
+// ---- 声音总开关（2026-12-09 用户：默认开）：记住上次的选择；浏览器拦着不让出声时，第一次点页面就解锁（顶栏有提示） ----
+// 方案甲只给甲烷、CO 超限响（composables/useAlarmSound）；下面的 beep 只管旧布局
+const sound = ref(localStorage.getItem('aqjk-sound') !== 'off')
+watch(sound, (on) => {
+  localStorage.setItem('aqjk-sound', on ? 'on' : 'off')
+  if (!on) stopSpeak()
+})
+initAudio()
 const seen = new Set()
 watch(data, (d) => {
   if (!d || LAYOUT !== 'old') return

@@ -39,7 +39,7 @@
 
 <script setup>
 import { ref, computed } from 'vue'
-import { useChart } from '../../utils/echarts'
+import { useChart, tooltipStyle } from '../../utils/echarts'
 import { useNow } from '../../composables/useNow'
 import { ago } from '../../utils/format'
 import { T, onIntroAt } from '../../composables/useIntro'
@@ -73,12 +73,16 @@ const curve = computed(() => {
   if (data.length) {
     const v = Math.max(...data)
     const i = data.lastIndexOf(v)
-    const t = new Date(new Date().setMinutes(0, 0, 0) - (data.length - 1 - i) * 3600000) // 最后一个是当前这个小时
-    const day = t.getDate() === new Date().getDate() ? '' : '昨天 '
-    peak = { text: co ? String(v) : v.toFixed(2), hour: day + String(t.getHours()).padStart(2, '0'), over: alarm != null && v >= alarm }
+    peak = { text: co ? String(v) : v.toFixed(2), hour: hourOf(i, data.length), over: alarm != null && v >= alarm }
   }
-  return { name: co ? ' CO ' : '甲烷', unit: co ? 'ppm' : '%', data, alarm, peak }
+  return { name: co ? ' CO ' : '甲烷', unit: co ? 'ppm' : '%', co, data, alarm, peak }
 })
+
+// 第 i 个点是几点（最后一个是当前这个小时）；不是今天的写"昨天"
+function hourOf(i, len) {
+  const t = new Date(new Date().setMinutes(0, 0, 0) - (len - 1 - i) * 3600000)
+  return (t.getDate() === new Date().getDate() ? '' : '昨天 ') + String(t.getHours()).padStart(2, '0')
+}
 
 const CYAN = '#4fd8ff'
 const RED = '#ff4d64'
@@ -86,6 +90,24 @@ const { replay } = useChart(el, () => {
   const { data: d, alarm } = curve.value
   return {
     grid: { left: 2, right: 2, top: 6, bottom: 2 },
+    // 悬停看每小时的值（2026-12-09 用户：原来鼠标放上去没反应，看不出值）。提示框放在曲线上方，左右不出卡片
+    tooltip: {
+      ...tooltipStyle,
+      trigger: 'axis',
+      padding: [5, 10],
+      textStyle: { ...tooltipStyle.textStyle, fontSize: 13 },
+      axisPointer: { type: 'line', lineStyle: { color: 'rgba(143, 233, 255, 0.55)', width: 1 } },
+      position: (pt, _p, _d, _r, size) => [Math.min(Math.max(pt[0] - size.contentSize[0] / 2, 0), size.viewSize[0] - size.contentSize[0]), -size.contentSize[1] - 6],
+      formatter: (ps) => {
+        const p = ps[0]
+        const { co, unit, data: arr, alarm: am } = curve.value
+        const v = p.value
+        const over = am != null && v >= am
+        const txt = co ? String(v) : Number(v).toFixed(2)
+        const tail = am != null ? `<span style="color:#7f9cbd"> · 报警值 ${am}</span>` : ''
+        return `${hourOf(p.dataIndex, arr.length)}时 · 最高 <b style="font-family:var(--num);font-size:15px;color:${over ? '#ff6b7f' : '#f4faff'}">${txt}</b> ${unit}${over ? ' <span style="color:#ff6b7f">超限</span>' : ''}${tail}`
+      },
+    },
     xAxis: { type: 'category', show: false, boundaryGap: false, data: d.map((_, i) => i) },
     yAxis: { type: 'value', show: false, min: 0, max: (v) => Math.max(0.1, v.max * 1.25, alarm ? alarm * 1.4 : 0) },
     // 超过报警值的那段线变红。一直带着这个组件（切到甲烷时阈值设成一个很大的数，免得合并配置时残留）。

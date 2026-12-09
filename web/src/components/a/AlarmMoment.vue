@@ -14,6 +14,7 @@
         <button v-if="others.length" class="cap" :title="others.map((a) => a.mineName + ' ' + a.address).join('\n')" @click="$emit('switch', others[0].id)">
           另有 {{ others.length }} 矿超限（{{ others.map((a) => a.mineName).join('、') }}）
         </button>
+        <button v-if="muteable" class="mute" title="这条报警静音 10 分钟，到时还没恢复就接着响" @click="$emit('snooze')">静音 10 分钟</button>
         <button v-if="!moment.steal" class="loc" @click="$emit('locate')">定位查看</button>
         <button class="x" title="关闭" @click="$emit('close')">×</button>
       </div>
@@ -31,8 +32,9 @@ const props = defineProps({
   moment: { type: Object, default: null }, // 横幅在不在、抢没抢镜头
   alarm: { type: Object, default: null }, // 横幅上那条报警（每次刷新带最新读数）
   others: { type: Array, default: () => [] },
+  muteable: Boolean, // 这条在响：给"静音 10 分钟"
 })
-defineEmits(['close', 'locate', 'switch', 'hover'])
+defineEmits(['close', 'locate', 'switch', 'hover', 'snooze'])
 
 const gasName = computed(() => (GAS_SENSOR[props.alarm?.sensorType] === 'co' ? 'CO' : '甲烷'))
 const unit = computed(() => (props.alarm?.unit === '%CH4' ? '%' : props.alarm?.unit || ''))
@@ -118,6 +120,8 @@ button { font-family: inherit; cursor: pointer; background: transparent; border:
 }
 .cap:hover { background: rgba(255, 61, 87, 0.26); }
 .loc { padding: 3px 9px; font-size: 13px; color: #021022; background: #ff8a99; border-radius: 2px; }
+.mute { padding: 2px 8px; font-size: 13px; color: #ffb3bd; background: transparent; border: 1px solid rgba(255, 138, 153, 0.6); border-radius: 2px; }
+.mute:hover { color: #fff; border-color: #ff8a99; }
 .x { width: 26px; height: 26px; font-size: 20px; line-height: 24px; color: #c9a0a8; }
 .x:hover { color: #fff; }
 

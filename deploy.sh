@@ -7,6 +7,11 @@ npx vite build
 REMOTE='D:/apache-tomcat-9.0.12-windows-x64/apache-tomcat-9.0.12/webapps'
 ssh -o BatchMode=yes 128 "if (Test-Path '$REMOTE/aqjk') { Remove-Item '$REMOTE/aqjk' -Recurse -Force }"
 scp -q -r dist "128:$REMOTE/aqjk"
-sleep 3
-NO_PROXY='*' no_proxy='*' curl -s -m 10 -o /dev/null -w "http://10.208.128.4:8080/aqjk/ -> %{http_code}\n" http://10.208.128.4:8080/aqjk/
+# Tomcat 发现新目录后要几秒才重新加载（12-09 一次超过 3 秒，先返回了 404）：每秒查一次，最多 30 秒
+for i in $(seq 1 30); do
+  code=$(NO_PROXY='*' no_proxy='*' curl -s -m 5 -o /dev/null -w "%{http_code}" http://10.208.128.4:8080/aqjk/)
+  [ "$code" = 200 ] && break
+  sleep 1
+done
+echo "http://10.208.128.4:8080/aqjk/ -> $code（等了约 ${i} 秒）"
 NO_PROXY='*' no_proxy='*' curl -s -m 10 -o /dev/null -w "旧 xjlw -> %{http_code}\n" http://10.208.128.4:8080/xjlw/layuicms/login.html
