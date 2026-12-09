@@ -6,7 +6,7 @@
       <i v-for="k in 3" :key="'w' + fx.key + k" class="wave" :style="{ left: fxAt[0] + 'px', top: fxAt[1] + 'px', '--ry': ratio, animationDelay: (k - 1) * 0.4 + 's' }" />
     </template>
     <svg class="leaders" :viewBox="`0 0 ${w} ${h}`" :width="w" :height="h">
-      <line v-for="l in leaders" :key="l.key" :class="{ off: off.has(l.key) }" :x1="l.x1" :y1="l.y1" :x2="l.x2" :y2="l.y2" stroke="rgba(160, 225, 255, 0.7)" stroke-width="1" />
+      <line v-for="l in leaders" :key="l.key" :class="{ off: off.has(l.key) }" :x1="l.x1" :y1="l.y1" :x2="l.x2" :y2="l.y2" :stroke="l.stroke" stroke-width="1" />
     </svg>
     <div v-for="t in tags" :key="t.key + (fx && fx.code === t.key ? '/' + fx.key : '')" class="tag" :class="{ off: off.has(t.key), bump: fx && fx.code === t.key }" :data-k="t.key" :style="{ left: t.x + 'px', top: t.y + 'px' }">
       <div class="box" :class="[t.cls, { plain: t.plain }]" :style="t.style"
@@ -117,7 +117,9 @@ const tags = computed(() => {
 const leaders = computed(() => tags.value.filter((t) => t.L.line).map((t) => {
   const [lx, ly] = t.L.line
   const len = Math.hypot(lx, ly) || 1
-  return { key: t.key, x1: t.x + (lx / len) * t.r, y1: t.y + (ly / len) * t.r, x2: t.x + lx, y2: t.y + ly }
+  // 颜色跟着标牌：报警红、故障橙、离线灰、调度中心冰白；正常的矿（只写矿名）用淡青
+  const stroke = t.tone ? `rgba(${t.tone.rgb}, 0.65)` : 'rgba(160, 225, 255, 0.7)'
+  return { key: t.key, stroke, x1: t.x + (lx / len) * t.r, y1: t.y + (ly / len) * t.r, x2: t.x + lx, y2: t.y + ly }
 }))
 </script>
 

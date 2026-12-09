@@ -91,8 +91,9 @@ const liveSeconds = (a) => Math.max(0, Math.round((now.value - parseTime(a.start
 }
 @keyframes sweep { to { transform: translateX(260%); } }
 .l1 { display: flex; align-items: center; gap: 8px; }
-.chip { padding: 1px 7px; font-size: 13px; color: #fff; background: var(--alarm); }
-.fault .chip { color: #1d1102; background: var(--fault); }
+/* 类型小标：半透底 + 细边（和地图标牌「细边色条」一致；原来是实心色块，第三轮评审第四部分） */
+.chip { padding: 0 6px; font-size: 13px; line-height: 18px; color: #ffa3b0; background: rgba(255, 61, 87, 0.22); border: 1px solid rgba(255, 61, 87, 0.55); border-radius: 2px; }
+.fault .chip { color: #ffc47e; background: rgba(255, 154, 46, 0.2); border-color: rgba(255, 154, 46, 0.55); }
 .mine { font-size: 16px; color: #fff; font-weight: 600; }
 .dur { margin-left: auto; font-size: 13px; color: #c9b3b8; }
 .fault .dur { color: #d2bfa8; }

@@ -1,7 +1,8 @@
 <template>
   <!-- 每项 = 细圆环线性图标 + 左对齐的大字（「深空顶光」，2026-12-07 用户选定） -->
   <div class="kpis">
-    <div class="k">
+    <!-- 有矿离线：数字和图标变故障橙，和片区概况"在线"一列一样（第三轮评审第四部分） -->
+    <div class="k" :class="{ off: kpi.minesOnline < kpi.minesTotal }">
       <svg class="ico" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" class="ring" /><g transform="translate(4 4)"><path d="M7 20 L12 6 L17 20 M9.2 14 H14.8 M12 6 V20" /><circle cx="12" cy="5" r="1.8" /></g></svg>
       <div class="body">
         <div class="label">在线矿井</div>
@@ -97,4 +98,9 @@ const diff = computed(() => {
 .k.hot .label { color: #ffb3bd; }
 .k.hot .ico { stroke: #ff8a99; filter: drop-shadow(0 0 4px rgba(255, 61, 87, 0.7)); }
 .k.hot .ico .ring { stroke: rgba(255, 77, 100, 0.5); }
+.k.off .v { color: #ffb066; text-shadow: 0 0 14px rgba(255, 154, 46, 0.35); }
+.k.off .v .of { color: #c9a37c; }
+.k.off .label { color: #ffcf9e; }
+.k.off .ico { stroke: #ffc47e; filter: drop-shadow(0 0 4px rgba(255, 154, 46, 0.65)); }
+.k.off .ico .ring { stroke: rgba(255, 154, 46, 0.5); }
 </style>
