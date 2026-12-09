@@ -2,10 +2,12 @@
   <!-- 入场动画（⑥）：intro = 入场中（各块的 CSS 动画在下面"入场编排"一节），wait = 还在等地图和数据（动画停在第一帧，都看不见） -->
   <div class="layout-a" :class="{ 'is-3d': V3D, intro: intro.phase !== 'done', wait: intro.phase === 'wait' }" :style="introVars">
     <!-- 底层：全屏地图（默认 2D；?v=3d 是 B 版 3D 地图，外围共用） -->
-    <component :is="V3D ? MapStage3D : MapStage" class="map" :mines="data ? data.mines : []" :focus="focus" :paused="hovering"
+    <component :is="V3D ? MapStage3D : MapStage" class="map" :mines="data ? data.mines : []" :alarms="data ? data.alarms : []" :focus="focus" :paused="hovering"
       :fx="fx" :cam="cam" :go="intro.phase !== 'wait'" @select="select" @hover="(on) => (hoverMap = on)" @ready="mapReady = true" />
     <!-- 暗幕：两侧和顶部压暗，保证文字清楚；地图在下面自然隐去 -->
     <div class="curtain l" /><div class="curtain r" /><div class="curtain t" /><div class="curtain b" />
+    <!-- 地图矿点悬停提示挂在这里（MapTip 用 Teleport 送过来）：压在暗幕上面、两翼下面 -->
+    <div id="map-tip-layer" class="tip-layer" />
 
     <TopBar :mock="mock" :sound="sound" :fx="fx" :update-time="data?.updateTime" :refresh-seconds="refreshSeconds" @toggle-sound="$emit('toggle-sound')" />
 
@@ -207,6 +209,8 @@ const cam = computed(() => {
    左暗幕核心加深、深色段一直延到左翼右边（412）附近再淡出；右暗幕收窄（评审第三部分第 4 条），少压江苏和调度中心 */
 .is-3d .curtain.l { width: 500px; background: linear-gradient(90deg, rgba(3, 9, 22, 0.96) 0%, rgba(3, 9, 22, 0.93) 84%, rgba(3, 9, 22, 0) 100%); }
 .is-3d .curtain.r { width: 520px; background: linear-gradient(270deg, rgba(3, 9, 22, 0.94) 0%, rgba(3, 9, 22, 0.9) 75%, rgba(3, 9, 22, 0) 100%); }
+
+.tip-layer { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
 
 .kpi { position: absolute; top: 74px; left: 50%; transform: translateX(-50%); z-index: 3; }
 

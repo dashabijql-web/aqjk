@@ -10,17 +10,20 @@
     </svg>
     <div v-for="t in tags" :key="t.key + (fx && fx.code === t.key ? '/' + fx.key : '')" class="tag" :class="{ off: off.has(t.key), bump: fx && fx.code === t.key }" :data-k="t.key" :style="{ left: t.x + 'px', top: t.y + 'px' }">
       <div class="box" :class="[t.cls, { plain: t.plain }]" :style="t.style"
-        @click="t.code && $emit('select', t.code)" @mouseenter="t.code && $emit('hover', true)" @mouseleave="t.code && $emit('hover', false)">
+        @click="t.code && $emit('select', t.code)" @mouseenter="t.code && (tagHover = t.code)" @mouseleave="tagHover = null">
         <span class="nm">{{ t.name }}</span>
         <span v-if="t.badge" class="bd">{{ t.badge }}<b v-if="t.count != null">{{ t.count }}</b></span>
       </div>
     </div>
+    <!-- 悬停提示（⑤f）：悬停矿点或标牌 150ms 后弹出 -->
+    <MapTip :mine="tipMine" :alarms="alarms" :at="tipCode && anchors ? anchors[tipCode] : null" :instant="!!pinCode && tipCode === pinCode" :left="tipDir === 'left'" :gap="20 + pad + (tipDir === 'bottom' ? 26 : 0)" />
   </div>
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { MINES, HQ } from '../../config/mines'
+import MapTip from './MapTip.vue'
 
 const props = defineProps({
   mines: { type: Array, required: true },
@@ -32,10 +35,35 @@ const props = defineProps({
   fx: { type: Object, default: null }, // 报警时刻：{ key, code }
   waves: Boolean, // 2D 版：冲击波、雷达波用网页元素画
   ratio: { type: Number, default: 0.4 }, // 贴地椭圆的扁度（2D 和地图光圈一样 30:12）
+  alarms: { type: Array, default: () => [] }, // 悬停提示要写进行中的警情
+  pointHover: { type: String, default: null }, // 鼠标停在哪个矿点上（2D 是 ECharts 的点，3D 是拾取到的矿点、光柱）
 })
 const fxAt = computed(() => (props.fx && props.anchors ? props.anchors[props.fx.code] : null))
 const off = computed(() => new Set(props.hidden))
-defineEmits(['select', 'hover'])
+const emit = defineEmits(['select', 'hover'])
+
+// ---- 悬停：标牌和矿点两个来源合起来算（鼠标从点移到标牌上，两边的进出事件先后不定，分开记就不会错） ----
+const tagHover = ref(null)
+const hoverCode = computed(() => tagHover.value || props.pointHover)
+// 停在矿上：暂停巡视、3D 镜头慢漂停下（LayoutA）
+watch(() => !!hoverCode.value, (on) => emit('hover', on))
+
+// 悬停提示：停 150ms 才弹（鼠标只是划过不弹）；已经弹着时换到别的矿直接换；移开后留 100ms（从点挪到标牌中间不闪）。
+// 截图用 ?tip=矿名：一直弹着这个矿的提示
+const PIN = new URLSearchParams(location.search).get('tip')
+const pinCode = PIN && (MINES.find((m) => m.name === PIN || m.code === PIN) || {}).code
+const tipCode = ref(pinCode || null)
+let tipTimer
+watch(hoverCode, (c) => {
+  clearTimeout(tipTimer)
+  if (c && tipCode.value && tipCode.value !== pinCode) tipCode.value = c
+  else tipTimer = setTimeout(() => (tipCode.value = c || pinCode || null), c ? 150 : 100)
+})
+onBeforeUnmount(() => clearTimeout(tipTimer))
+// 3D 推近时被藏起来的标牌（伸进两翼了）不弹提示
+const tipMine = computed(() => (tipCode.value && !off.value.has(tipCode.value) ? props.mines.find((m) => m.code === tipCode.value) || null : null))
+// 该矿标牌在点位哪一边：在下方的（夏阔坦、郭家河）提示框再往下让开标牌——往上放会盖住北边挨着的矿（新疆 5 个矿、新安、百贯沟）
+const tipDir = computed(() => (MINES.find((m) => m.code === tipCode.value) || {}).label)
 
 // 每种状态：主色、浅色（徽章里的字）、深底
 const TONE = {

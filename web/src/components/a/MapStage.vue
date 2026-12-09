@@ -4,7 +4,7 @@
     <canvas ref="baseEl" class="base" />
     <canvas ref="flowEl" class="base" />
     <div ref="el" class="chart" />
-    <MapTags :mines="mines" :anchors="anchors" :fx="fx" waves :ratio="GROUND[1] / GROUND[0]" @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" />
+    <MapTags :mines="mines" :alarms="alarms" :anchors="anchors" :point-hover="pointHover" :fx="fx" waves :ratio="GROUND[1] / GROUND[0]" @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" />
     <ScsInset />
     <MapLegend />
   </div>
@@ -19,11 +19,13 @@ import { prepareGeo, loadRelief, drawBase, startBorderFlow, loadChinaGeo, mainGe
 import MapTags from './MapTags.vue'
 import ScsInset from './ScsInset.vue'
 import MapLegend from './MapLegend.vue'
+import { LITE } from '../../config/lite'
 
 const STILL = new URLSearchParams(location.search).has('still') // 截图用：流光停在固定位置
 
 const props = defineProps({
   mines: { type: Array, required: true },
+  alarms: { type: Array, default: () => [] }, // 悬停提示用
   focus: { type: String, default: null },
   paused: Boolean, // 3D 版拿来停镜头慢漂；2D 地图不动，用不到（声明了免得落到根元素上变成 paused="false"）
   fx: { type: Object, default: null }, // 报警时刻（④）：{ key, code }
@@ -36,6 +38,7 @@ const el = ref(null)
 const baseEl = ref(null)
 const flowEl = ref(null)
 const anchors = ref(null) // 各矿点位的像素坐标，标牌层用
+const pointHover = ref(null) // 鼠标停在哪个矿点上（悬停提示、暂停巡视都由 MapTags 统一管）
 let chart = null
 let stopFlow = null
 const scale = inject('screenScale', { value: 1 })
@@ -64,6 +67,9 @@ const rgba = (hex, a) => {
 }
 // 贴地的椭圆：和地图厚度一样是"略微俯视"的感觉
 const GROUND = [30, 12]
+// 低功耗模式（?lite=1）：光圈都不扩散、飞线上的光点不走——ECharts 只要有一样在动，就每帧（笔记本 120Hz）重画整层；
+// 都停了它就歇着，地图上只剩边界流光（约 15 帧）在动。报警、故障照样按颜色看得出来
+const RIPPLE = LITE ? 'scatter' : 'effectScatter'
 
 // 报警时刻（④）：2D 地图不缩放、不平移（四层叠在一起，缩放会把底图拉糊，也容易看晕），只动光影（第三轮评审第一部分第 2 条）：
 // 该矿雷达波（MapTags 里画）、套红色双环；该矿飞线变粗变亮、光点跑快，其余飞线压暗；8 秒后和横幅一起恢复（第四轮评审：原来 6 秒，
@@ -103,7 +109,7 @@ function buildOption() {
         coordinateSystem: 'geo',
         zlevel: 2,
         silent: true,
-        effect: { show: true, period: 5, trailLength: 0.35, symbol: 'circle', symbolSize: 4 },
+        effect: { show: !LITE, period: 5, trailLength: 0.35, symbol: 'circle', symbolSize: 4 },
         lineStyle: { width: 1.2, curveness: 0.2 },
         data: points
           .filter((p) => p.m.status !== 'offline')
@@ -112,7 +118,7 @@ function buildOption() {
       // 贴地光圈：每个矿一圈椭圆，慢慢往外扩；调度中心用冰白
       {
         name: 'ground',
-        type: 'effectScatter',
+        type: RIPPLE,
         coordinateSystem: 'geo',
         zlevel: 3,
         silent: true,
@@ -159,7 +165,7 @@ function buildOption() {
       // 巡视到的矿：外面套一个圈
       {
         name: 'focus',
-        type: 'effectScatter',
+        type: RIPPLE,
         coordinateSystem: 'geo',
         zlevel: 3,
         silent: true,
@@ -172,7 +178,7 @@ function buildOption() {
       // 报警时刻：该矿套一个红色双环（呼吸）
       {
         name: 'spot',
-        type: 'effectScatter',
+        type: RIPPLE,
         coordinateSystem: 'geo',
         zlevel: 3,
         silent: true,
@@ -185,7 +191,7 @@ function buildOption() {
       // 矿井点（矿名和标牌在 MapTags.vue 里，网页元素叠在上面）
       {
         name: 'mines',
-        type: 'effectScatter',
+        type: RIPPLE,
         coordinateSystem: 'geo',
         zlevel: 4,
         showEffectOn: 'render',
@@ -224,12 +230,13 @@ onMounted(async () => {
   const full = await loadChinaGeo()
   if (!echarts.getMap('china')) echarts.registerMap('china', full)
   echarts.registerMap('china-main', mainGeo(full))
-  const dpr = Math.min(3, (window.devicePixelRatio || 1) * Math.max(1, scale.value || 1))
+  // 低功耗模式（?lite=1）：画布按 1 倍像素画（Mac 视网膜屏上像素少四分之三）
+  const dpr = LITE ? 1 : Math.min(3, (window.devicePixelRatio || 1) * Math.max(1, scale.value || 1))
   chart = echarts.init(el.value, null, { devicePixelRatio: dpr })
   chart.setOption(buildOption(), true)
   chart.on('click', (p) => p.seriesName === 'mines' && emit('select', p.data.code))
-  chart.on('mouseover', (p) => p.seriesName === 'mines' && emit('hover', true))
-  chart.on('mouseout', (p) => p.seriesName === 'mines' && emit('hover', false))
+  chart.on('mouseover', (p) => p.seriesName === 'mines' && (pointHover.value = p.data.code))
+  chart.on('mouseout', (p) => p.seriesName === 'mines' && (pointHover.value = null))
 
   // ECharts 的经纬度 → 像素是线性的，取两个点算系数，底图、流光和 ECharts 的点线就对齐了
   const a = chart.convertToPixel({ geoIndex: 0 }, [80, 50])
@@ -243,7 +250,7 @@ onMounted(async () => {
   const geo = prepareGeo(mainGeo(full), MINE_PROVINCES)
   const relief = await loadRelief().catch(() => null) // 晕渲图没加载到也照样画，只是没有地形
   drawBase(baseEl.value, { geo, relief, proj, W, H, dpr })
-  stopFlow = startBorderFlow(flowEl.value, { lines: geo.mineOutline, proj, W, H, dpr, still: STILL })
+  stopFlow = startBorderFlow(flowEl.value, { lines: geo.mineOutline, proj, W, H, dpr, still: STILL, fps: LITE ? 15 : 30 })
   emit('ready')
 })
 watch(() => [props.mines, props.focus, spot.value], () => chart && chart.setOption(buildOption()), { deep: true })

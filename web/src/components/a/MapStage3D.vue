@@ -3,7 +3,7 @@
        标牌、南海诸岛小框、图例和 2D 版共用同一套网页元素：3D 坐标投影成屏幕像素传给 MapTags -->
   <div class="stage">
     <div ref="el" class="gl" />
-    <MapTags class="in3d" :mines="mines" :anchors="anchors" :hidden="hiddenTags" :pad="8" :fx="fx" @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" />
+    <MapTags class="in3d" :mines="mines" :alarms="alarms" :anchors="anchors" :hidden="hiddenTags" :point-hover="pointHover" :pad="8" :fx="fx" @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" />
     <ScsInset />
     <MapLegend />
   </div>
@@ -26,6 +26,7 @@ import { loadChinaGeo, mainGeo, prepareGeo, loadRelief, drawBase, drawGround, AS
 import MapTags from './MapTags.vue'
 import ScsInset from './ScsInset.vue'
 import MapLegend from './MapLegend.vue'
+import { LITE } from '../../config/lite'
 
 const Q = new URLSearchParams(location.search)
 const STILL = Q.has('still') // 截图用：不推近、不漂移，画面停在固定的一帧
@@ -33,6 +34,7 @@ const AT = Q.has('at') ? Number(Q.get('at')) : null // 截图用：配合 ?still
 
 const props = defineProps({
   mines: { type: Array, required: true },
+  alarms: { type: Array, default: () => [] }, // 悬停提示用
   focus: { type: String, default: null },
   paused: Boolean, // 鼠标停在标牌、名册、巡视卡上（巡视已暂停）：镜头慢漂也停下
   fx: { type: Object, default: null }, // 报警时刻（④）：{ key, code }——雷达波、红色双环、飞线提亮
@@ -44,6 +46,7 @@ const emit = defineEmits(['select', 'hover', 'ready'])
 const el = ref(null)
 const anchors = ref(null)
 const hiddenTags = ref([])
+const pointHover = ref(null) // 鼠标停在哪个矿点（小球、光柱）上，见下面"拾取"
 
 // ---------- 视觉参数（⑤d：三种方向对比后用户选了 1「深空浮雕」，并按 Claude 的建议从 2「冰晶厚墙」借了厚度，2026-12-08） ----------
 // 起点是 Gemini 第三轮评审给的参数（docs/布局评审-Gemini-第三轮.md 第三部分），按截图调过；另外两种的截图在 docs/3D方向/。
@@ -374,6 +377,8 @@ function buildDynamic() {
   dyn = new THREE.Group()
   anim = []
   flowMats = []
+  pickers.forEach((m) => m.geometry.dispose())
+  pickers = []
   const byCode = Object.fromEntries(props.mines.map((m) => [m.code, m]))
   const points = MINES.map((cfg) => ({ cfg, m: byCode[cfg.code] })).filter((x) => x.m)
   const maxSensors = Math.max(1, ...points.map((p) => p.m.sensors))
@@ -396,6 +401,13 @@ function buildDynamic() {
     )
     pillar.position.copy(base).add(new THREE.Vector3(0, h / 2, 0))
     dyn.add(pillar)
+    // 拾取柱：不画出来，只给鼠标拾取用。小球、光柱都很细（屏幕上几个像素），按它们拾取很难对准，
+    // 换成一根粗一点的圆柱，从贴地光圈一直盖到光柱顶（半径 0.42 ≈ 10 像素）
+    const pick = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, h + 0.3, 10), PICK_MAT)
+    pick.position.copy(base).add(new THREE.Vector3(0, h / 2 - 0.1, 0))
+    pick.userData.code = cfg.code
+    pick.updateMatrixWorld()
+    pickers.push(pick)
     if (s !== 'offline') {
       const cap = new THREE.Mesh(new THREE.SphereGeometry(FX.cap, 12, 8), new THREE.MeshBasicMaterial({ color: hdr(c, 2.2), toneMapped: false, transparent: true, opacity: 0.85 }))
       // 光柱往上越来越淡，光点放在柱身还看得清的地方（原来在 72% 处，柱身只剩一成多亮度，光点像悬在半空，第五轮评审改 58%）
@@ -410,7 +422,7 @@ function buildDynamic() {
     const ring = flatRing(FX.ring * 0.88, FX.ring, hdr(c, 1.3), 0.9)
     ring.position.copy(base)
     dyn.add(ring)
-    if (s !== 'offline') {
+    if (s !== 'offline' && (hot || !LITE)) { // 低功耗模式：普通矿不扩散，只留报警、故障矿的
       const [scale, period, number] = FX.ripple[hot ? s : 'normal']
       ripple(base, hdr(c, 1.2), { scale, period, number, max: hot ? FX.rippleMax : FX.rippleMaxNormal })
     }
@@ -461,7 +473,7 @@ function buildDynamic() {
   const hr = flatRing(0.56, 0.62, hdr(ICE, 1.05), 0.8)
   hr.position.copy(hq)
   dyn.add(hr)
-  ripple(hq, new THREE.Color(ICE), { scale: 2, period: 3, number: 2, r: 0.62 })
+  ripple(hq, new THREE.Color(ICE), { scale: 2, period: 3, number: LITE ? 1 : 2, r: 0.62 })
 
   scene.add(dyn)
 }
@@ -796,51 +808,95 @@ function alertFrame(t) {
   }
 }
 
+// ---------- 拾取（⑤f）：鼠标停在矿点、光柱上 → 悬停提示、暂停巡视；点一下选中该矿 ----------
+// 外层整屏有 CSS 等比缩放，画布在屏幕上的实际大小和 1920×1080 不一样：鼠标坐标按画布的 getBoundingClientRect()
+// （量的是缩放后的实际位置和大小）换算成 -1～1，不能拿 1920、1080 去除（第三轮评审"常见坑"④）
+const PICK_MAT = new THREE.MeshBasicMaterial()
+let pickers = [] // 拾取柱，不放进场景
+const raycaster = new THREE.Raycaster()
+const ndc = new THREE.Vector2()
+let pointerIn = false
+function pickAt() {
+  if (!pointerIn || !camera) return null
+  raycaster.setFromCamera(ndc, camera)
+  const hit = raycaster.intersectObjects(pickers, false)[0]
+  return hit ? hit.object.userData.code : null
+}
+// 每帧和鼠标移动时都拾取一次（镜头在动，鼠标不动也可能移到矿上、移出矿）
+function updatePick() {
+  const code = pickAt()
+  if (code !== pointHover.value) {
+    pointHover.value = code
+    el.value.style.cursor = code ? 'pointer' : ''
+  }
+}
+function onPointerMove(e) {
+  const r = el.value.getBoundingClientRect()
+  ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)
+  pointerIn = true
+  updatePick()
+}
+function onPointerLeave() {
+  pointerIn = false
+  updatePick()
+}
+function onClick(e) {
+  onPointerMove(e)
+  if (pointHover.value) emit('select', pointHover.value)
+}
+
 function render(t) {
   clock = t
-  if (view) { moveCamera(t); updateAnchors() }
+  if (view) { moveCamera(t); updateAnchors(); updatePick() }
   for (const f of animStatic) f(t)
   for (const f of anim) f(t)
   alertFrame(t)
-  composer.render()
+  if (LITE) renderer.render(scene, camera) // 低功耗模式：不走后处理（没有辉光）
+  else composer.render()
 }
 
 onMounted(async () => {
   W = el.value.clientWidth
   H = el.value.clientHeight
-  dpr = 2 // 至少按 2 倍分辨率画：后处理缓冲没有多重采样，靠超采样去锯齿（领导的显卡画 4K 没压力）
+  dpr = LITE ? 1 : 2 // 至少按 2 倍分辨率画：后处理缓冲没有多重采样，靠超采样去锯齿（领导的显卡画 4K 没压力）；低功耗模式 1 倍
   renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
   renderer.setPixelRatio(dpr)
   renderer.setSize(W, H)
   el.value.appendChild(renderer.domElement)
+  el.value.addEventListener('pointermove', onPointerMove)
+  el.value.addEventListener('pointerleave', onPointerLeave)
+  el.value.addEventListener('click', onClick)
 
   scene = new THREE.Scene()
   scene.background = backgroundTexture()
   camera = new THREE.PerspectiveCamera(ST.cam.fov, W / H, 0.5, 800)
 
-  // 用默认的缓冲（半精度浮点，辉光要用到超过 1 的颜色）。自己传多重采样的缓冲（samples: 4）进去，这台 Mac 上整张图只剩背景，
-  // 所以抗锯齿靠按 2 倍分辨率画（见 dpr）
-  composer = new EffectComposer(renderer)
-  composer.setPixelRatio(dpr)
-  composer.setSize(W, H)
-  composer.addPass(new RenderPass(scene, camera))
-  // 双保险：辉光之前把"非数字"（NaN）、无穷大清成 0，再限在半精度能表示的范围内。2026-12-08 查到的黑块闪烁，根子是
-  // 着色器里负数的乘方（见 PILLAR_FS），已经修掉；这一道是防以后哪个着色器又算出 NaN，被辉光扩散成一闪一闪的大黑块
-  composer.addPass(new ShaderPass({
-    uniforms: { tDiffuse: { value: null } },
-    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vUv;
-      void main() {
-        vec4 c = texture2D(tDiffuse, vUv);
-        if (any(isnan(c)) || any(isinf(c))) c = vec4(0.0, 0.0, 0.0, 1.0);
-        gl_FragColor = clamp(c, 0.0, 60000.0);
-      }`,
-  }))
-  const bloom = new UnrealBloomPass(new THREE.Vector2(W, H), FX.bloom, ST.bloom.radius, 1) // 阈值 1：只有颜色超过 1 的发光体才泛光
-  // 门槛保持默认（0.01，亮度过 1 就出光）。12-08 曾改成 0.4 的软过渡想治海岸线"眨眼"，结果没用，
-  // 反而让海岸线（1.05）的光晕几乎没了、有矿省份外轮廓（1.3）弱了两成，已改回
-  composer.addPass(bloom)
-  composer.addPass(new OutputPass())
+  // 低功耗模式（?lite=1）不建后处理，render() 里直接画到屏幕上（没有辉光）
+  if (!LITE) {
+    // 用默认的缓冲（半精度浮点，辉光要用到超过 1 的颜色）。自己传多重采样的缓冲（samples: 4）进去，这台 Mac 上整张图只剩背景，
+    // 所以抗锯齿靠按 2 倍分辨率画（见 dpr）
+    composer = new EffectComposer(renderer)
+    composer.setPixelRatio(dpr)
+    composer.setSize(W, H)
+    composer.addPass(new RenderPass(scene, camera))
+    // 双保险：辉光之前把"非数字"（NaN）、无穷大清成 0，再限在半精度能表示的范围内。2026-12-08 查到的黑块闪烁，根子是
+    // 着色器里负数的乘方（见 PILLAR_FS），已经修掉；这一道是防以后哪个着色器又算出 NaN，被辉光扩散成一闪一闪的大黑块
+    composer.addPass(new ShaderPass({
+      uniforms: { tDiffuse: { value: null } },
+      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vUv;
+        void main() {
+          vec4 c = texture2D(tDiffuse, vUv);
+          if (any(isnan(c)) || any(isinf(c))) c = vec4(0.0, 0.0, 0.0, 1.0);
+          gl_FragColor = clamp(c, 0.0, 60000.0);
+        }`,
+    }))
+    const bloom = new UnrealBloomPass(new THREE.Vector2(W, H), FX.bloom, ST.bloom.radius, 1) // 阈值 1：只有颜色超过 1 的发光体才泛光
+    // 门槛保持默认（0.01，亮度过 1 就出光）。12-08 曾改成 0.4 的软过渡想治海岸线"眨眼"，结果没用，
+    // 反而让海岸线（1.05）的光晕几乎没了、有矿省份外轮廓（1.3）弱了两成，已改回
+    composer.addPass(bloom)
+    composer.addPass(new OutputPass())
+  }
 
   const [full, relief] = await Promise.all([loadChinaGeo(), loadRelief().catch(() => null)])
   const geo = buildProvinces(full, relief)
@@ -865,11 +921,18 @@ onMounted(async () => {
 // 在这之前画布还没画过（是黑的），LayoutA 的入场 CSS 让它先藏着、到时淡入
 let built = false
 let started = false
+let liteTimer
 function start() {
   if (STILL || !built || started) return
   started = true
   const t0 = performance.now()
-  const loop = (now) => { render((now - t0) / 1000); raf = requestAnimationFrame(loop) }
+  // 低功耗模式：约 30 帧/秒（笔记本屏幕 120Hz 时平时每秒画 120 帧）。下一帧用定时器约，不能每帧都要 requestAnimationFrame
+  // 再跳过——只要每帧都约了，浏览器每帧都要走一遍样式、布局、合成（12-09 实测：这样限帧后显卡轻了，CPU 一点没少）
+  const loop = (now) => {
+    if (LITE) liteTimer = setTimeout(() => (raf = requestAnimationFrame(loop)), Math.max(0, 1000 / 30 - 4 - (performance.now() - now)))
+    else raf = requestAnimationFrame(loop)
+    render((now - t0) / 1000)
+  }
   raf = requestAnimationFrame(loop)
 }
 watch(() => props.go, (g) => g && start())
@@ -878,9 +941,9 @@ watch(() => props.focus, patrolTo)
 // 有矿的状态变了，标牌宽窄跟着变：等标牌重画完，按新宽度再核一次巡视位置（没变就不动）
 watch(() => props.mines.map((m) => `${m.status}${m.alarmNow || 0}/${m.faultNow || 0}`).join(), () => nextTick(() => {
   patrolTo(props.focus)
-  if (STILL && composer && view) render(AT ?? 2.2 + INTRO)
+  if (STILL && renderer && view) render(AT ?? 2.2 + INTRO)
 }))
-watch(() => [props.mines, props.focus], () => { buildDynamic(); if (STILL && composer && view) render(AT ?? 2.2 + INTRO) }, { deep: true })
+watch(() => [props.mines, props.focus], () => { buildDynamic(); if (STILL && renderer && view) render(AT ?? 2.2 + INTRO) }, { deep: true })
 
 // 报警时刻（④）：效果按 fx.key 放一次；镜头跟着横幅——横幅在（而且用户没在操作，或点了"定位查看"）就推近停着，横幅退了就退回
 watch(() => props.fx && props.fx.key, () => props.fx && startFx(props.fx))
@@ -891,6 +954,8 @@ watch(() => props.cam && `${props.cam.key}:${props.cam.code}`, (k) => {
 
 onBeforeUnmount(() => {
   cancelAnimationFrame(raf)
+  clearTimeout(liteTimer)
+  pickers.forEach((m) => m.geometry.dispose())
   composer && composer.dispose && composer.dispose()
   renderer && renderer.dispose()
 })

@@ -353,7 +353,7 @@ export function drawGround(canvas, { relief, W, H }) {
  * 沿有矿省份的外轮廓，很慢地走几道光（每圈一到两道，带渐隐的尾巴）。
  * 返回 stop()。still = true 时只画一帧（截图用）。
  */
-export function startBorderFlow(canvas, { lines, proj, W, H, dpr, still = false }) {
+export function startBorderFlow(canvas, { lines, proj, W, H, dpr, still = false, fps = 30 }) {
   canvas.width = Math.round(W * dpr)
   canvas.height = Math.round(H * dpr)
   const ctx = canvas.getContext('2d')
@@ -422,11 +422,18 @@ export function startBorderFlow(canvas, { lines, proj, W, H, dpr, still = false 
   }
 
   let raf = 0
+  let timer = 0
   let last = -1e9
   const t0 = performance.now()
+  // 最多约 fps 帧/秒。平时（30）每帧都约 requestAnimationFrame、不到时间就跳过（地图上 ECharts 的光点本来就每帧在动，多约一次不费事）；
+  // 低功耗模式（?lite=1，15）地图上别的都不动了，下一帧改用定时器约——每帧都约的话浏览器每帧都要走一遍样式、布局、合成
+  const lazy = fps < 30
   const frame = (now) => {
-    if (!still) raf = requestAnimationFrame(frame)
-    if (now - last < 30) return
+    if (!still) {
+      if (lazy) timer = setTimeout(() => (raf = requestAnimationFrame(frame)), 1000 / fps - 4)
+      else raf = requestAnimationFrame(frame)
+    }
+    if (!lazy && now - last < 1000 / fps - 3) return
     last = now
     const sec = still ? 6 : (now - t0) / 1000
     ctx.setTransform(1, 0, 0, 1, 0, 0)
@@ -443,5 +450,5 @@ export function startBorderFlow(canvas, { lines, proj, W, H, dpr, still = false 
     })
   }
   raf = requestAnimationFrame(frame)
-  return () => cancelAnimationFrame(raf)
+  return () => { cancelAnimationFrame(raf); clearTimeout(timer) }
 }

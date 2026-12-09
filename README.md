@@ -29,6 +29,8 @@ cd web
 npm install --registry=https://registry.npmmirror.com
 npm run dev        # 打开 http://localhost:5180
                    # 默认是方案甲（2026-12-07 选定）；旧布局加 ?layout=old（甲上线确认后删）
-                   # 截图用：再加 &still=1（数字不滚动、不自动巡视、边界流光停在固定位置）、&focus=新安（巡视卡先看哪个矿）
+                   # 截图用：再加 &still=1（数字不滚动、不自动巡视、边界流光停在固定位置）、&focus=新安（巡视卡先看哪个矿）、
+                   #   &tip=新安（地图悬停提示一直弹着这个矿）
+                   # 笔记本调试嫌烫：加 ?lite=1 低功耗模式（3D 1 倍像素、无辉光、30 帧；2D 地图不扩散不走光点），大屏上别加
 npm run build      # 产物在 web/dist，可直接放到 Tomcat/Nginx 下
 ```

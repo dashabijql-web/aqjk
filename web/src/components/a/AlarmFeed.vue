@@ -1,5 +1,5 @@
 <template>
-  <div class="feed">
+  <div class="feed" :class="{ lite: LITE }">
     <!-- 进行中：报警红、故障橙，置顶 -->
     <div v-if="!live.length" class="calm"><i />当前没有进行中的报警和故障</div>
     <!-- 点卡片：地图、巡视卡跳到这个矿（第三轮评审第二部分第 3 条） -->
@@ -33,7 +33,8 @@
 import { computed } from 'vue'
 import { useNow } from '../../composables/useNow'
 import { parseTime, duration, hhmmss } from '../../utils/format'
-import { isGasOver } from '../../config/dict'
+import { what, full, unitText, valueText, byUrgency } from '../../utils/alarmText'
+import { LITE } from '../../config/lite'
 
 const props = defineProps({
   alarms: { type: Array, required: true },
@@ -46,24 +47,11 @@ const now = useNow()
 // 标校是例行标定，不算报警，这里也不显示
 const shown = computed(() => props.alarms.filter((a) => a.level !== 'info'))
 // 进行中：甲烷、CO 超限最前（只有它们触发报警时刻），然后是其余报警、故障；同级按开始时间新的在前
-const RANK = { alarm: 0, warn: 1, fault: 2 }
-const rank = (a) => (isGasOver(a) ? -1 : RANK[a.level])
-const live = computed(() => shown.value.filter((a) => a.ongoing).sort((a, b) => rank(a) - rank(b) || parseTime(b.start) - parseTime(a.start)))
+const live = computed(() => shown.value.filter((a) => a.ongoing).sort(byUrgency))
 const ended = computed(() => shown.value.filter((a) => !a.ongoing).slice(0, live.value.length ? 4 : 7))
 
 const liveSeconds = (a) => Math.max(0, Math.round((now.value - parseTime(a.start)) / 1000))
-const unitText = (u) => (u === '%CH4' ? '%' : u)
-// "最近恢复"一行放不下"局部通风机超限 + 位置"：开关量超限直接写报警时的状态（局扇停、风筒无风、风门开，
-// 和计划里"报警构成"的统计口径一样），其余写"测点类型 + 报警类型"（CO超限、甲烷断线）；测点名用行业通用简称。
-// 鼠标放上去看完整说法
-const SHORT = { 局部通风机: '局扇', 主通风机: '主扇', 一氧化碳: 'CO', 管道一氧化碳: '管道CO', 设备开停: '设备', 电源状态: '分站' }
-const what = (a) => {
-  if (a.type === '001' && typeof a.value === 'string') return a.sensorName === '烟雾' ? '有烟雾' : (SHORT[a.sensorName] || a.sensorName) + a.value
-  if (a.sensorName === '分站') return a.typeName // "基站不通""基站断电"本身就是说分站
-  return (SHORT[a.sensorName] || a.sensorName) + a.typeName
-}
-const full = (a) => `${a.sensorName}${a.typeName}${typeof a.value === 'string' ? `（${a.value}）` : ''} · ${a.address}`
-const valueText = (a) => (a.value == null ? '' : typeof a.value === 'number' ? `${a.value}${unitText(a.unit)}` : a.value)
+// "最近恢复"一行用简短说法（局扇停、风筒无风、CO超限，见 utils/alarmText.js），鼠标放上去看完整说法
 </script>
 
 <style scoped>
@@ -86,6 +74,9 @@ const valueText = (a) => (a.value == null ? '' : typeof a.value === 'number' ? `
 /* 报警时刻（④）：新卡从上面滑进来，扫过一道亮光 */
 .card.sweep { overflow: hidden; animation: cardIn 0.5s ease-out both, breathe 2.4s ease-in-out 0.5s infinite; }
 @keyframes cardIn { from { opacity: 0; transform: translateY(-10px); } }
+/* 低功耗模式（?lite=1）：不呼吸。背景色动画每帧都要重画，整页就一直按屏幕刷新率（笔记本 120Hz）出帧，别处限了帧也白限 */
+.lite .card.alarm { animation: none; }
+.lite .card.sweep { animation: cardIn 0.5s ease-out both; }
 .card.sweep::after {
   content: '';
   position: absolute;
