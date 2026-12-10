@@ -1,0 +1,82 @@
+package com.xkjt.aqjk.cli;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.xkjt.aqjk.auth.Passwords;
+import com.xkjt.aqjk.auth.Role;
+import com.xkjt.aqjk.auth.UserAccount;
+import com.xkjt.aqjk.auth.UserRepo;
+import com.xkjt.aqjk.local.LocalDb;
+
+class CliTest {
+
+    @TempDir Path dir;
+
+    private String run(String... argv) {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        String[] all = new String[argv.length + 1];
+        System.arraycopy(argv, 0, all, 0, argv.length);
+        all[argv.length] = "--db=" + dir.resolve("t.db");
+        Cli.runForTest(new PrintStream(b, true, StandardCharsets.UTF_8), all);
+        return b.toString(StandardCharsets.UTF_8);
+    }
+
+    private static String pwdOf(String out, String user) {
+        Matcher m = Pattern.compile("(?m)^\\s+" + user + "\\s+(\\S+)$").matcher(out);
+        assertThat(m.find()).as(out).isTrue();
+        return m.group(1);
+    }
+
+    @Test
+    void init_accounts建3个账号_密码只显示一次不落盘() throws Exception {
+        String out = run("init-accounts", "--yes");
+        String p = pwdOf(out, "xkjt");
+        assertThat(p).hasSize(14);
+        assertThat(Passwords.check(p, "xkjt", java.util.List.of())).isEmpty();
+        try (LocalDb db = LocalDb.open(dir.resolve("t.db"))) {
+            UserRepo users = new UserRepo(db);
+            UserAccount x = users.find("xkjt");
+            assertThat(x.role()).isEqualTo(Role.OPERATOR);
+            assertThat(x.allMines()).isTrue();
+            assertThat(x.allowSelfPwd()).as("通用账号不能自己改密").isFalse();
+            assertThat(x.maxSessions()).isEqualTo(20);
+            assertThat(x.expiresAt()).as("用户定：通用账号不自动到期").isNull();
+            assertThat(Passwords.matches(p, x.passwordHash())).isTrue();
+            assertThat(users.find("sysadmin").role()).isEqualTo(Role.ADMIN);
+            assertThat(users.find("sec_auditor").role()).isEqualTo(Role.AUDITOR);
+        }
+        for (Path f : Files.list(dir).toList()) {
+            String raw = new String(Files.readAllBytes(f), StandardCharsets.ISO_8859_1);
+            assertThat(raw).as("明文密码不能出现在 " + f).doesNotContain(p);
+        }
+        assertThat(run("init-accounts", "--yes")).contains("已经有账号了");
+    }
+
+    @Test
+    void 建矿上账号_改范围_重置密码_停用_审计都有() {
+        run("init-accounts", "--yes");
+        String out = run("user", "create", "zsl01", "--role=VIEWER", "--mines=张双楼", "--name=张双楼调度");
+        assertThat(out).contains("建好了：zsl01", "矿 张双楼", "先别发给矿上");
+        out = run("user", "scope", "zsl01", "--region=xj");
+        assertThat(out).contains("哈密能源", "红山能源");
+        assertThat(run("user", "scope", "sysadmin", "--all")).contains("管理员、审计员看不到业务数据");
+        assertThat(run("user", "passwd", "zsl01")).contains("新密码", "下次登录时要先改");
+        assertThat(run("user", "disable", "zsl01", "--yes")).contains("停用了");
+        assertThat(run("user", "list")).contains("zsl01", "停用", "xkjt", "通用账号");
+        String audit = run("audit", "20");
+        assertThat(audit).contains("USER_CREATE", "USER_SCOPE", "USER_PASSWD", "USER_DISABLE", "（命令行）");
+        assertThat(run("user", "create", "bad", "--role=BOSS", "--all")).contains("--role 只能是");
+        assertThat(run("user", "create", "x2", "--role=VIEWER", "--mines=不存在的矿")).contains("没有这个矿");
+    }
+}
