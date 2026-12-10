@@ -10,12 +10,16 @@ import java.util.Map;
  * 环境瓦斯 0001、高低浓瓦斯 0011、激光甲烷 0043 都叫"甲烷"，风筒状态叫"风筒"）；演示数据里没有的照标准的描述。
  *
  * <p>单位只在报警表的单位是空的时候补：只写三个库里实际出现过的（12-11 只读查有效测点），其余空着、不猜。
- * 开关量的报警文字是"报警时的那个状态"（局扇停、风门开、风筒无风……），只给已结束的报警用——
- * 进行中的用测点自己此刻读数的文字（ON_DES / OFF_DES，各矿写法不一，有的风门、烟雾是反着定义的）。
+ * 开关量有两种文字：{@link #stateText} 是读数 0 / 1（电源状态还有 2）各表示什么，照表 B-2 的备注，进行中的报警用它；
+ * {@link #alarmText} 是"报警时的那个状态"（局扇停、风门开、风筒无风……），已结束的报警没有读数，用它。
+ * <b>不用测点自己的 ON_DES / OFF_DES</b>：接入细则的补充（code/aqjk 根目录那份 .doc）要求"开描述、停描述按国家字典，
+ * 不可随意修改 0、1 状态意义"；12-11 查到陕甘库里一个不展示的矿（620823009200）有 5 个风门、14 个烟雾描述写反了，
+ * 读数却和正常的一样按国家字典走（平时都是 0），说明以国家字典为准更可靠（11 个展示的矿里没有写反的）。
  */
 final class SensorTypes {
 
-    private record T(String name, String unit, String alarmText) {}
+    /** states：读数 0、1、2… 各表示什么（表 B-2 备注）；模拟量是空的。 */
+    private record T(String name, String unit, String alarmText, String... states) {}
 
     private static final Map<String, T> TYPES = new HashMap<>();
 
@@ -23,8 +27,8 @@ final class SensorTypes {
         TYPES.put(code, new T(name, unit, null));
     }
 
-    private static void sw(String code, String name, String alarmText) {
-        TYPES.put(code, new T(name, "", alarmText));
+    private static void sw(String code, String name, String alarmText, String... states) {
+        TYPES.put(code, new T(name, "", alarmText, states));
     }
 
     static {
@@ -83,21 +87,21 @@ final class SensorTypes {
         put("0052", "高度", "");
         put("0053", "流量", "");
         // ---- 开关量（标准里写了 0 / 1 各表示什么；报警文字取"出事的那一边"）----
-        sw("1001", "局部通风机", "停");
-        sw("1002", "风门", "开");
-        sw("1003", "风筒", "无风"); // 风筒状态
-        sw("1004", "设备开停", "停");
-        sw("1005", "开关", null);
-        sw("1006", "风向", "逆风");
-        sw("1007", "煤仓空满", null);
-        sw("1008", "烟雾", "有烟雾");
-        sw("1009", "断电器", "断电");
-        sw("1010", "主通风机", "停");
-        sw("1011", "馈电器", "无电");
-        sw("1012", "声光报警器", "报警");
-        sw("1013", "计量开停控制器", "停");
-        sw("1014", "控制量", null);
-        sw("1015", "馈电", null);
+        sw("1001", "局部通风机", "停", "停", "开");
+        sw("1002", "风门", "开", "关", "开");
+        sw("1003", "风筒", "无风", "无风", "有风"); // 风筒状态
+        sw("1004", "设备开停", "停", "停", "开");
+        sw("1005", "开关", null, "关", "开");
+        sw("1006", "风向", "逆风", "逆风", "顺风");
+        sw("1007", "煤仓空满", null, "空仓", "满仓");
+        sw("1008", "烟雾", "有烟雾", "无烟雾", "有烟雾");
+        sw("1009", "断电器", "断电", "断电", "复电");
+        sw("1010", "主通风机", "停", "停", "开");
+        sw("1011", "馈电器", "无电", "无电", "有电"); // 负荷侧无电压 / 有电压
+        sw("1012", "声光报警器", "报警", "无报警", "报警");
+        sw("1013", "计量开停控制器", "停", "停止", "开启");
+        sw("1014", "控制量", null, "断开", "合并");
+        sw("1015", "馈电", null, "关", "开");
         // ---- 累计量 ----
         put("3001", "产量", "");
         put("3002", "瓦斯抽放量", "m³");
@@ -105,8 +109,8 @@ final class SensorTypes {
         put("3004", "钩数", "");
         put("3005", "水流量", "");
         // ---- 分站、电源 ----
-        sw("4001", "分站", "故障");
-        sw("4002", "电源状态", "直流供电");
+        sw("4001", "分站", "故障", "故障", "正常");
+        sw("4002", "电源状态", "直流供电", "无电", "交流供电", "直流供电");
     }
 
     private SensorTypes() {}
@@ -130,6 +134,18 @@ final class SensorTypes {
     static String alarmText(String type) {
         T t = type == null ? null : TYPES.get(type);
         return t == null ? null : t.alarmText();
+    }
+
+    /** 开关量读数（SENSOR_VALUE_OTHER，"0" / "1" / "2"）按标准表示什么；模拟量、标准里没写的、读数认不出的是 null。 */
+    static String stateText(String type, String reading) {
+        T t = type == null ? null : TYPES.get(type);
+        if (t == null || reading == null || t.states().length == 0) return null;
+        try {
+            int i = Integer.parseInt(reading.trim());
+            return i >= 0 && i < t.states().length ? t.states()[i] : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     /** 模拟量：类型 0 开头（还有 3 开头的累计量）。开关量、分站是 1、4 开头。 */

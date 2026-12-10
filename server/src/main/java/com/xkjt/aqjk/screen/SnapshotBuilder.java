@@ -191,14 +191,9 @@ final class SnapshotBuilder {
         return lv == Level.ALARM || lv == Level.FAULT || lv == Level.WARN;
     }
 
-    /** 开关量此刻的文字：读数 1 用 ON_DES、0 用 OFF_DES（每个测点自己的，如"开 / 停""有风 / 无风"）。模拟量（类型 0 开头）是 null。 */
+    /** 开关量此刻的文字：读数 0 / 1 按标准 B.2 表示什么（不用测点自己的 ON_DES / OFF_DES，见 {@link SensorTypes}）。模拟量是 null。 */
     static String switchText(Sensor s) {
-        if (s.type() == null || s.type().startsWith("0") || s.other() == null) return null;
-        return switch (s.other().trim()) {
-            case "1" -> s.onDes();
-            case "0" -> s.offDes();
-            default -> null;
-        };
+        return SensorTypes.stateText(s.type(), s.other());
     }
 
     /**

@@ -150,7 +150,7 @@ class ScreenProjectorTest {
     // ---------------- 报警行 ----------------
 
     @Test
-    void 进行中的报警行_开关量用测点自己的文字_模拟量用此刻读数() {
+    void 进行中的报警行_开关量按标准B2给读数的文字_模拟量用此刻读数() {
         Sensor fan = switchSensor(XINAN, "1001", "F1", "掘进面局扇", "0", "002", 2, NOW.minusSeconds(20), "开", "关");
         Sensor coS = co(XINAN, "A1", 43, "001", 1);
         Sensor door = switchSensor(XINAN, "1002", "D1", "风门", "1", "004", 128, NOW.minusSeconds(20), "开", "关");
@@ -160,7 +160,7 @@ class ScreenProjectorTest {
         ScreenView v = view(List.of(snap("sg", 1, NOW, List.of(fan, coS, door), al)), only(XINAN));
         Map<String, AlarmRow> by = new HashMap<>();
         for (AlarmRow r : v.alarms()) by.put(r.sensorType(), r);
-        assertThat(by.get("1001").value()).isEqualTo("关"); // 这个局扇 0 = "关"（各矿写法不一，不用通用的"停"）
+        assertThat(by.get("1001").value()).isEqualTo("停"); // 局扇读数 0 按标准是"停"（不用测点自己写的"关"）
         assertThat(by.get("1001").sensorName()).isEqualTo("局部通风机");
         assertThat(by.get("1001").unit()).isEmpty();
         assertThat(by.get("1001").alarmValue()).isNull();

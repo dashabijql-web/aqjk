@@ -184,13 +184,17 @@ class SnapshotTest {
     }
 
     @Test
-    void 进行中_开关量文字用测点自己的ON_DES_OFF_DES() {
-        String fan = code(GJH, "1001", "A11TX01");
-        List<Sensor> s = List.of(switchSensor(GJH, "1001", "A11TX01", "局扇", "0", "001", 1, NOW, "开", "停"));
-        LiveAlarm l = build(Fx.SG_MINES, s, sg(), List.of(alarm("1", fan, "001", "2026-12-10 21:30:00", null, "x")), null).mines()
+    void 进行中_开关量文字按标准B2的0和1_不用测点自己写反的描述() {
+        // 12-11：陕甘库一个不展示的矿有风门、烟雾的开 / 关描述写反了，读数照样按国家字典（接入细则补充：0、1 意义不可改）
+        String door = code(GJH, "1002", "A11TX01");
+        List<Sensor> s = List.of(switchSensor(GJH, "1002", "A11TX01", "风门", "1", "001", 1, NOW, "关", "开"));
+        LiveAlarm l = build(Fx.SG_MINES, s, sg(), List.of(alarm("1", door, "001", "2026-12-10 21:30:00", null, "x")), null).mines()
                 .get(GJH).ongoing().get(0);
-        assertThat(l.text()).isEqualTo("停");
-        assertThat(l.other()).isEqualTo("0");
+        assertThat(l.text()).isEqualTo("开");
+        assertThat(l.other()).isEqualTo("1");
+        assertThat(SensorTypes.stateText("4002", "2")).isEqualTo("直流供电");
+        assertThat(SensorTypes.stateText("0004", "1")).isNull();
+        assertThat(SensorTypes.stateText("1001", "x")).isNull();
     }
 
     @Test

@@ -51,7 +51,7 @@ public record MineFacts(String code, String name, String fullName, String region
      * @param companions 同一事件里别的报警类型（如超限时一起报的断电 002），从小到大；没有是空的
      * @param value      此刻读数（模拟量）
      * @param other      此刻读数（开关量 0 / 1）
-     * @param text       开关量此刻的文字（这个测点自己的 ON_DES / OFF_DES，如"停""无风"）；模拟量是 null
+     * @param text       开关量此刻的文字（读数 0 / 1 按标准 B.2 表示什么，如"停""无风"）；模拟量是 null
      */
     public record LiveAlarm(AlarmEvent event, List<String> companions, Double value, String other, String text) {}
 }
