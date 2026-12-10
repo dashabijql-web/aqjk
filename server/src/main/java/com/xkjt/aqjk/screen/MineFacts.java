@@ -21,7 +21,7 @@ import java.util.List;
  * @param kinds            传感器在线板块 7 类，顺序同 {@link SensorKind}
  * @param ch4At            甲烷最高值（井下环境、有数据、不在标校）；离线或一个能算的测点都没有时是 null
  * @param coAt             CO 最高值，同上
- * @param ch4Trend         近 trendHours 小时每小时甲烷最高值（5 分钟统计，去掉标校、断线的时段；当前小时并进此刻最高值和超限峰值），
+ * @param ch4Trend         近 trendHours 小时每小时甲烷最高值（5 分钟统计，去掉标校、断线的时段；当前小时并进此刻最高值和确实在超限的峰值），
  *                         最后一个是当前小时；没数据的小时是 null
  * @param coTrend          同上，CO
  * @param events           eventHours 小时内开始的报警（去重后，从新到旧），加上进行中的（不管多久以前开始）；报警没载入过是 null

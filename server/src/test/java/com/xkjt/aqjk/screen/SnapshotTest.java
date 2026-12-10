@@ -304,6 +304,26 @@ class SnapshotTest {
     }
 
     @Test
+    void 曲线_当前小时不认没结束的孤儿超限_也不认标校时触发的超限() {
+        // 12-11 0 点连真库：新安 9 月、张双楼 5 月有没结束的 CO 超限（标校通气触发，峰值 500、503），当前小时被补成 500
+        String co = code(XINAN, "0004", "A11TX03");
+        String co2 = code(XINAN, "0004", "A16TX02");
+        List<Sensor> s = List.of(sensor(XINAN, "0004", "A11TX03", "皮带机头CO", 0.0, null, 0, NOW, 24.0),
+                sensor(XINAN, "0004", "A16TX02", "回风CO", 0.0, null, 0, NOW, 24.0));
+        StatBook st = stats(stat(co, "2026-12-10 21:10:00", 1), stat(co2, "2026-12-10 21:00:00", 505)); // 21 点那段是标校
+        List<Alarm> a = List.of(alarm("1", co, "001", "2026-09-21 18:12:59", null, "x", 500.0), // 孤儿超限
+                alarm("2", co2, "007", "2026-12-10 21:01:00", "2026-12-10 21:04:00", "x"),
+                alarm("3", co2, "001", "2026-12-10 21:01:30", "2026-12-10 21:03:30", "x", 505.0)); // 标校触发的超限
+        MineFacts m = build(Fx.SG_MINES, s, sg(), a, st).mines().get(XINAN);
+        assertThat(m.coTrend().get(23)).isEqualTo(1.0);
+        // 真在超限的（实时表报警状态对上）照样补进去
+        List<Sensor> s2 = List.of(sensor(XINAN, "0004", "A11TX03", "皮带机头CO", 30.0, "001", 1, NOW, 24.0));
+        List<Alarm> a2 = List.of(alarm("1", co, "001", "2026-12-10 20:50:00", null, "x", 61.0));
+        MineFacts m2 = build(Fx.SG_MINES, s2, sg(), a2, st).mines().get(XINAN);
+        assertThat(m2.coTrend().get(23)).isEqualTo(61.0);
+    }
+
+    @Test
     void 统计没补齐时曲线全是空_不是0() {
         List<Sensor> s = List.of(sensor(XINAN, "0004", "A16TX02", "回风CO", 0.0, null, 0, NOW, 24.0));
         MineFacts m = build(Fx.SG_MINES, s, sg(), List.of(), new StatBook()).mines().get(XINAN);

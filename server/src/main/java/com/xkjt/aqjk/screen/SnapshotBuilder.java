@@ -137,8 +137,11 @@ final class SnapshotBuilder {
         LocalDateTime trendFrom = now.truncatedTo(ChronoUnit.HOURS).minusHours(p.trendHours() - 1);
         Map<String, List<Span>> masks = masks(events, latest, byCode, breakSensors, trendFrom, now);
         boolean fill = rtLoaded && !offline;
-        List<Double> ch4Trend = trend(m.code(), SensorKind.CH4, sensors, stats, masks, events, fill ? ch4At : null, fill, now);
-        List<Double> coTrend = trend(m.code(), SensorKind.CO, sensors, stats, masks, events, fill ? coAt : null, fill, now);
+        Set<String> liveOver = new HashSet<>(); // 确实正在进行的超限（同一事件里有超限时主报警就是超限）
+        for (LiveAlarm a : live)
+            if (Codes.T_OVER.equals(a.event().type())) liveOver.add(a.event().key());
+        List<Double> ch4Trend = trend(m.code(), SensorKind.CH4, sensors, stats, masks, events, liveOver, fill ? ch4At : null, fill, now);
+        List<Double> coTrend = trend(m.code(), SensorKind.CO, sensors, stats, masks, events, liveOver, fill ? coAt : null, fill, now);
 
         // ---- 快照里给的报警 ----
         List<AlarmEvent> recent = null;
@@ -267,7 +270,7 @@ final class SnapshotBuilder {
      * 此刻最高值和当前小时里这类气体超限的峰值（#18：刚过整点几分钟还没有统计）。统计没补齐时整条是空的（不是 0）。
      */
     private List<Double> trend(String mine, SensorKind kind, List<Sensor> sensors, StatBook stats, Map<String, List<Span>> masks,
-            List<AlarmEvent> events, GasAt nowAt, boolean fill, LocalDateTime now) {
+            List<AlarmEvent> events, Set<String> liveOver, GasAt nowAt, boolean fill, LocalDateTime now) {
         int n = p.trendHours();
         Double[] out = new Double[n];
         if (stats == null || !stats.loaded()) return Collections.unmodifiableList(Arrays.asList(out));
@@ -286,9 +289,16 @@ final class SnapshotBuilder {
         if (fill) {
             Double v = out[n - 1];
             if (nowAt != null) v = v == null ? nowAt.value() : Math.max(v, nowAt.value());
-            for (AlarmEvent e : events)
-                if (e.gas() == kind && Codes.T_OVER.equals(e.type()) && e.maxValue() != null && e.overlaps(hourStart, now.plusSeconds(1), now))
-                    v = v == null ? e.maxValue() : Math.max(v, e.maxValue());
+            for (AlarmEvent e : events) {
+                if (e.gas() != kind || !Codes.T_OVER.equals(e.type()) || e.maxValue() == null) continue;
+                // 没结束的只认确实正在超限的（和实时表对上的那条）：12-11 0 点连真库看到 5 月、9 月没结束的孤儿超限
+                // （标校通气触发的，峰值 500）被当成"到现在还在超"，当前小时一下变成 500
+                if (!e.ended() && !liveOver.contains(e.key())) continue;
+                if (!e.overlaps(hourStart, now.plusSeconds(1), now)) continue;
+                // 和标校、断线遮挡时段重叠的不算：统计那几段已经遮掉了，峰值不能从这里加回来
+                if (overlapsMask(e, masks.getOrDefault(e.sensor(), List.of()), now)) continue;
+                v = v == null ? e.maxValue() : Math.max(v, e.maxValue());
+            }
             out[n - 1] = v;
         }
         return Collections.unmodifiableList(Arrays.asList(out));
@@ -296,6 +306,11 @@ final class SnapshotBuilder {
 
     private static boolean masked(StatBook.Slot slot, List<Span> mask) {
         for (Span sp : mask) if (slot.start().isBefore(sp.to()) && slot.end().isAfter(sp.from())) return true;
+        return false;
+    }
+
+    private static boolean overlapsMask(AlarmEvent e, List<Span> mask, LocalDateTime now) {
+        for (Span sp : mask) if (e.overlaps(sp.from(), sp.to(), now)) return true;
         return false;
     }
 }

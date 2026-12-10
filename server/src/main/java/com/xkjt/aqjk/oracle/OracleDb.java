@@ -220,7 +220,7 @@ public final class OracleDb implements AutoCloseable {
             int n = tables.replace(raw, Instant.now());
             log.info("{} 表名单已载入（{}）：{} 张", name, why, n);
             if (!tables.missingNow().isEmpty())
-                log.error("{} 看不到这些表：{}（解析程序没建表，或者只读账号没授权；每年 12-31 解析程序建好下一年的日表后要给只读账号补授权）",
+                log.error("{} 看不到这些表：{}（解析程序没建表，或者只读账号的 SELECT ANY TABLE 权限被收了）",
                         name, tables.missingNow());
         } catch (DbException e) {
             log.warn("{} 表名单载入失败（{}）：{}", name, why, e.getMessage());
