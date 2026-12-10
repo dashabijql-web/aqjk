@@ -5,6 +5,7 @@ import static com.xkjt.aqjk.screen.Fx.code;
 import static com.xkjt.aqjk.screen.Fx.sensor;
 import static com.xkjt.aqjk.screen.Fx.t;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -27,12 +28,16 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.session.SessionInformation;
 import org.springframework.security.core.session.SessionRegistry;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+import com.jayway.jsonpath.JsonPath;
+import com.xkjt.aqjk.auth.AqjkUser;
+import com.xkjt.aqjk.auth.AuthJson;
 import com.xkjt.aqjk.auth.Passwords;
 import com.xkjt.aqjk.auth.Role;
 import com.xkjt.aqjk.auth.UserRepo;
@@ -53,7 +58,7 @@ import com.xkjt.aqjk.screen.Rows.Sensor;
 class ScreenApiTest {
 
     static final String PASS = "Ab3$kQ9!mZ2w"; // 测试账号统一用这个（不是真密码）
-    static final String XINAN = "620823009201", ZHANG = "620823009203";
+    static final String XINAN = "620823009201", ZHANG = "620823009203", GJH = "610301006605", BGG = "620823009202";
     static final LocalDateTime NOW = t("2026-12-11 01:00:10");
 
     @TestConfiguration
@@ -113,6 +118,9 @@ class ScreenApiTest {
         users.create(new UserRepo.NewUser("xjpq", "", "", h, Role.VIEWER, false,
                 List.of("652201028630", "652923021494", "652923021507", "654226009814", "654226019550"), 2, true, false, ""), "test", now);
         users.create(new UserRepo.NewUser("nomine", "", "", h, Role.VIEWER, false, List.of(), 1, true, false, ""), "test", now);
+        users.create(new UserRepo.NewUser("gx", "", "", h, Role.VIEWER, false, List.of(GJH, XINAN), 2, true, false, ""), "test", now);
+        users.create(new UserRepo.NewUser("adm", "", "", h, Role.ADMIN, false, List.of(), 1, true, false, ""), "test", now);
+        users.create(new UserRepo.NewUser("aud", "", "", h, Role.AUDITOR, false, List.of(), 1, true, false, ""), "test", now);
     }
 
     private MockHttpSession login(String user) throws Exception {
@@ -139,6 +147,80 @@ class ScreenApiTest {
     void 没登录401_一个矿都没分的账号403() throws Exception {
         mvc.perform(get("/api/screen")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/screen").session(login("nomine"))).andExpect(status().isForbidden()); // 不悄悄给空的
+    }
+
+    /**
+     * 管理员、审计员网页登录不了（只能用命令行），这里直接塞一个已登录的主体，看接口这一层也挡住（第十二轮 #2）。
+     * 挡的有两道：{@code @RequireMineScope} 的角色检查、MineAccessGuard 对非业务角色给空（→ 403）；只去掉其中一道这个测试照样过（12-11 试过）。
+     */
+    @Test
+    void 管理员审计员调首页接口403() throws Exception {
+        for (String u : List.of("adm", "aud")) {
+            AqjkUser a = AqjkUser.of(users.find(u), System.currentTimeMillis(), 90);
+            // 库里管理员、审计员不许有矿；这里故意给"全部矿"，不让"没分矿"替角色检查挡
+            AqjkUser p = new AqjkUser(a.id(), a.username(), a.displayName(), a.role(), true, a.mines(), a.tokenVersion(),
+                    a.maxSessions(), a.generic(), a.enabled(), a.accountNonExpired(), a.credentialsNonExpired());
+            mvc.perform(get("/api/screen").with(authentication(new UsernamePasswordAuthenticationToken(p, null, p.getAuthorities()))))
+                    .andExpect(status().isForbidden());
+        }
+    }
+
+    /** 首页 10 秒一次的轮询不算"在用"（第十轮第 5 题第 3 条；AuthFlowTests 测的是 /api/auth/state，这里测 /api/screen）。 */
+    @Test
+    void 首页接口不续在用时间() throws Exception {
+        MockHttpSession s = login("xkjt");
+        long t = System.currentTimeMillis() - 29 * 60_000L;
+        s.setAttribute(AuthJson.LAST_ACTIVE, t);
+        mvc.perform(get("/api/screen").session(s)).andExpect(status().isOk());
+        mvc.perform(get("/api/screen").session(s)).andExpect(status().isOk());
+        assertThat(s.getAttribute(AuthJson.LAST_ACTIVE)).as("轮询不续").isEqualTo(t);
+    }
+
+    /** 同一份快照下几个账号轮流取：缓存按矿集合分开，谁也拿不到别人的（第十二轮 #2）。 */
+    @Test
+    void 几个账号轮流取_缓存不串() throws Exception {
+        MockHttpSession all = login("xkjt"), zs = login("zhang"), xa = login("xinan");
+        for (int round = 0; round < 2; round++) {
+            assertThat(JsonPath.<List<String>>read(screen(all), "$.mines[*].code")).hasSize(11);
+            assertThat(JsonPath.<List<String>>read(screen(zs), "$.mines[*].code")).containsExactly(ZHANG);
+            assertThat(JsonPath.<List<String>>read(screen(xa), "$.mines[*].code")).containsExactly(XINAN);
+        }
+        assertThat(JsonPath.<Integer>read(screen(all), "$.kpi.alarmNow")).isEqualTo(1);
+        assertThat(JsonPath.<Integer>read(screen(zs), "$.kpi.alarmNow")).isZero();
+    }
+
+    /** 单矿账号：几个汇总的数只有本矿的（不只是 JSON 里没有别的矿的名字，第十二轮 #2）。 */
+    @Test
+    void 单矿账号的汇总数只有本矿() throws Exception {
+        String zs = screen(login("zhang"));
+        assertThat(JsonPath.<Integer>read(zs, "$.kpi.minesTotal")).isEqualTo(1);
+        assertThat(JsonPath.<Integer>read(zs, "$.kpi.minesOnline")).isEqualTo(1);
+        assertThat(JsonPath.<Integer>read(zs, "$.kpi.sensors")).isEqualTo(1);
+        assertThat(JsonPath.<Integer>read(zs, "$.kpi.alarmNow")).isZero();
+        assertThat(JsonPath.<Integer>read(zs, "$.kpi.alarmToday")).isEqualTo(1); // 本矿那条局扇停
+        assertThat(JsonPath.<List<Integer>>read(zs, "$.trend24h[*].alarm").stream().mapToInt(Integer::intValue).sum()).isEqualTo(1);
+        assertThat(JsonPath.<List<Integer>>read(zs, "$.sensorKinds[?(@.key=='co')].total")).containsExactly(1);
+        assertThat(JsonPath.<List<String>>read(zs, "$.health[*].key")).containsExactly("sg");
+
+        String xa = screen(login("xinan"));
+        assertThat(JsonPath.<Integer>read(xa, "$.kpi.alarmNow")).isEqualTo(1);
+        assertThat(JsonPath.<Integer>read(xa, "$.kpi.alarmToday")).isEqualTo(2); // 局扇停 + CO 超限
+        assertThat(JsonPath.<List<Integer>>read(xa, "$.trend24h[*].alarm").stream().mapToInt(Integer::intValue).sum()).isEqualTo(2);
+        assertThat(JsonPath.<List<Integer>>read(xa, "$.sensorKinds[?(@.key=='co')].total")).containsExactly(1);
+        assertThat(JsonPath.<String>read(xa, "$.serverTime")).isNotNull();
+        assertThat(JsonPath.<String>read(xa, "$.startedAt")).isNotNull();
+    }
+
+    /** 同片区只给了一部分矿（郭家河 + 新安，没有百贯沟）：片区那一行只加这两个，免得拿片区减出百贯沟（第十二轮 #2）。 */
+    @Test
+    void 同片区部分矿_片区只算授权的矿() throws Exception {
+        String json = screen(login("gx"));
+        assertThat(JsonPath.<List<String>>read(json, "$.regions[*].key")).containsExactly("sg");
+        assertThat(JsonPath.<Integer>read(json, "$.regions[0].total")).isEqualTo(2);
+        assertThat(JsonPath.<Integer>read(json, "$.regions[0].sensors")).isEqualTo(2);
+        assertThat(JsonPath.<Integer>read(json, "$.regions[0].alarmToday")).isEqualTo(3);
+        assertThat(JsonPath.<List<Integer>>read(json, "$.sensorKinds[?(@.key=='co')].regions[0].total")).containsExactly(2);
+        for (Mine m : props.mines()) if (!m.code().equals(GJH) && !m.code().equals(XINAN)) assertNoMine(json, m);
     }
 
     @Test

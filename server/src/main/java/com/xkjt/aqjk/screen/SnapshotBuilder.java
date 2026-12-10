@@ -155,7 +155,10 @@ final class SnapshotBuilder {
                 for (String t : a.companions()) liveKeys.add(bt.get(t).key());
             }
             recent = new ArrayList<>();
-            for (AlarmEvent e : events) if (!e.start().isBefore(eventsFrom) || liveKeys.contains(e.key())) recent.add(e);
+            // eventHours 内开始的、进行中的，加上 eventHours 内结束的（持续两天多的长报警刚恢复，也要进"最近恢复"，第十二轮 #9）
+            for (AlarmEvent e : events)
+                if (!e.start().isBefore(eventsFrom) || liveKeys.contains(e.key())
+                        || (e.ended() && e.end() != null && !e.end().isBefore(eventsFrom))) recent.add(e);
             recent = List.copyOf(recent);
             if (rtLoaded) {
                 ongoing = offline ? List.of() : List.copyOf(live);

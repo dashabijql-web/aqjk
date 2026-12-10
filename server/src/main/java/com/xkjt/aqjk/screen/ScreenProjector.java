@@ -1,5 +1,6 @@
 package com.xkjt.aqjk.screen;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -52,7 +53,8 @@ import com.xkjt.aqjk.screen.ScreenView.RegionRow;
  *     所有汇总都只加授权的矿，片区只给有授权矿的片区，已结束的报警先挑矿再截 40 条</li>
  * <li><b>没取到是 null</b>（第十一轮 #22）：一类数据没载入过，用到它的字段是 null，相加时跳过，health 里写明</li>
  * <li><b>同一个"现在"</b>（第十一轮 #12）：各库"最后一次实时成功时库的时钟"里最晚的；各矿曲线按它的整点对齐</li>
- * <li>结果按（各库快照版本, 矿编码集合）缓存（不按角色、片区、库缓存）；快照一换就作废</li>
+ * <li>结果按（各库快照版本, 矿编码集合）缓存（不按角色、片区、库缓存）；快照一换就作废，只往新版本换（第十二轮 #1）</li>
+ * <li>serverTime 每次请求现贴，不进缓存（第十二轮 #11）</li>
  * </ul>
  */
 @Component
@@ -73,6 +75,9 @@ public class ScreenProjector {
     private final SnapshotSource source;
     private final List<Mine> mines;
     private final List<Region> regions;
+    private final Clock clock;
+    /** 后端启动的时刻（这个 bean 随服务启动建一次）。 */
+    private final String startedAt;
     private final AtomicReference<Gen> cache = new AtomicReference<>(new Gen(List.of(), new ConcurrentHashMap<>()));
 
     @Autowired
@@ -81,7 +86,13 @@ public class ScreenProjector {
     }
 
     ScreenProjector(SnapshotSource source, AqjkProperties props) {
+        this(source, props, Clock.system(DbTime.ZONE));
+    }
+
+    ScreenProjector(SnapshotSource source, AqjkProperties props, Clock clock) {
         this.source = source;
+        this.clock = clock;
+        this.startedAt = clockNow(clock);
         this.mines = props.mines() == null ? List.of() : List.copyOf(props.mines());
         this.regions = props.regions() == null ? List.of() : List.copyOf(props.regions());
         Set<String> keys = new HashSet<>();
@@ -91,23 +102,45 @@ public class ScreenProjector {
                 throw new IllegalStateException("aqjk.mines 里 " + m.name() + " 的片区 " + m.region() + " 不在 aqjk.regions 里");
     }
 
-    /** 这个账号能看的矿此刻的首页数据。 */
+    /** 这个账号能看的矿此刻的首页数据（serverTime 是这一刻的）。 */
     public ScreenView project(AuthorizedMines am) {
+        return cached(Set.copyOf(am.codes())).withServerTime(clockNow(clock));
+    }
+
+    /** 缓存里的那份（serverTime 是 null）。 */
+    ScreenView cached(Set<String> key) {
         List<DbSnapshot> snaps = source.snapshots();
         List<Long> versions = new ArrayList<>(snaps.size());
         for (DbSnapshot s : snaps) versions.add(s == null ? -1L : s.version());
-        Set<String> key = Set.copyOf(am.codes());
         Gen g = cache.get();
         if (!g.versions().equals(versions)) {
+            // 读到的快照比缓存里的旧（迟到的线程）：直接算、不回写，免得把新缓存换回旧的（第十二轮 #1）
+            if (!isNewer(versions, g.versions())) return build(snaps, key);
             Gen fresh = new Gen(List.copyOf(versions), new ConcurrentHashMap<>());
             g = cache.compareAndSet(g, fresh) ? fresh : cache.get();
-            if (!g.versions().equals(versions)) return build(snaps, key); // 别的线程刚换成了更新的，这次不缓存
+            if (!g.versions().equals(versions)) return build(snaps, key); // 别的线程刚换成了别的版本，这次不缓存
         }
         ScreenView v = g.views().get(key);
         if (v != null) return v;
         v = build(snaps, key);
         if (g.views().size() < CACHE_MAX) g.views().putIfAbsent(key, v);
         return v;
+    }
+
+    /** a 比 b 新：b 是空的（还没缓存过）；或者一样长、每个库都不旧、至少一个库新。 */
+    static boolean isNewer(List<Long> a, List<Long> b) {
+        if (b.isEmpty()) return true;
+        if (a.size() != b.size()) return false;
+        boolean newer = false;
+        for (int i = 0; i < a.size(); i++) {
+            if (a.get(i) < b.get(i)) return false;
+            if (a.get(i) > b.get(i)) newer = true;
+        }
+        return newer;
+    }
+
+    private static String clockNow(Clock c) {
+        return DbTime.fmt(LocalDateTime.now(c).withNano(0));
     }
 
     // ------------------------------------------------------------------
@@ -143,8 +176,10 @@ public class ScreenProjector {
         List<AlarmEvent> events = new ArrayList<>();
         for (Picked p : picked) if (p.f() != null && p.f().events() != null) events.addAll(p.f().events());
 
-        return new ScreenView(DbTime.fmt(now), kpi(picked), regionRows(picked), picked.stream().map(Picked::row).toList(),
-                kinds(picked), alarms(picked, now), hours(events, now), health(used));
+        boolean anyAlarms = picked.stream().anyMatch(p -> p.f() != null && p.f().events() != null);
+        return new ScreenView(DbTime.fmt(now), null, startedAt, kpi(picked), regionRows(picked),
+                picked.stream().map(Picked::row).toList(), kinds(picked), alarms(picked, now), hours(events, now, anyAlarms),
+                health(used));
     }
 
     /** 各库最后一次实时成功时库的时钟里最晚的；一个都没成功过就用快照里的（本机时钟），再没有用本机时钟。 */
@@ -178,17 +213,22 @@ public class ScreenProjector {
 
         List<AlarmEvent> events = f == null ? null : f.events();
         GasNow ch4 = known ? gasNow(f.ch4At()) : null, co = known ? gasNow(f.coAt()) : null;
-        Double coLine = null;
-        if (events != null) {
-            AlarmEvent top = topCoOver(events, now);
-            coLine = top != null && top.alarmValue() != null ? top.alarmValue() : co == null ? null : co.alarm();
-        }
+        // 巡视卡 CO 曲线上的报警线：近 24 小时峰值最高那次超限的报警值；没有（或报警没载入）用此刻最高那个测点的报警值；只认 > 0 的（第十二轮 #8）
+        AlarmEvent top = events == null ? null : topCoOver(events, now);
+        Double coLine = positive(top == null ? null : top.alarmValue());
+        if (coLine == null) coLine = positive(co == null ? null : co.alarm());
+        List<AlarmRow> before = f == null || f.gasBeforeOffline() == null ? null
+                : f.gasBeforeOffline().stream().map(a -> liveRow(m, a)).toList();
         return new MineRow(m.code(), m.name(), m.fullName(), m.region(), m.db(), status,
                 f == null || f.lastSeen() == null ? null : DbTime.fmt(f.lastSeen()),
                 known ? f.sensors() : null, known ? f.sensorsOnline() : null, known ? f.stations() : null,
                 alarmNow, faultNow, day == null ? null : day.alarmToday(), day == null ? null : day.faultToday(), ch4, co,
                 f == null ? nulls() : align(f.ch4Trend(), s.now(), now), f == null ? nulls() : align(f.coTrend(), s.now(), now),
-                events == null ? null : AlarmTally.gasOver(events, SensorKind.CO, now, HOURS), coLine);
+                events == null ? null : AlarmTally.gasOver(events, SensorKind.CO, now, HOURS), coLine, before);
+    }
+
+    private static Double positive(Double v) {
+        return v != null && v > 0 ? v : null;
     }
 
     private static GasNow gasNow(GasAt g) {
@@ -234,36 +274,49 @@ public class ScreenProjector {
 
     // ---- kpi、片区 ----
 
-    private static boolean onlineStatus(MineRow r) {
-        return !"offline".equals(r.status()) && !"unknown".equals(r.status());
+    /**
+     * 在线的矿有几个：只看实时（实时取到了、没离线）——报警没载入的矿状态是 unknown，但照样算在线（第十二轮 #5）；
+     * 一个矿的实时都没取到是 null。
+     */
+    private static Integer online(List<Picked> ps) {
+        int n = 0;
+        boolean any = false;
+        for (Picked p : ps) {
+            if (p.f() == null || !p.f().realtimeLoaded()) continue;
+            any = true;
+            if (!p.f().offline()) n++;
+        }
+        return any ? n : null;
     }
 
-    private static int sum(List<MineRow> rows, Function<MineRow, Integer> f) {
-        int s = 0;
+    /** 几个矿相加：只加取到了的；一个都没取到是 null（第十二轮 #4）。 */
+    private static Integer sum(List<MineRow> rows, Function<MineRow, Integer> f) {
+        Integer s = null;
         for (MineRow r : rows) {
             Integer v = f.apply(r);
-            if (v != null) s += v;
+            if (v != null) s = s == null ? v : s + v;
         }
         return s;
     }
 
     private static Kpi kpi(List<Picked> picked) {
         List<MineRow> rows = picked.stream().map(Picked::row).toList();
-        int yesterday = 0; // 较昨日：各矿"昨天同一时刻为止"相加（各矿那一行里不放）
-        for (Picked p : picked) if (p.day() != null) yesterday += p.day().alarmYesterday();
-        return new Kpi(rows.size(), (int) rows.stream().filter(ScreenProjector::onlineStatus).count(), sum(rows, MineRow::sensors),
-                sum(rows, MineRow::sensorsOnline), sum(rows, MineRow::stations), sum(rows, MineRow::alarmNow),
-                sum(rows, MineRow::faultNow), sum(rows, MineRow::alarmToday), sum(rows, MineRow::faultToday), yesterday);
+        Integer yesterday = null; // 较昨日：各矿"昨天同一时刻为止"相加（各矿那一行里不放）
+        for (Picked p : picked) if (p.day() != null) yesterday = (yesterday == null ? 0 : yesterday) + p.day().alarmYesterday();
+        return new Kpi(rows.size(), online(picked), sum(rows, MineRow::sensors), sum(rows, MineRow::sensorsOnline),
+                sum(rows, MineRow::stations), sum(rows, MineRow::alarmNow), sum(rows, MineRow::faultNow),
+                sum(rows, MineRow::alarmToday), sum(rows, MineRow::faultToday), yesterday);
     }
 
     private List<RegionRow> regionRows(List<Picked> picked) {
         List<RegionRow> out = new ArrayList<>();
         for (Region r : regions) {
-            List<MineRow> rows = picked.stream().map(Picked::row).filter(x -> x.region().equals(r.key())).toList();
-            if (rows.isEmpty()) continue;
-            out.add(new RegionRow(r.key(), r.name(), rows.size(), (int) rows.stream().filter(ScreenProjector::onlineStatus).count(),
-                    sum(rows, MineRow::sensors), sum(rows, MineRow::sensorsOnline), sum(rows, MineRow::alarmNow),
-                    sum(rows, MineRow::faultNow), sum(rows, MineRow::alarmToday), sum(rows, MineRow::faultToday)));
+            List<Picked> in = picked.stream().filter(p -> p.m().region().equals(r.key())).toList();
+            if (in.isEmpty()) continue;
+            List<MineRow> rows = in.stream().map(Picked::row).toList();
+            out.add(new RegionRow(r.key(), r.name(), rows.size(), online(in), sum(rows, MineRow::sensors),
+                    sum(rows, MineRow::sensorsOnline), sum(rows, MineRow::alarmNow), sum(rows, MineRow::faultNow),
+                    sum(rows, MineRow::alarmToday), sum(rows, MineRow::faultToday)));
         }
         return out;
     }
@@ -290,11 +343,12 @@ public class ScreenProjector {
         return out;
     }
 
-    private static int kindSum(List<KindMine> list, boolean total) {
-        int s = 0;
+    /** 同 {@link #sum}：一个都没取到是 null。 */
+    private static Integer kindSum(List<KindMine> list, boolean total) {
+        Integer s = null;
         for (KindMine x : list) {
             Integer v = total ? x.total() : x.online();
-            if (v != null) s += v;
+            if (v != null) s = s == null ? v : s + v;
         }
         return s;
     }
@@ -351,12 +405,18 @@ public class ScreenProjector {
         };
     }
 
+    /**
+     * 进行中的一条。value：超限、断电、超量程、预警照旧（模拟量此刻读数、取不到用报警期间最大值；开关量此刻状态的文字）；
+     * 井下甲烷 / CO 的馈电异常也给此刻读数（领导最想知道此刻浓度；报警期间最大值查库全是 0，没意义，取不到就是 null）（第十二轮 #7）。
+     */
     private static AlarmRow liveRow(Mine m, LiveAlarm a) {
         AlarmEvent e = a.event();
         Object value = null;
         if (VALUE_TYPES.contains(e.type())) {
             if (SensorTypes.analog(e.sensorType())) value = a.value() != null ? a.value() : e.maxValue();
             else value = a.text() != null ? a.text() : SensorTypes.alarmText(e.sensorType());
+        } else if (e.gas() != null && e.level() == Level.ALARM) {
+            value = a.value();
         }
         return row(m, e, a.companions(), value, null, null, true);
     }
@@ -375,7 +435,7 @@ public class ScreenProjector {
         String st = e.sensorType();
         return new AlarmRow(e.key(), m.code(), m.name(), e.type(), Codes.typeName(e.type()), level(e.level()),
                 e.gas() == null ? null : e.gas().key, List.copyOf(companions), st, SensorTypes.name(st, e.gas()), e.address(),
-                value, SensorTypes.unit(e.unit(), st), SensorTypes.analog(st) ? e.alarmValue() : null, DbTime.fmt(e.start()), end,
+                value, SensorTypes.unit(e.unit(), st, e.gas()), SensorTypes.analog(st) ? e.alarmValue() : null, DbTime.fmt(e.start()), end,
                 seconds, ongoing);
     }
 
@@ -391,11 +451,14 @@ public class ScreenProjector {
 
     // ---- 逐小时、库的状态 ----
 
-    private static List<HourRow> hours(List<AlarmEvent> events, LocalDateTime now) {
+    /** 近 24 小时逐小时；授权的矿报警一个都没载入过时，小时照给、数全是 null（不画成一条贴地的 0，第十二轮 #4）。 */
+    private static List<HourRow> hours(List<AlarmEvent> events, LocalDateTime now, boolean loaded) {
         List<HourRow> out = new ArrayList<>(HOURS);
-        for (Hour h : AlarmTally.hourly(events, now, HOURS))
-            out.add(new HourRow(String.format("%02d时", h.start().getHour()), h.alarm(), h.fault(), h.info(), h.alarmPrev(),
-                    h.faultPrev()));
+        for (Hour h : AlarmTally.hourly(events, now, HOURS)) {
+            String label = String.format("%02d时", h.start().getHour());
+            out.add(loaded ? new HourRow(label, h.alarm(), h.fault(), h.info(), h.alarmPrev(), h.faultPrev())
+                    : new HourRow(label, null, null, null, null, null));
+        }
         return out;
     }
 

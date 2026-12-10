@@ -24,9 +24,9 @@ import java.util.List;
  * @param ch4Trend         近 trendHours 小时每小时甲烷最高值（5 分钟统计，去掉标校、断线的时段；当前小时并进此刻最高值和确实在超限的峰值），
  *                         最后一个是当前小时；没数据的小时是 null
  * @param coTrend          同上，CO
- * @param events           eventHours 小时内开始的报警（去重后，从新到旧），加上进行中的（不管多久以前开始）；报警没载入过是 null
+ * @param events           eventHours 小时内开始的报警（去重后，从新到旧），加上进行中的（不管多久以前开始）和 eventHours 小时内结束的；报警没载入过是 null
  * @param ongoing          进行中的报警（见 SnapshotBuilder），从新到旧；矿离线时是空的；报警没载入过是 null
- * @param gasBeforeOffline 矿离线时：离线前最后看到的、还没恢复的井下甲烷 / CO 报警（第十一轮 #10，页面怎么提示 A5 定）；在线时是空的
+ * @param gasBeforeOffline 矿离线时：离线前最后看到的、还没恢复的井下甲烷 / CO 报警（第十一轮 #10；A4 给页面，第十二轮 #13）；在线时是空的
  */
 public record MineFacts(String code, String name, String fullName, String region, boolean realtimeLoaded, boolean alarmsLoaded,
         LocalDateTime lastUpload, LocalDateTime lastSeen, boolean offline, int sensors, int sensorsOnline, int stations,

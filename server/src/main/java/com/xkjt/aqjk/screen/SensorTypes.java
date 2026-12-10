@@ -123,9 +123,14 @@ final class SensorTypes {
         return t == null ? "测点" : t.name();
     }
 
-    /** 报警表单位是空的时候按类型补；补不出来是 ""（页面拼字时不会出现 "null"）。 */
-    static String unit(String fromDb, String type) {
+    /**
+     * 报警表单位是空的时候补：井下环境甲烷 / CO 测点按气体补 %CH4 / ppm（玉华的激光甲烷填成了 0044，按类型补不出来，第十二轮 #7），
+     * 别的按类型补；补不出来是 ""（页面拼字时不会出现 "null"）。
+     */
+    static String unit(String fromDb, String type, SensorKind gas) {
         if (fromDb != null && !fromDb.isBlank()) return fromDb.trim();
+        if (gas == SensorKind.CH4) return "%CH4";
+        if (gas == SensorKind.CO) return "ppm";
         T t = type == null ? null : TYPES.get(type);
         return t == null ? "" : t.unit();
     }

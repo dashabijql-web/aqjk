@@ -11,6 +11,7 @@ import static com.xkjt.aqjk.screen.Fx.t;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -27,6 +28,7 @@ import com.xkjt.aqjk.auth.scope.MineAccessGuard;
 import com.xkjt.aqjk.config.AqjkProperties;
 import com.xkjt.aqjk.config.AqjkProperties.Mine;
 import com.xkjt.aqjk.config.AqjkProperties.Region;
+import com.xkjt.aqjk.oracle.DbTime;
 import com.xkjt.aqjk.screen.DbSnapshot.Part;
 import com.xkjt.aqjk.screen.Rows.Alarm;
 import com.xkjt.aqjk.screen.Rows.Sensor;
@@ -50,9 +52,15 @@ class ScreenProjectorTest {
 
     /** 造一个库的快照：sensors / alarms 是 null 表示这类一次都没载入过。 */
     private DbSnapshot snap(String db, long version, LocalDateTime now, List<Sensor> sensors, List<Alarm> alarms) {
+        return snap(db, version, now, sensors, alarms, Map.of());
+    }
+
+    /** lastSeen：这几个矿最后一次看到在动的时刻（别的矿 40 秒前）。 */
+    private DbSnapshot snap(String db, long version, LocalDateTime now, List<Sensor> sensors, List<Alarm> alarms,
+            Map<String, LocalDateTime> lastSeen) {
         List<Mine> mines = MINES.stream().filter(m -> m.db().equals(db)).toList();
         Map<String, LocalDateTime> seen = new HashMap<>();
-        for (Mine m : mines) seen.put(m.code(), now.minusSeconds(40));
+        for (Mine m : mines) seen.put(m.code(), lastSeen.getOrDefault(m.code(), now.minusSeconds(40)));
         AlarmBook b = new AlarmBook();
         if (alarms != null) b.replaceAll(alarms);
         Map<String, Sensor> byCode = new HashMap<>();
@@ -100,6 +108,9 @@ class ScreenProjectorTest {
         assertThat(v.sensorKinds().get(1).total()).isEqualTo(1);
         assertThat(v.alarms()).extracting(AlarmRow::mineCode).containsOnly(ZHANG);
         assertThat(v.trend24h().stream().mapToInt(ScreenView.HourRow::alarm).sum()).isEqualTo(1);
+        assertThat(v.kpi().minesOnline()).isEqualTo(1);
+        assertThat(v.kpi().sensors()).isEqualTo(1); // 只有张双楼那个测点
+        assertThat(v.regions().get(0).total()).isEqualTo(1);
         assertThat(v.health()).extracting(ScreenView.DbHealth::key).containsExactly("sg");
         String all = v.toString();
         for (String s : List.of(XINAN, "新安", GJH, "郭家河", "陕西郭家河", HAMI, "哈密", YUHUA, "玉华", "陕甘片区", "新疆", "托管"))
@@ -190,7 +201,8 @@ class ScreenProjectorTest {
         assertThat(by.get("地址2").gas()).isNull();
         assertThat(by.get("地址3").sensorName()).isEqualTo("甲烷");
         assertThat(by.get("地址3").gas()).isEqualTo("ch4");
-        assertThat(by.get("地址3").unit()).isEmpty(); // 0044 标准里是氨气，单位不猜（真库里报警表有单位）
+        assertThat(by.get("地址3").unit()).isEqualTo("%CH4"); // 0044 标准里是氨气，按类型补不出来；按气体补（第十二轮 #7）
+        assertThat(by.get("地址2").unit()).isEmpty(); // 别的矿的 0044 是氨气，标准里没写单位，不猜
     }
 
     // ---------------- 没取到是 null ----------------
@@ -214,13 +226,120 @@ class ScreenProjectorTest {
         assertThat(xinan.coAlarm24h()).isNull();
         assertThat(yuhua.status()).isEqualTo("normal");
         assertThat(yuhua.alarmToday()).isZero();
-        assertThat(v.kpi().minesOnline()).isEqualTo(1);
+        // 在线只看实时：新安报警没载入、状态 unknown，但实时好好的，算在线（第十二轮 #5）
+        assertThat(v.kpi().minesOnline()).isEqualTo(2);
         assertThat(v.kpi().sensors()).isEqualTo(1);
+        assertThat(v.kpi().alarmNow()).isZero(); // 只有玉华的报警载入了
         assertThat(v.sensorKinds().get(0).mines().get(0).total()).isNull();
+        // 新疆片区：实时、报警都没取到 → 数是 null，不是 0（第十二轮 #4）
+        ScreenView.RegionRow xj = v.regions().get(0), sgRow = v.regions().get(1);
+        assertThat(xj.key()).isEqualTo("xj");
+        assertThat(xj.total()).isEqualTo(1);
+        assertThat(xj.online()).isNull();
+        assertThat(xj.sensors()).isNull();
+        assertThat(xj.alarmNow()).isNull();
+        assertThat(xj.alarmToday()).isNull();
+        assertThat(sgRow.online()).isEqualTo(1);
+        assertThat(sgRow.sensors()).isEqualTo(1);
+        assertThat(sgRow.alarmNow()).isNull(); // 陕甘库报警没载入
+        assertThat(v.sensorKinds().get(1).regions().get(0).total()).isNull(); // CO 那一类的新疆
+        assertThat(v.sensorKinds().get(1).regions().get(1).total()).isEqualTo(1);
+        assertThat(hami.gasBeforeOffline()).isNull();
+        assertThat(yuhua.gasBeforeOffline()).isEmpty();
+        assertThat(xinan.coTrendAlarm()).isEqualTo(24.0); // 报警没载入：用此刻最高那个测点的报警值（第十二轮 #8）
         assertThat(v.health()).extracting(ScreenView.DbHealth::dataTime).containsExactly(null, "2026-12-11 01:00:10",
                 "2026-12-11 01:00:10");
         assertThat(v.health().get(0).realtime().loaded()).isFalse();
         assertThat(v.health().get(1).alarms().loaded()).isFalse();
+    }
+
+    @Test
+    void 一个都没取到_汇总是null_逐小时的数也是null() {
+        List<DbSnapshot> snaps = List.of(snap("xj", 1, NOW, null, null), snap("sg", 1, NOW, null, null));
+        ScreenView v = view(snaps, only(HAMI, XINAN, ZHANG));
+        ScreenView.Kpi k = v.kpi();
+        assertThat(k.minesTotal()).isEqualTo(3);
+        assertThat(List.of(k)).extracting(ScreenView.Kpi::minesOnline, ScreenView.Kpi::sensors, ScreenView.Kpi::sensorsOnline,
+                ScreenView.Kpi::stations, ScreenView.Kpi::alarmNow, ScreenView.Kpi::faultNow, ScreenView.Kpi::alarmToday,
+                ScreenView.Kpi::faultToday, ScreenView.Kpi::alarmYesterday)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple(null, null, null, null, null, null, null, null, null));
+        assertThat(v.regions()).extracting(ScreenView.RegionRow::online).containsOnlyNulls();
+        assertThat(v.sensorKinds()).extracting(ScreenView.KindRow::total).containsOnlyNulls();
+        assertThat(v.trend24h()).hasSize(24).extracting(ScreenView.HourRow::alarm).containsOnlyNulls();
+        assertThat(v.trend24h()).extracting(ScreenView.HourRow::faultPrev).containsOnlyNulls();
+        assertThat(v.trend24h().get(23).hour()).isEqualTo("01时"); // 小时照给
+        assertThat(v.mines()).extracting(MineRow::status).containsOnly("unknown");
+        assertThat(v.mines()).extracting(MineRow::coTrendAlarm).containsOnlyNulls();
+
+        // 实时载入了、报警全没载入：在线照算，报警相关的是 null
+        List<Sensor> sg = List.of(co(XINAN, "A1", 0, null, 0));
+        ScreenView half = view(List.of(snap("sg", 1, NOW, sg, null)), only(XINAN, ZHANG));
+        assertThat(half.kpi().minesOnline()).isEqualTo(2);
+        assertThat(half.kpi().alarmNow()).isNull();
+        assertThat(half.kpi().alarmYesterday()).isNull();
+        assertThat(half.trend24h()).extracting(ScreenView.HourRow::alarm).containsOnlyNulls();
+        assertThat(half.regions()).extracting(ScreenView.RegionRow::online).containsExactly(1, 1);
+    }
+
+    // ---------------- 第十二轮补的口径 ----------------
+
+    @Test
+    void 进行中的气体报警给此刻读数_含馈电异常_已结束的馈电异常不给_单位按气体补() {
+        Sensor ch4 = sensor(XINAN, "0001", "M1", "回风甲烷", 0.62, "003", 0, NOW.minusSeconds(20), 1.0);
+        List<Alarm> al = List.of(alarm("1", ch4.code(), "003", "2026-12-11 00:58:00", null, "x", 0.0),
+                alarm("2", ch4.code(), "003", "2026-12-11 00:10:00", "2026-12-11 00:20:00", "x", 0.0));
+        ScreenView v = view(List.of(snap("sg", 1, NOW, List.of(ch4), al)), only(XINAN));
+        AlarmRow live = v.alarms().get(0), ended = v.alarms().get(1);
+        assertThat(live.ongoing()).isTrue();
+        assertThat(live.type()).isEqualTo("003");
+        assertThat(live.gas()).isEqualTo("ch4");
+        assertThat(live.value()).isEqualTo(0.62); // 此刻读数，不是报警期间最大值 0
+        assertThat(live.unit()).isEqualTo("%CH4");
+        assertThat(ended.ongoing()).isFalse();
+        assertThat(ended.value()).isNull(); // 已结束的馈电异常：MAX_VALUE 查库全是 0，没意义
+        assertThat(v.mines().get(0).status()).isEqualTo("alarm");
+    }
+
+    @Test
+    void 巡视卡CO报警线_只认大于0的报警值() {
+        Sensor zero = sensor(XINAN, "0004", "Z1", "回风CO", 30.0, "001", 1, NOW.minusSeconds(30), 0.0); // 报警值误填 0
+        List<Alarm> al = List.of(alarm("1", zero.code(), "001", "2026-12-11 00:50:00", null, "x", 30.0));
+        ScreenView v = view(List.of(snap("sg", 1, NOW, List.of(zero), al)), only(XINAN));
+        assertThat(v.mines().get(0).coTrendAlarm()).isNull(); // 以前是 0.0（画一条贴地的报警线）
+
+        Sensor ok = sensor(XINAN, "0004", "A1", "回风CO", 35.0, null, 0, NOW.minusSeconds(30), 24.0); // 此刻最高、报警值 24
+        ScreenView w = view(List.of(snap("sg", 1, NOW, List.of(zero, ok), al)), only(XINAN));
+        assertThat(w.mines().get(0).coTrendAlarm()).isEqualTo(24.0); // 峰值那次的报警值是 0，退回此刻最高那个测点的
+    }
+
+    @Test
+    void 离线矿给离线前没恢复的气体报警() {
+        Sensor coS = co(XINAN, "A1", 61, "001", 1);
+        List<Alarm> al = List.of(alarm("1", coS.code(), "001", "2026-12-11 00:40:00", null, "x", 61.0));
+        DbSnapshot s = snap("sg", 1, NOW, List.of(coS, co(GJH, "A1", 0, null, 0)), al, Map.of(XINAN, NOW.minusMinutes(15)));
+        ScreenView v = view(List.of(s), only(XINAN, GJH));
+        MineRow xinan = v.mines().stream().filter(m -> m.code().equals(XINAN)).findFirst().orElseThrow();
+        MineRow gjh = v.mines().stream().filter(m -> m.code().equals(GJH)).findFirst().orElseThrow();
+        assertThat(xinan.status()).isEqualTo("offline");
+        assertThat(xinan.gasBeforeOffline()).hasSize(1);
+        AlarmRow r = xinan.gasBeforeOffline().get(0);
+        assertThat(r.gas()).isEqualTo("co");
+        assertThat(r.value()).isEqualTo(61.0);
+        assertThat(r.mineCode()).isEqualTo(XINAN);
+        assertThat(xinan.alarmNow()).isZero(); // 离线矿不算进行中
+        assertThat(gjh.gasBeforeOffline()).isEmpty();
+        assertThat(v.kpi().minesOnline()).isEqualTo(1);
+    }
+
+    @Test
+    void 持续两天多的长报警刚恢复_进最近恢复_不算今天的() {
+        String c = code(XINAN, "1001", "F1");
+        List<Alarm> al = List.of(alarm("1", c, "004", "2026-12-08 08:00:00", "2026-12-11 00:30:00", "x"));
+        ScreenView v = view(List.of(snap("sg", 1, NOW, List.of(), al)), only(XINAN));
+        assertThat(v.alarms()).hasSize(1);
+        assertThat(v.alarms().get(0).end()).isEqualTo("2026-12-11 00:30:00");
+        assertThat(v.alarms().get(0).ongoing()).isFalse();
+        assertThat(v.kpi().faultToday()).isZero(); // 按开始时间算，3 天前开始的不算今天
     }
 
     // ---------------- 同一个"现在" ----------------
@@ -254,14 +373,60 @@ class ScreenProjectorTest {
         MineAccessGuard guard = new MineAccessGuard(PROPS);
         AqjkUser zs = user(Set.of(ZHANG)), xa = user(Set.of(XINAN));
         ScreenView a = p.project(guard.resolve(zs, null));
-        assertThat(p.project(guard.resolve(zs, null))).isSameAs(a);
+        assertThat(p.project(guard.resolve(zs, null)).mines()).isSameAs(a.mines()); // 缓存里那份，只换了 serverTime
         assertThat(p.project(guard.resolve(xa, null)).mines()).extracting(MineRow::code).containsExactly(XINAN);
         cur[0] = snap("sg", 2, NOW.plusSeconds(10), List.of(), List.of());
         ScreenView b = p.project(guard.resolve(zs, null));
-        assertThat(b).isNotSameAs(a);
+        assertThat(b.mines()).isNotSameAs(a.mines());
         assertThat(b.updateTime()).isEqualTo("2026-12-11 01:00:20");
         assertThatThrownBy(() -> new ScreenProjector(() -> List.of(), new AqjkProperties(null, Map.of(), MINES, Fx.rawRules(),
                 List.of(new Region("xj", "新疆片区", "新疆"))))).hasMessageContaining("不在 aqjk.regions 里");
+    }
+
+    @Test
+    void serverTime每次现取不进缓存_startedAt是启动时刻() {
+        DbSnapshot s = snap("sg", 1, NOW, List.of(), List.of());
+        Instant[] at = { Instant.parse("2026-12-10T17:00:00Z") }; // 台北 / 北京 12-11 01:00:00
+        Clock clock = new Clock() {
+            @Override public java.time.ZoneId getZone() { return DbTime.ZONE; }
+            @Override public Clock withZone(java.time.ZoneId z) { return this; }
+            @Override public Instant instant() { return at[0]; }
+        };
+        ScreenProjector p = new ScreenProjector(() -> List.of(s), PROPS, clock);
+        MineAccessGuard guard = new MineAccessGuard(PROPS);
+        AqjkUser zs = user(Set.of(ZHANG));
+        at[0] = at[0].plusSeconds(30);
+        ScreenView a = p.project(guard.resolve(zs, null));
+        assertThat(a.startedAt()).isEqualTo("2026-12-11 01:00:00");
+        assertThat(a.serverTime()).isEqualTo("2026-12-11 01:00:30");
+        at[0] = at[0].plusSeconds(25).plusMillis(700);
+        ScreenView b = p.project(guard.resolve(zs, null));
+        assertThat(b.serverTime()).isEqualTo("2026-12-11 01:00:55"); // 快照没变、命中缓存，serverTime 照样是这一刻的
+        assertThat(b.mines()).isSameAs(a.mines());
+        assertThat(b.startedAt()).isEqualTo(a.startedAt());
+        assertThat(p.cached(Set.of(ZHANG)).serverTime()).isNull(); // 缓存里的那份不带
+    }
+
+    @Test
+    void 缓存只往新版本换_迟到的旧快照不回写() {
+        DbSnapshot v1 = snap("sg", 1, NOW, List.of(), List.of()), v2 = snap("sg", 2, NOW.plusSeconds(10), List.of(), List.of());
+        DbSnapshot[] cur = { v2 };
+        ScreenProjector p = new ScreenProjector(() -> List.of(cur[0]), PROPS);
+        Set<String> k = Set.of(ZHANG);
+        ScreenView a = p.cached(k);
+        cur[0] = v1; // 迟到的线程拿着旧快照来
+        ScreenView old = p.cached(k);
+        assertThat(old).isNotSameAs(a);
+        assertThat(old.updateTime()).isEqualTo("2026-12-11 01:00:10"); // 照旧快照算给它
+        cur[0] = v2;
+        assertThat(p.cached(k)).as("缓存还是新版本那份").isSameAs(a);
+
+        assertThat(ScreenProjector.isNewer(List.of(2L, 1L, 1L), List.of())).isTrue();
+        assertThat(ScreenProjector.isNewer(List.of(2L, 2L, 1L), List.of(2L, 1L, 1L))).isTrue();
+        assertThat(ScreenProjector.isNewer(List.of(2L, 1L, 1L), List.of(2L, 2L, 1L))).isFalse();
+        assertThat(ScreenProjector.isNewer(List.of(3L, 1L, 1L), List.of(2L, 2L, 1L))).isFalse(); // 一个新一个旧：不比，不缓存
+        assertThat(ScreenProjector.isNewer(List.of(2L, 1L), List.of(2L, 1L))).isFalse();
+        assertThat(ScreenProjector.isNewer(List.of(0L, 1L), List.of(-1L, 1L))).isTrue(); // 库的快照从没有到有
     }
 
     private static AqjkUser user(Set<String> mines) {
