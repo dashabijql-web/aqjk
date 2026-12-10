@@ -31,7 +31,7 @@ class OracleLiveTest {
         var props = new AqjkProperties("../../../项目交接-服务器及源码信息.md", Map.of(
                 "xj", new Db("新疆库", null, null, null, System.getProperty("aqjk.live.xj", "新疆联网（新疆库）"), "XJLW"),
                 "sg", new Db("陕甘库", null, null, null, System.getProperty("aqjk.live.sg", "新疆联网（陕甘库，主库）"), "XKJT"),
-                "tg", new Db("托管库", null, null, null, System.getProperty("aqjk.live.tg", "托管矿井"), "MKTG")), List.of(), null);
+                "tg", new Db("托管库", null, null, null, System.getProperty("aqjk.live.tg", "托管矿井"), "MKTG")), List.of(), null, List.of());
         return new DbSettings(props).all();
     }
 

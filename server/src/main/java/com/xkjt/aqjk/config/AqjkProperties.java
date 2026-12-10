@@ -14,13 +14,22 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param dbs       三个库：xj 新疆库、sg 陕甘库、tg 托管库
  * @param mines     展示的矿
  * @param rules     现场特例和口径
+ * @param regions   页面上的片区（顺序就是页面上的顺序，和 web/src/config/mines.js 的 REGIONS 一致）
  */
 @ConfigurationProperties("aqjk")
 public record AqjkProperties(
         String handoffMd,
         Map<String, Db> dbs,
         List<Mine> mines,
-        Rules rules) {
+        Rules rules,
+        @DefaultValue List<Region> regions) {
+
+    /**
+     * @param key       xj / sg / xz / tg（矿的 region 写的就是它）
+     * @param name      全称，如"新疆片区"
+     * @param shortName 简称，如"新疆"（传感器在线板块用）
+     */
+    public record Region(String key, String name, String shortName) {}
 
     /**
      * 一个库的连接。url / username / password 只在仓库外的配置里写。

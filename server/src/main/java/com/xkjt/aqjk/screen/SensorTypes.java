@@ -1,0 +1,139 @@
+package com.xkjt.aqjk.screen;
+
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * 传感器类型的名字、单位、开关量报警时的文字（页面上报警卡、浮框、语音用）。
+ * 照《煤安监办〔2019〕42号 附件2》附录 B.2 表 B-2（本机原文在 code/mktgDataXj/相关文档/01-协议/），
+ * <b>不用库里的字典表 SYS_DICT</b>（从 0038 起错了一位）。名字用页面上的简称（和 web/src/mock/screen.js 的 SENSOR 一致：
+ * 环境瓦斯 0001、高低浓瓦斯 0011、激光甲烷 0043 都叫"甲烷"，风筒状态叫"风筒"）；演示数据里没有的照标准的描述。
+ *
+ * <p>单位只在报警表的单位是空的时候补：只写三个库里实际出现过的（12-11 只读查有效测点），其余空着、不猜。
+ * 开关量的报警文字是"报警时的那个状态"（局扇停、风门开、风筒无风……），只给已结束的报警用——
+ * 进行中的用测点自己此刻读数的文字（ON_DES / OFF_DES，各矿写法不一，有的风门、烟雾是反着定义的）。
+ */
+final class SensorTypes {
+
+    private record T(String name, String unit, String alarmText) {}
+
+    private static final Map<String, T> TYPES = new HashMap<>();
+
+    private static void put(String code, String name, String unit) {
+        TYPES.put(code, new T(name, unit, null));
+    }
+
+    private static void sw(String code, String name, String alarmText) {
+        TYPES.put(code, new T(name, "", alarmText));
+    }
+
+    static {
+        // ---- 模拟量 ----
+        put("0001", "甲烷", "%CH4"); // 环境瓦斯
+        put("0002", "风速", "m/s");
+        put("0003", "温度", "℃"); // 环境温度
+        put("0004", "一氧化碳", "ppm");
+        put("0005", "风压", "kPa");
+        put("0006", "负压", "kPa");
+        put("0007", "水池水位", "m");
+        put("0008", "煤位", "");
+        put("0009", "硫化氢", "");
+        put("0010", "水温度", "");
+        put("0011", "甲烷", "%CH4"); // 高低浓瓦斯
+        put("0012", "氧气", "%");
+        put("0013", "二氧化碳", "%");
+        put("0014", "粉尘", "mg/m³");
+        put("0015", "电压", "V");
+        put("0016", "频率", "");
+        put("0017", "电流", "A");
+        put("0018", "湿度", "%RH");
+        put("0019", "风量", "m³/min");
+        put("0020", "顶板离层位移", "");
+        put("0021", "坝体位移", "");
+        put("0022", "管道甲烷", "%CH4"); // 管道瓦斯
+        put("0023", "管道温度", "℃");
+        put("0024", "水质", "");
+        put("0025", "管道压力", "kPa");
+        put("0026", "轴承温度", "℃");
+        put("0027", "噪音", "");
+        put("0028", "电机温度", "");
+        put("0029", "水库水位", "");
+        put("0030", "浸润线", "");
+        put("0031", "降雨量", "");
+        put("0032", "液压压力", "");
+        put("0033", "围岩应力", "");
+        put("0034", "钻孔应力", "");
+        put("0035", "锚杆应力", "");
+        put("0036", "混合瓦斯流量", "m³/min");
+        put("0037", "纯瓦斯流量", "m³/min");
+        put("0038", "管道一氧化碳", "ppm");
+        put("0039", "氢气", "%");
+        put("0040", "管道流量", "m³/min");
+        put("0041", "二氧化氮", "");
+        put("0042", "二氧化硫", "");
+        put("0043", "甲烷", "%CH4"); // 激光甲烷
+        put("0044", "氨气", ""); // 托管库玉华把激光甲烷填成了 0044：按矿的规则算成甲烷时名字另给（见 name）
+        put("0045", "氮气", "");
+        put("0046", "乙烯", "");
+        put("0047", "乙烷", "");
+        put("0048", "压强", "");
+        put("0049", "液位", "m");
+        put("0050", "物位", "");
+        put("0051", "开度", "");
+        put("0052", "高度", "");
+        put("0053", "流量", "");
+        // ---- 开关量（标准里写了 0 / 1 各表示什么；报警文字取"出事的那一边"）----
+        sw("1001", "局部通风机", "停");
+        sw("1002", "风门", "开");
+        sw("1003", "风筒", "无风"); // 风筒状态
+        sw("1004", "设备开停", "停");
+        sw("1005", "开关", null);
+        sw("1006", "风向", "逆风");
+        sw("1007", "煤仓空满", null);
+        sw("1008", "烟雾", "有烟雾");
+        sw("1009", "断电器", "断电");
+        sw("1010", "主通风机", "停");
+        sw("1011", "馈电器", "无电");
+        sw("1012", "声光报警器", "报警");
+        sw("1013", "计量开停控制器", "停");
+        sw("1014", "控制量", null);
+        sw("1015", "馈电", null);
+        // ---- 累计量 ----
+        put("3001", "产量", "");
+        put("3002", "瓦斯抽放量", "m³");
+        put("3003", "排水量", "");
+        put("3004", "钩数", "");
+        put("3005", "水流量", "");
+        // ---- 分站、电源 ----
+        sw("4001", "分站", "故障");
+        sw("4002", "电源状态", "直流供电");
+    }
+
+    private SensorTypes() {}
+
+    /** 页面上的名字。井下环境甲烷测点（含玉华的 0044）一律"甲烷"、CO 测点"一氧化碳"；标准里没有的类型叫"测点"。 */
+    static String name(String type, SensorKind gas) {
+        if (gas == SensorKind.CH4) return "甲烷";
+        if (gas == SensorKind.CO) return "一氧化碳";
+        T t = type == null ? null : TYPES.get(type);
+        return t == null ? "测点" : t.name();
+    }
+
+    /** 报警表单位是空的时候按类型补；补不出来是 ""（页面拼字时不会出现 "null"）。 */
+    static String unit(String fromDb, String type) {
+        if (fromDb != null && !fromDb.isBlank()) return fromDb.trim();
+        T t = type == null ? null : TYPES.get(type);
+        return t == null ? "" : t.unit();
+    }
+
+    /** 开关量（类型 1、4 开头）报警时那个状态的文字；模拟量、标准里没写的是 null。 */
+    static String alarmText(String type) {
+        T t = type == null ? null : TYPES.get(type);
+        return t == null ? null : t.alarmText();
+    }
+
+    /** 模拟量：类型 0 开头（还有 3 开头的累计量）。开关量、分站是 1、4 开头。 */
+    static boolean analog(String type) {
+        return type != null && (type.startsWith("0") || type.startsWith("3"));
+    }
+}

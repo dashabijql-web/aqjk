@@ -46,6 +46,24 @@ public final class Codes {
         OTHER
     }
 
+    /** 报警类型的名字（B.3；和 web/src/config/dict.js 的 ALARM_TYPES 一致）。标准里没有的原样返回编码。 */
+    public static String typeName(String type) {
+        if (type == null) return "";
+        return switch (type) {
+            case T_OVER -> "超限";
+            case T_CUTOFF -> "断电";
+            case T_FEED -> "馈电异常";
+            case T_BREAK -> "断线";
+            case T_STATION_POWER -> "基站断电";
+            case T_STATION_DOWN -> "基站不通";
+            case T_CALIBRATE -> "标校";
+            case T_OVER_RANGE -> "超量程";
+            case T_WARN_HIGH -> "超上限预警";
+            case T_WARN_LOW -> "超下限预警";
+            default -> type;
+        };
+    }
+
     public static Level level(String type) {
         if (type == null) return Level.OTHER;
         return switch (type) {

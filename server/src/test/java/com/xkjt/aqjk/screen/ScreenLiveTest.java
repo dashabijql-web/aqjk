@@ -45,7 +45,7 @@ class ScreenLiveTest {
         var props = new AqjkProperties("../../../项目交接-服务器及源码信息.md", Map.of(
                 "xj", new Db("新疆库", null, null, null, "新疆联网（新疆库，aqjk 只读）", "XJLW"),
                 "sg", new Db("陕甘库", null, null, null, "新疆联网（陕甘库，aqjk 只读）", "XKJT"),
-                "tg", new Db("托管库", null, null, null, "托管矿井（aqjk 只读）", "MKTG")), MINES, Fx.rawRules());
+                "tg", new Db("托管库", null, null, null, "托管矿井（aqjk 只读）", "MKTG")), MINES, Fx.rawRules(), List.of());
         SensorRules rules = new SensorRules(props.rules());
         CollectProperties cp = CollectProperties.defaults();
         for (Conn c : new DbSettings(props).all().values()) {

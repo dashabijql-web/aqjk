@@ -150,7 +150,8 @@ final class DbCollector {
             String c = m.code();
             LocalDateTime up = uploads.get(c), val = maxValue.get(c);
             LocalDateTime pu = prevUpload.get(c), pv = prevValue.get(c);
-            boolean moved = (up != null && pu != null && up.isAfter(pu)) || (val != null && pv != null && val.isAfter(pv));
+            boolean upMoved = up != null && pu != null && up.isAfter(pu);
+            boolean moved = upMoved || (val != null && pv != null && val.isAfter(pv));
             if (moved) lastSeen.put(c, now);
             else if (!lastSeen.containsKey(c)) {
                 LocalDateTime own = later(up, val);
@@ -158,16 +159,19 @@ final class DbCollector {
             }
             if (up != null) prevUpload.put(c, up);
             if (val != null) prevValue.put(c, val);
-            logSkew(m, now, up, moved);
+            logSkew(m, now, up, upMoved);
         }
     }
 
-    /** 矿的时钟比库快 2 分钟以上，或刚上传过却落后 2 分钟以上：记一条（矿上时钟不准，判断离线、归天归小时都会受影响）。 */
-    private void logSkew(Mine m, LocalDateTime now, LocalDateTime up, boolean moved) {
+    /**
+     * 矿的时钟比库快 2 分钟以上，或"最后上传"刚往前走过却落后 2 分钟以上：记一条（矿上时钟不准，判断离线、归天归小时都会受影响）。
+     * 只看"最后上传"自己动没动：12-11 玉华"最后上传"停在 00:26、测点 00:41 整批恢复，按"矿在动"算会误报成时钟差 910 秒。
+     */
+    private void logSkew(Mine m, LocalDateTime now, LocalDateTime up, boolean upMoved) {
         if (up == null) return;
         Duration lag = Duration.between(up, now);
         boolean ahead = lag.isNegative() && lag.abs().compareTo(SKEW_WARN) > 0;
-        boolean behind = moved && lag.compareTo(SKEW_WARN) > 0;
+        boolean behind = upMoved && lag.compareTo(SKEW_WARN) > 0;
         if (!ahead && !behind) return;
         Instant t = clock.instant(), last = skewLogged.get(m.code());
         if (last != null && Duration.between(last, t).compareTo(Duration.ofHours(1)) < 0) return;

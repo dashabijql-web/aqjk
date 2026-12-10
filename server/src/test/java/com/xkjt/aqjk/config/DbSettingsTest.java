@@ -32,7 +32,7 @@ class DbSettingsTest {
     }
 
     private static AqjkProperties props(String md, Map<String, Db> dbs, List<Mine> mines) {
-        return new AqjkProperties(md, dbs, mines, null);
+        return new AqjkProperties(md, dbs, mines, null, java.util.List.of());
     }
 
     @Test
