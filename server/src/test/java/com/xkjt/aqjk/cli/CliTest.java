@@ -121,4 +121,36 @@ class CliTest {
             assertThat(new com.xkjt.aqjk.auth.RememberMeTokens(db).countUser("zsl01")).isZero();
         }
     }
+
+    private String runIn(String stdin, String... argv) {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        String[] all = new String[argv.length + 1];
+        System.arraycopy(argv, 0, all, 0, argv.length);
+        all[argv.length] = "--db=" + dir.resolve("t.db");
+        Cli.runForTest(new PrintStream(b, true, StandardCharsets.UTF_8), stdin, all);
+        return b.toString(StandardCharsets.UTF_8);
+    }
+
+    @Test
+    void 指定密码_照规则查_只有通用账号能跳过规则() throws Exception {
+        run("init-accounts", "--yes");
+        run("user", "create", "zsl01", "--role=VIEWER", "--mines=张双楼");
+        // 不跳过规则：弱密码不行，合规的可以（个人账号下次登录照样要自己改）
+        assertThat(runIn("xkjt\n", "user", "passwd", "xkjt", "--set", "--stdin")).contains("密码不合要求");
+        assertThat(runIn("Zt7%pLm4@Qw9\n", "user", "passwd", "zsl01", "--set", "--stdin")).contains("密码改好了", "下次登录时要先改");
+        // --weak：个人账号、管理员不许
+        assertThat(runIn("xkjt\n", "user", "passwd", "zsl01", "--set", "--stdin", "--weak", "--yes")).contains("只有通用账号");
+        assertThat(runIn("xkjt\n", "user", "passwd", "sysadmin", "--set", "--stdin", "--weak", "--yes")).contains("只有通用账号");
+        // 通用账号可以（用户 12-10 定），记高危审计；空的、带控制字符的照样不行
+        assertThat(runIn("\n", "user", "passwd", "xkjt", "--set", "--stdin", "--weak", "--yes")).contains("不能是空的");
+        assertThat(runIn("xkjt\n", "user", "passwd", "xkjt", "--set", "--stdin", "--weak")).contains("没有交互终端");
+        String out = runIn("xkjt\r\n", "user", "passwd", "xkjt", "--set", "--stdin", "--weak", "--yes");
+        assertThat(out).contains("密码改好了：xkjt", "没查密码规则").doesNotContain("新密码（只显示这一次）");
+        try (LocalDb db = LocalDb.open(dir.resolve("t.db"))) {
+            UserAccount x = new UserRepo(db).find("xkjt");
+            assertThat(Passwords.matches("xkjt", x.passwordHash())).isTrue();
+            assertThat(x.mustChangePwd()).as("通用账号不用改").isFalse();
+        }
+        assertThat(run("audit", "--level=HIGH")).contains("USER_PASSWD", "跳过了密码规则");
+    }
 }

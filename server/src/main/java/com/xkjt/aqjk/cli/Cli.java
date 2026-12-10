@@ -1,6 +1,11 @@
 package com.xkjt.aqjk.cli;
 
+import java.io.BufferedReader;
 import java.io.Console;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.UncheckedIOException;
 import java.io.FileOutputStream;
 import java.io.FileDescriptor;
 import java.io.PrintStream;
@@ -52,6 +57,8 @@ import com.xkjt.aqjk.local.LocalDb;
  *                                       [--name=显示名] [--dept=部门] [--max-sessions=N] [--generic]
  *   java -jar aqjk.jar user scope 账号 (--all | --mines=... | --region=...)
  *   java -jar aqjk.jar user passwd 账号         重置成随机密码（个人账号下次登录要自己改）
+ *   java -jar aqjk.jar user passwd 账号 --set   指定密码（输两遍、不显示；照样查密码规则）。加 --weak 跳过规则，只有通用账号能用
+ *                                               （用户 12-10 定：xkjt 的密码设成好记的；记高危审计）。从 ssh 跑加 --stdin 从标准输入读
  *   java -jar aqjk.jar user unlock 账号         解除输错锁定
  *   java -jar aqjk.jar user disable|enable 账号
  *   java -jar aqjk.jar user kick 账号           踢下线（所有电脑，含记住我）
@@ -69,6 +76,7 @@ public final class Cli {
     private final String actor = ACTOR_PREFIX + ":" + System.getProperty("user.name", "?") + "@" + hostName();
 
     private PrintStream out = System.out;
+    private InputStream in = System.in;
     private final Map<String, String> opts = new LinkedHashMap<>();
     private final List<String> args = new ArrayList<>();
 
@@ -227,15 +235,34 @@ public final class Cli {
                 warnMines(sc);
             }
             case "passwd" -> {
-                String p = Passwords.random(14, name);
+                boolean set = opts.containsKey("set"), weak = opts.containsKey("weak");
+                if (weak && !set) throw new IllegalArgumentException("--weak 要和 --set 一起用");
+                if (weak && (a.allowSelfPwd() || !a.role().business()))
+                    throw new IllegalArgumentException("只有通用账号能用 --weak 跳过密码规则（用户 12-10 定）；" + name + " 要照规则设");
+                String p;
+                if (set) {
+                    p = readNewPassword();
+                    List<String> hist = new ArrayList<>();
+                    hist.add(a.passwordHash());
+                    hist.addAll(UserRepo.history(a));
+                    List<String> bad = weak ? Passwords.basic(p)
+                            : Passwords.check(p, name, hist.subList(0, Math.min(hist.size(), c.props.passwordHistory())));
+                    if (!bad.isEmpty()) throw new IllegalArgumentException("密码不合要求：" + String.join("；", bad));
+                    if (weak && !confirm("跳过密码规则，把通用账号 " + name + " 的密码设成刚才输入的？（好猜的密码，知道地址的人都可能登进来）")) return 1;
+                } else {
+                    p = Passwords.random(14, name);
+                }
                 boolean must = a.allowSelfPwd() && a.role().business();
                 int n = inTx(c, () -> {
                     c.users.setPassword(a.id(), Passwords.hash(p), must, c.props.passwordHistory(), now);
                     c.guard().unlock(name);
                     return c.tokens.deleteUser(name);
                 });
-                c.audit.log("USER_PASSWD", Level.INFO, name, null, null, "管理员重置密码" + (must ? "（下次登录要自己改）" : "") + "，作废记住我 " + n + " 处", actor);
-                out.println("新密码（只显示这一次）：" + p);
+                String what = !set ? "管理员重置密码" : weak ? "管理员指定密码，跳过了密码规则（用户 12-10 定）" : "管理员指定密码";
+                c.audit.log("USER_PASSWD", weak ? Level.HIGH : Level.INFO, name, null, null,
+                        what + (must ? "（下次登录要自己改）" : "") + "，作废记住我 " + n + " 处", actor);
+                if (set) out.println("密码改好了：" + name + (weak ? "（没查密码规则）" : ""));
+                else out.println("新密码（只显示这一次）：" + p);
                 if (must) out.println("这是个人账号，下次登录时要先改成自己的密码。");
                 out.println("已登录的会话 10 秒内要重新登录" + (n > 0 ? "，记住我作废 " + n + " 处" : "") + "。");
             }
@@ -396,6 +423,29 @@ public final class Cli {
 
     // ---------- 工具 ----------
 
+    /** --set 时读新密码：有交互终端就输两遍、不显示；加 --stdin 就从标准输入读一行（ssh 远程跑时用）。 */
+    private String readNewPassword() {
+        if (opts.containsKey("stdin")) {
+            try {
+                String line = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8)).readLine();
+                if (line == null) throw new IllegalArgumentException("标准输入里没读到密码");
+                return line.replace("\uFEFF", "");
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+        Console con = System.console();
+        if (con == null) throw new IllegalArgumentException("没有交互终端：请在服务器的命令行窗口里运行，或加 --stdin 从标准输入读");
+        out.print("新密码（输入时不显示）：");
+        out.flush();
+        char[] p1 = con.readPassword();
+        out.print("再输一遍：");
+        out.flush();
+        char[] p2 = con.readPassword();
+        if (p1 == null || p2 == null || !java.util.Arrays.equals(p1, p2)) throw new IllegalArgumentException("两次输入的不一样，没改");
+        return new String(p1);
+    }
+
     private boolean confirm(String q) {
         if (opts.containsKey("yes")) return true;
         Console con = System.console();
@@ -421,6 +471,8 @@ public final class Cli {
                                                       [--name=显示名] [--dept=部门] [--max-sessions=N] [--generic]
                   java -jar aqjk.jar user scope 账号 (--all | --region=… | --mines=…)
                   java -jar aqjk.jar user passwd 账号         重置成随机密码（个人账号下次登录要自己改）
+                  java -jar aqjk.jar user passwd 账号 --set   指定密码（输两遍、不显示，照样查密码规则；ssh 远程跑加 --stdin）
+                                                      加 --weak 跳过规则：只有通用账号能用，记高危审计（用户 12-10 定）
                   java -jar aqjk.jar user unlock 账号         解除输错锁定
                   java -jar aqjk.jar user disable|enable 账号
                   java -jar aqjk.jar user kick 账号           踢下线（所有电脑，含记住我）
@@ -481,8 +533,13 @@ public final class Cli {
 
     // 供测试用：不经 System.exit
     static int runForTest(PrintStream out, String... argv) {
+        return runForTest(out, "", argv);
+    }
+
+    static int runForTest(PrintStream out, String stdin, String... argv) {
         Cli c = new Cli();
         c.out = out;
+        c.in = new java.io.ByteArrayInputStream(stdin.getBytes(StandardCharsets.UTF_8));
         return c.exec(argv);
     }
 

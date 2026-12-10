@@ -19,7 +19,7 @@ bash server/build.sh
 JAR=server/target/aqjk.jar
 SHA=$(shasum -a 256 "$JAR" | cut -c1-16 | tr a-f A-F)
 BUILT=$(unzip -p "$JAR" META-INF/build-info.properties | sed -n 's/^build.time=//p' | tr -d '\\')
-echo "这次打包：$BUILT，sha256 前 16 位 $SHA"
+echo "这次打包：${BUILT}，sha256 前 16 位 ${SHA}"
 
 t0=$(date +%s)
 scp -q "$JAR" 128:D:/aqjk-api/aqjk.jar.new
@@ -36,7 +36,7 @@ if (Test-Path aqjk.jar.prev) { Remove-Item aqjk.jar.prev }
 Move-Item aqjk.jar aqjk.jar.prev
 Move-Item aqjk.jar.new aqjk.jar
 .\\aqjk-api.exe start | Out-Null
-'服务已重新启动'
+'service restarted'
 "
 
 # 等健康检查回 UP（启动约 6 秒）

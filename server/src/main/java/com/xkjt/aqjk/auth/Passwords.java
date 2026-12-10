@@ -66,6 +66,22 @@ public final class Passwords {
             "xkjt", "xukuang", "xuzhou", "xzkj", "aqjk", "anquan", "jiankong", "admin", "password", "passw0rd",
             "p@ssw0rd", "p@ssword", "qwerty", "123456", "654321", "abcdef", "111111", "888888", "666666", "000000");
 
+    /**
+     * 最低限度的检查（命令行 --weak 跳过规则时也要过）：不能是空的、不超过 72 字节、不含控制字符、首尾不是空格。
+     * 只给通用账号用（用户 12-10 定：xkjt 的密码设成好记的，别的账号照规则）。
+     */
+    public static List<String> basic(String raw) {
+        List<String> bad = new ArrayList<>();
+        if (raw == null || raw.isEmpty()) {
+            bad.add("不能是空的");
+            return bad;
+        }
+        if (tooLong(raw)) bad.add("太长（不能超过 " + MAX_BYTES + " 字节）");
+        if (raw.chars().anyMatch(Character::isISOControl)) bad.add("不能含控制字符（换行、制表符等）");
+        if (isSpace(raw.codePointAt(0)) || isSpace(raw.codePointBefore(raw.length()))) bad.add("开头和结尾不能是空格");
+        return bad;
+    }
+
     /** 检查新密码，返回不合格的原因（空 = 合格）。history 是最近几次的哈希（含当前的）。 */
     public static List<String> check(String raw, String username, List<String> history) {
         List<String> bad = new ArrayList<>();
