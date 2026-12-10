@@ -8,7 +8,7 @@
   - `src/config/mines.js` 12 个矿的编码、片区、地图位置（改位置就改这里）
   - `src/config/dict.js` 报警类型、状态颜色（来自接入标准附录 B；现行《煤安监办〔2019〕42号 附件2》和 v1.13 这部分一样）
   - `src/mock/screen.js` 演示数据；结构就是以后 `/api/screen` 的返回结构。按 `src/mock/realData.js`（2026-12-07 查库整理的各矿真实报警构成和测点）模拟
-  - `src/layouts/LayoutA.vue` + `src/components/a/`：首页方案甲（全屏地图 + 两侧轻浮层，2026-12-07 选定）。`src/components/` 下其余组件是旧布局（12-07 的第一版），`?layout=old` 打开，用户 12-10 定不删
+  - `src/layouts/LayoutA.vue` + `src/components/a/`：首页方案甲（全屏地图 + 两侧轻浮层，2026-12-07 选定）。`src/components/` 下其余组件是旧布局（12-07 的第一版），`?layout=old` 打开，用户 12-10 定可以删（3D 版不删）
   - `src/components/a/baseMap.js`：地图底图自己在画布上画（地形晕渲、省份、厚度、发光边、有矿省份边界流光），`MapStage.vue` 里的 ECharts 只画点、线、标签，geo 是透明的、只当坐标系。经纬度→像素用 ECharts 的 `convertToPixel` 取两点算出（线性），两边严格对齐
   - `public/geo/`：`china.json` 省级地图，`relief-china.jpg` 地形晕渲（Natural Earth，公有领域），出处和裁剪范围见同目录 `README.md`
   - `src/api/index.js` 取数入口，`VITE_USE_MOCK=false` 时改走后端
@@ -49,7 +49,7 @@
 cd web
 npm install --registry=https://registry.npmmirror.com
 npm run dev        # 打开 http://localhost:5180
-                   # 默认是方案甲（2026-12-07 选定）；旧布局加 ?layout=old（用户 12-10 定不删）
+                   # 默认是方案甲（2026-12-07 选定）；旧布局加 ?layout=old（用户 12-10 定可以删）
                    # 截图用：再加 &still=1（数字不滚动、不自动巡视、边界流光停在固定位置）、&focus=新安（巡视卡先看哪个矿）、
                    #   &tip=新安（地图悬停提示一直弹着这个矿）、&popover=all（一打开就钉住全集团报警浮框）/ &popover=郭家河（钉住这个矿的，开在巡视卡旁）
                    # 笔记本调试嫌烫：加 ?lite=1 低功耗模式（3D 1 倍像素、无辉光、30 帧；2D 地图不扩散不走光点），大屏上别加

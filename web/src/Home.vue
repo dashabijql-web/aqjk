@@ -1,7 +1,7 @@
 <template>
   <!-- 首页（登录后才加载：打包在 assets/app/ 里，后端要登录才给；演示数据也在这一包里）。
        12-10 A1a 从 App.vue 搬出来：App 只管登录、缩放，这里管取数、声音、两种布局 -->
-  <!-- 方案甲（2026-12-07 用户选定，默认）；旧布局（12-07 的第一版）加 ?layout=old 还能看，用户 12-10 定不删 -->
+  <!-- 方案甲（2026-12-07 用户选定，默认）；旧布局（12-07 的第一版）加 ?layout=old 还能看，用户 12-10 定可以删（3D 版不删）-->
   <LayoutA v-if="LAYOUT !== 'old'" :data="data" :mock="USE_MOCK" :sound="sound" :refresh-seconds="REFRESH / 1000" :from-login="fromLogin"
     :user="user" @toggle-sound="sound = !sound" @logout="$emit('logout')" />
   <template v-else>
@@ -67,7 +67,7 @@ const props = defineProps({
 // lost：会话没了（原因码），App 回登录页；logout：顶栏点了退出
 const emit = defineEmits(['lost', 'logout'])
 
-// 布局：默认方案甲；网址里加 ?layout=old 看旧布局（用户 12-10 定不删，和 3D 版一样留着备查）
+// 布局：默认方案甲；网址里加 ?layout=old 看旧布局（用户 12-10 定可以删，3D 版不删）
 const LAYOUT = new URLSearchParams(location.search).get('layout') || 'a'
 const REFRESH = 10000 // 协议规定实时数据最多 20 秒传一次，10 秒刷新足够
 
