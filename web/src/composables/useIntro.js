@@ -38,7 +38,7 @@ export function provideIntro({ still, onGo } = {}) {
   return { intro, go }
 }
 
-// 各组件里调用：入场第 sec 秒执行 fn。没有入场（旧布局、?still=1、组件是入场之后才挂上的）就不执行
+// 各组件里调用：入场第 sec 秒执行 fn。没有入场（?still=1、组件是入场之后才挂上的）就不执行
 export function onIntroAt(sec, fn) {
   const intro = inject('intro', null)
   if (!intro || intro.phase === 'done') return

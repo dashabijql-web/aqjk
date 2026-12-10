@@ -31,9 +31,3 @@ export const tooltipStyle = {
   extraCssText: 'box-shadow: 0 0 18px rgba(34,228,255,.25); border-radius: 2px;',
 }
 
-export const axisCommon = {
-  axisLine: { lineStyle: { color: 'rgba(120, 170, 230, 0.35)' } },
-  axisTick: { show: false },
-  axisLabel: { color: '#8aa6c8', fontSize: 13 },
-  splitLine: { lineStyle: { color: 'rgba(120, 170, 230, 0.12)', type: 'dashed' } },
-}

@@ -22,19 +22,6 @@ export const ALARM_TYPES = {
   '010': { name: '超下限预警', level: 'warn' },
 }
 
-export const LEVEL_COLOR = {
-  alarm: '#ff3d57',
-  fault: '#ff9a2e',
-  warn: '#ffd23f',
-  info: '#4da3ff',
-}
-
-// 首页关键气体：报警值取常见设定，单矿页以各测点自己的报警值为准
-export const GAS = {
-  ch4: { name: '甲烷', unit: '%', alarm: 1.0, digits: 2 },
-  co: { name: '一氧化碳', unit: 'ppm', alarm: 24, digits: 0 },
-}
-
 // 只有甲烷、CO 超限才触发全屏的"报警时刻"（计划第 8 项）；其余报警（局扇停、风筒无风、风门开等）只在地图、名册、实时报警里变色。
 // 只认井下环境测点：甲烷 0001/0011/0043（托管库玉华把激光甲烷填成了 0044），CO 0004；抽采管道里的甲烷、CO（0022、0038）不算
 export const GAS_SENSOR = { '0001': 'ch4', '0011': 'ch4', '0043': 'ch4', '0044': 'ch4', '0004': 'co' }
