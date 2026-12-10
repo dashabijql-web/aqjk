@@ -12,7 +12,7 @@ import org.springframework.security.core.userdetails.UserDetails;
 /**
  * 登录后放在会话里的"这个人是谁、能看什么"（不可变，不带密码）。
  * 权限范围只从这里取，不信前端传的矿（第八轮第 3 题）。账号停用、改密、改范围时 token_version 会变，
- * {@link UserStatusFilter} 发现和这里记的不一样就把会话作废。
+ * {@link SessionGuardFilter} 发现和这里记的不一样就把会话作废。
  *
  * @param allMines true = 全部矿（以后新加的矿也算）；false = 只看 {@code mines}（12 位矿编码）
  * @param generic  通用账号（不能自己改密码、不强制定期改密）

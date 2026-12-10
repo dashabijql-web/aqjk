@@ -61,8 +61,10 @@ public class MineAccessGuard {
         return new AuthorizedMines(codes, byDb);
     }
 
-    /** 只要一个矿。 */
+    /** 只要一个矿。没给矿（null、空串）也是 403，不能变成 500（第十轮 5-2）。 */
     public AuthorizedMines require(AqjkUser user, String mineCode) {
+        if (mineCode == null || mineCode.isBlank())
+            throw new MineAccessDeniedException((user == null ? "未登录" : user.username()) + " 要看的矿是空的");
         return resolve(user, List.of(mineCode));
     }
 }

@@ -75,8 +75,50 @@ class CliTest {
         assertThat(run("user", "disable", "zsl01", "--yes")).contains("停用了");
         assertThat(run("user", "list")).contains("zsl01", "停用", "xkjt", "通用账号");
         String audit = run("audit", "20");
-        assertThat(audit).contains("USER_CREATE", "USER_SCOPE", "USER_PASSWD", "USER_DISABLE", "（命令行）");
+        assertThat(audit).contains("USER_CREATE", "USER_SCOPE", "USER_PASSWD", "USER_DISABLE",
+                "（命令行 " + System.getProperty("user.name") + "@");
         assertThat(run("user", "create", "bad", "--role=BOSS", "--all")).contains("--role 只能是");
         assertThat(run("user", "create", "x2", "--role=VIEWER", "--mines=不存在的矿")).contains("没有这个矿");
+    }
+
+    @Test
+    void 库文件不存在不悄悄建空库() {
+        String out = run("user", "list");
+        assertThat(out).contains("找不到本机数据库");
+        assertThat(dir.resolve("t.db")).doesNotExist();
+    }
+
+    @Test
+    void 管理员审计员不能是通用账号_通用账号重开要确认() {
+        run("init-accounts", "--yes");
+        assertThat(run("user", "create", "admin2", "--role=ADMIN", "--generic")).contains("不能是通用账号");
+        run("user", "disable", "xkjt", "--yes");
+        assertThat(run("user", "enable", "xkjt")).contains("没有交互终端");
+        assertThat(run("user", "list")).contains("停用");
+        assertThat(run("user", "enable", "xkjt", "--yes")).contains("启用了");
+    }
+
+    @Test
+    void 审计能按事件级别账号筛() {
+        run("init-accounts", "--yes");
+        run("user", "create", "zsl01", "--role=VIEWER", "--mines=张双楼");
+        run("user", "kick", "zsl01");
+        String a = run("audit", "--event=USER_KICK");
+        assertThat(a).contains("USER_KICK").doesNotContain("USER_CREATE");
+        assertThat(run("audit", "--level=WARN")).contains("USER_KICK").doesNotContain("USER_CREATE");
+        assertThat(run("audit", "--user=zsl01")).contains("USER_CREATE", "USER_KICK").doesNotContain("xkjt");
+    }
+
+    @Test
+    void 改账号和清记住我一起做() {
+        run("init-accounts", "--yes");
+        run("user", "create", "zsl01", "--role=VIEWER", "--mines=张双楼");
+        try (LocalDb db = LocalDb.open(dir.resolve("t.db"))) {
+            new com.xkjt.aqjk.auth.RememberMeTokens(db).create("s1", "zsl01", "t1", "10.0.0.1", System.currentTimeMillis());
+        }
+        assertThat(run("user", "kick", "zsl01")).contains("记住我作废 1 处");
+        try (LocalDb db = LocalDb.open(dir.resolve("t.db"))) {
+            assertThat(new com.xkjt.aqjk.auth.RememberMeTokens(db).countUser("zsl01")).isZero();
+        }
     }
 }

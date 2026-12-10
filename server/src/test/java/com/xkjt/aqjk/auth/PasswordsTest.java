@@ -19,6 +19,11 @@ class PasswordsTest {
         String h = Passwords.hash("Ab3$kQ9!mZ2w");
         assertThat(h).startsWith("{bcrypt}$2a$12$");
         assertThat(Passwords.check("Ab3$kQ9!mZ2w", "u", List.of(h))).anyMatch(s -> s.contains("最近用过"));
+        // 空格、控制字符不算符号；首尾不许空格、不许控制字符（第十轮 4-5）
+        assertThat(Passwords.check("abcdefgh 1", "u", List.of())).anyMatch(s -> s.contains("3 类"));
+        assertThat(Passwords.check("Ab3$kQ9!mZ2w ", "u", List.of())).anyMatch(s -> s.contains("开头和结尾"));
+        assertThat(Passwords.check("Ab3$kQ9\tmZ2w", "u", List.of())).anyMatch(s -> s.contains("控制字符"));
+        assertThat(Passwords.check("Ab3 kQ9!mZ2w", "u", List.of())).as("中间的空格可以").isEmpty();
         assertThat(Passwords.check("汉字密码汉字密码汉字密码汉字密码汉字密码汉字密码汉字密码Aa1", "u", List.of())).anyMatch(s -> s.contains("字节"));
     }
 

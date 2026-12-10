@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
@@ -29,6 +30,8 @@ import tools.jackson.databind.json.JsonMapper;
  * <li>没权限 403：{@code FORBIDDEN}（不说矿、测点存不存在）/ {@code CSRF}（令牌没带或过期，前端重取一次再发）</li>
  * <li>登录成功 200 + 账号信息；失败 401 + {@link LoginRejected} 的原因码</li>
  * </ul>
+ * 例外：被挤下线、账号变了时，如果是浏览器打开页面（按 F5、敲地址），回 JSON 会让整个窗口显示一行字，
+ * 所以改成跳回 {@code /?reason=kicked|changed}，登录框照原因提示（第十轮 3-1，见 {@link #replyFor}）。
  */
 public class AuthJson {
 
@@ -36,6 +39,28 @@ public class AuthJson {
     public static final String LAST_ACTIVE = "aqjk.lastActive";
     /** 这次请求里会话因空闲超时被作废了（401 时回 SESSION_EXPIRED）。 */
     public static final String IDLE_EXPIRED = "aqjk.idleExpired";
+
+    /** 被挤下线、账号变了时怎么回这次请求。 */
+    public enum Reply {
+        /** 浏览器打开页面：跳回登录页，带上原因 */
+        NAVIGATE,
+        /** 接口、登录后才给的文件、语音包：401 + JSON 原因码 */
+        JSON,
+        /** 其余公开文件（字体、地图等）：照常给 */
+        PASS
+    }
+
+    /**
+     * 判断请求是哪一种：{@code /api/}、{@code /assets/app/}、{@code /voice/} 下的是 JSON；
+     * 其余 GET 且 Accept 里有 text/html 的（地址栏、F5、链接）是页面导航；剩下的放行。
+     */
+    public static Reply replyFor(HttpServletRequest req) {
+        String path = req.getRequestURI().substring(req.getContextPath().length());
+        if (path.startsWith("/api/") || path.startsWith("/assets/app/") || path.startsWith("/voice/")) return Reply.JSON;
+        String accept = req.getHeader("Accept");
+        if ("GET".equals(req.getMethod()) && accept != null && accept.contains("text/html")) return Reply.NAVIGATE;
+        return Reply.PASS;
+    }
 
     private final JsonMapper json;
     private final AuditLog audit;
@@ -148,13 +173,34 @@ public class AuthJson {
         write(res, 403, err("FORBIDDEN", "无权访问"));
     }
 
-    /** 同一账号登录处数超了，这个会话被挤掉（它的记住我已在退出处理里删掉）。 */
-    public void kicked(SessionInformationExpiredEvent e) throws IOException {
+    /**
+     * 同一账号登录处数超了，这个会话被挤掉（ConcurrentSessionFilter 已经走过退出处理：会话作废、本机记住我删掉、
+     * CSRF 令牌删掉）。补发新的 CSRF 令牌（不然登录页上第一次提交会 403），再按请求种类回。
+     */
+    public void kicked(SessionInformationExpiredEvent e) throws IOException, ServletException {
         HttpServletRequest req = e.getRequest();
+        HttpServletResponse res = e.getResponse();
         Object p = e.getSessionInformation().getPrincipal();
         String user = p instanceof AqjkUser u ? u.username() : String.valueOf(p);
         audit.web("KICKED_OUT", Level.INFO, user, req.getRemoteAddr(), req.getRequestURI(), "同一账号在别处登录，超过同时登录处数，挤掉最早的");
-        write(e.getResponse(), 401, err("KICKED_OUT", "账号已在其他位置登录，请重新登录"));
+        switch (replyFor(req)) {
+            case NAVIGATE -> {
+                csrfRepo.saveToken(csrfRepo.generateToken(req), req, res);
+                backToLogin(req, res, "kicked");
+            }
+            case JSON -> {
+                csrfRepo.saveToken(csrfRepo.generateToken(req), req, res);
+                write(res, 401, err("KICKED_OUT", "账号已在其他位置登录，请重新登录"));
+            }
+            case PASS -> e.getFilterChain().doFilter(req, res);
+        }
+    }
+
+    /** 页面导航时跳回登录页：{@code /?reason=kicked|changed}，前端读完就从地址栏去掉。 */
+    public void backToLogin(HttpServletRequest req, HttpServletResponse res, String reason) throws IOException {
+        if (res.isCommitted()) return;
+        res.setHeader("Cache-Control", "no-store");
+        res.sendRedirect(req.getContextPath() + "/?reason=" + reason);
     }
 
     public void accountChanged(HttpServletRequest req, HttpServletResponse res) throws IOException {

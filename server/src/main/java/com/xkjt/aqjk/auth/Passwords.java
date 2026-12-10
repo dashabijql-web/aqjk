@@ -17,7 +17,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
  * 密码：哈希、规则、随机生成（第八轮第 5、6 题）。服务和命令行共用。
  * <ul>
  * <li>存 {@code {bcrypt}$2a$12$...}（强度 12）；以后换算法时旧哈希照样认</li>
- * <li>规则：10～64 位（UTF-8 不超过 72 字节，bcrypt 只看前 72 字节）；大写、小写、数字、符号 4 类里至少 3 类；
+ * <li>规则：10～64 位（UTF-8 不超过 72 字节，bcrypt 只看前 72 字节）；大写、小写、数字、符号 4 类里至少 3 类
+ *     （空格、控制字符不算符号）；不能含控制字符；开头结尾不能是空格（容易输错）；
  *     不能含账号名；不能是常见弱口令（含 xkjt、xukuang、admin 这类变体）；不能和最近 3 次一样</li>
  * <li>随机密码 14 位，4 类都有，去掉容易看错的 0 O 1 l I 和命令行里麻烦的引号、反斜杠</li>
  * </ul>
@@ -76,8 +77,11 @@ public final class Passwords {
         if (raw.chars().anyMatch(Character::isUpperCase)) kinds++;
         if (raw.chars().anyMatch(Character::isLowerCase)) kinds++;
         if (raw.chars().anyMatch(Character::isDigit)) kinds++;
-        if (raw.chars().anyMatch(c -> !Character.isLetterOrDigit(c))) kinds++;
-        if (kinds < 3) bad.add("大写字母、小写字母、数字、符号 4 类里至少要有 3 类");
+        if (raw.chars().anyMatch(Passwords::isSymbol)) kinds++;
+        if (kinds < 3) bad.add("大写字母、小写字母、数字、符号 4 类里至少要有 3 类（空格不算符号）");
+        if (raw.chars().anyMatch(Character::isISOControl)) bad.add("不能含控制字符（换行、制表符等）");
+        if (!raw.isEmpty() && (isSpace(raw.codePointAt(0)) || isSpace(raw.codePointBefore(raw.length()))))
+            bad.add("开头和结尾不能是空格");
         String low = raw.toLowerCase(Locale.ROOT);
         String user = UserRepo.normalize(username);
         if (!user.isEmpty() && low.contains(user)) bad.add("不能含账号名");
@@ -91,6 +95,15 @@ public final class Passwords {
             }
         }
         return bad;
+    }
+
+    /** 符号：看得见的、不是字母数字的（空格、控制字符不算）。 */
+    private static boolean isSymbol(int c) {
+        return !Character.isLetterOrDigit(c) && !isSpace(c) && !Character.isISOControl(c);
+    }
+
+    private static boolean isSpace(int c) {
+        return Character.isWhitespace(c) || Character.isSpaceChar(c);
     }
 
     private static final String UPPER = "ABCDEFGHJKLMNPQRSTUVWXYZ";

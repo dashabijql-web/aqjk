@@ -32,16 +32,20 @@ class DailyJobsTest {
             long now = System.currentTimeMillis();
             db.jdbc().update("INSERT INTO sys_audit_log (at, event, username, detail) VALUES (?, 'LOGIN_OK', 'old', '很久以前, 带逗号')", now - 200L * 86_400_000L);
             db.jdbc().update("INSERT INTO sys_audit_log (at, event, username) VALUES (?, 'LOGIN_OK', 'recent')", now - 10L * 86_400_000L);
-            assertThat(jobs.archiveAudit(now)).isEqualTo(1);
+            db.jdbc().update("INSERT INTO sys_audit_log (at, event, username, detail) VALUES (?, 'LOGIN_FAIL', '=cmd|calc', '@SUM(1)')", now - 200L * 86_400_000L);
+            assertThat(jobs.archiveAudit(now)).isEqualTo(2);
             List<String> left = db.jdbc().queryForList("SELECT username FROM sys_audit_log", String.class);
             assertThat(left).containsExactly("recent");
             Path arch;
             try (var files = Files.list(dir.resolve("audit-archive"))) {
-                arch = files.findFirst().orElseThrow();
+                List<Path> all = files.toList();
+                assertThat(all).as("没留下临时文件").hasSize(1).allMatch(x -> x.toString().endsWith(".csv.gz"));
+                arch = all.get(0);
             }
+            assertThat(Files.isWritable(arch)).as("归档设成只读").isFalse();
             try (InputStream in = new GZIPInputStream(Files.newInputStream(arch))) {
                 String csv = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-                assertThat(csv).contains("old", "\"很久以前, 带逗号\"", "时间,事件");
+                assertThat(csv).contains("old", "\"很久以前, 带逗号\"", "时间,事件", "'=cmd|calc", "'@SUM(1)");
             }
             Files.createDirectories(dir.resolve("backup"));
             Files.writeString(dir.resolve("backup/aqjk-20250101.db"), "旧备份");
@@ -52,5 +56,14 @@ class DailyJobsTest {
                 assertThat(copy.jdbc().queryForObject("SELECT COUNT(*) FROM sys_audit_log", Integer.class)).isEqualTo(1);
             }
         }
+    }
+
+    @Test
+    void CSV转义() {
+        assertThat(DailyJobs.csv("=1+1")).isEqualTo("'=1+1");
+        assertThat(DailyJobs.csv("-2")).isEqualTo("'-2");
+        assertThat(DailyJobs.csv("a\rb")).isEqualTo("\"a\rb\"");
+        assertThat(DailyJobs.csv("普通")).isEqualTo("普通");
+        assertThat(DailyJobs.csv(null)).isEmpty();
     }
 }

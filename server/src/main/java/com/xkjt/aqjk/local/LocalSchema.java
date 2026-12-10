@@ -56,6 +56,7 @@ final class LocalSchema {
             )""",
             "CREATE INDEX ix_user_mine_code ON sys_user_mine(mine_code)",
             // 记住我令牌（一台电脑一条 series）。last_used 每用一次就更新：连续 7 天没用才失效。
+            // 第 2 版起 token / prev_token 存的是令牌的 SHA-256（Base64），不是令牌本身
             // prev_token / rotated_at：令牌刚换过的 15 秒内，旧令牌还认（同一浏览器几个请求同时到时不会被当成被盗）
             """
             CREATE TABLE persistent_logins (
@@ -110,6 +111,17 @@ final class LocalSchema {
             WHEN OLD.at > (CAST(strftime('%s', 'now') AS INTEGER) - 180 * 86400) * 1000
             BEGIN SELECT RAISE(ABORT, 'audit rows younger than 180 days cannot be deleted'); END""");
 
+    /**
+     * 第 2 版（第十轮）：
+     * <ul>
+     * <li>sys_login_lock 加 updated_at（最近一次输错的时间）：没到 5 次的零散计数，15 分钟没再错就从头算，每天清理时也清掉</li>
+     * <li>记住我令牌改存 SHA-256：以前存的明文令牌全部作废（只有本机测试数据；128.4 上还没建过库）</li>
+     * </ul>
+     */
+    private static final List<String> V2 = List.of(
+            "ALTER TABLE sys_login_lock ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0",
+            "DELETE FROM persistent_logins");
+
     /** 每一版在一个事务里建完（SQLite 的建表也能回滚），半途出错不会留下半套表。 */
     static void apply(JdbcTemplate jdbc, TransactionTemplate tx) {
         tx.executeWithoutResult(s -> {
@@ -118,6 +130,10 @@ final class LocalSchema {
             if (version < 1) {
                 for (String sql : V1) jdbc.execute(sql);
                 jdbc.execute("PRAGMA user_version = 1");
+            }
+            if (version < 2) {
+                for (String sql : V2) jdbc.execute(sql);
+                jdbc.execute("PRAGMA user_version = 2");
             }
         });
     }

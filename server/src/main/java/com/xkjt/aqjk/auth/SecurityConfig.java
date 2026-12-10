@@ -27,7 +27,7 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <p>页面是单页应用：登录页（地图背景 + 登录框）在公开的 index.html 和 assets/ 里，<b>登录后才给</b>的是
  * assets/app/（首页、演示数据，前端打包时分出去的）、voice/（语音包，念的是真实测点位置）和 /api/**（除了下面几个公开的）。
- * 没登录一律 401 + JSON 原因码，不跳转。
+ * 没登录一律 401 + JSON 原因码，不跳转（被挤下线、账号变了时打开页面是例外，见 {@link AuthJson#replyFor}）。
  */
 @Configuration
 @EnableWebSecurity
@@ -37,8 +37,12 @@ public class SecurityConfig {
     /** 不用登录的接口（也要在接口上标 @PublicEndpoint，两边对不上服务起不来）。登录、退出是过滤器处理的，不在这里。 */
     public static final String[] PUBLIC_API = { "/api/health", "/api/auth/me", "/api/auth/password" };
 
-    /** 登录页要用的公开文件。assets/app/ 不在里面（前端打包时把登录后才用的代码放那里）。 */
-    static final String[] PUBLIC_STATIC = { "/", "/index.html", "/favicon.ico", "/assets/**", "/fonts/**", "/geo/**", "/error" };
+    /**
+     * 登录页要用的公开文件。assets/ 只公开<b>一层</b>（{@code /assets/*}）：登录页的 js、css、字体都平铺在 assets/ 下，
+     * 登录后才用的代码在子目录 assets/app/。这样 {@code /assets/APP/…} 这类换大小写的写法也落到"要登录"里——
+     * 以后要是改成从 Windows 磁盘（不分大小写）给文件，也绕不过去（第十轮 Claude 事先看法第 3 条）。
+     */
+    static final String[] PUBLIC_STATIC = { "/", "/index.html", "/favicon.ico", "/assets/*", "/fonts/**", "/geo/**", "/error" };
 
     @Bean(destroyMethod = "close")
     LocalDb localDb(AuthProperties p) {
@@ -82,15 +86,14 @@ public class SecurityConfig {
     @Bean
     HttpSessionEventPublisher httpSessionEventPublisher() { return new HttpSessionEventPublisher(); }
 
+    /** 账号状态缓存（SessionGuardFilter 用，网页改密后要马上清）。SessionGuardFilter 本身不做 bean，见它的说明。 */
     @Bean
-    SessionGuardFilter sessionGuardFilter(UserRepo users, AuditLog audit, AuthJson json, AuthProperties p) {
-        return new SessionGuardFilter(users, audit, json, p);
-    }
+    AccountStatusCache accountStatusCache(UserRepo users, AuthProperties p) { return new AccountStatusCache(users, p); }
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, UserRepo users, LoginGuard guard, AuditLog audit,
                                             RememberMeTokens tokens, AqjkUserDetailsService uds, AuthJson json,
-                                            SessionRegistry registry, SessionGuardFilter guardFilter, AuthProperties p,
+                                            SessionRegistry registry, AccountStatusCache statusCache, AuthProperties p,
                                             CookieCsrfTokenRepository csrfRepo) {
         // 记住我的 key 只用来给"记住我登录"的凭据签名（令牌本身在 SQLite），每次启动随机即可，不进配置
         byte[] k = new byte[24];
@@ -138,7 +141,7 @@ public class SecurityConfig {
             // 看 1920 效果时本机用同源 iframe 套页面（交接"环境现状"）；别的网站不许套
             .headers(h -> h.frameOptions(f -> f.sameOrigin()))
             .addFilterBefore(new IdleTimeoutFilter(audit, p), RememberMeAuthenticationFilter.class)
-            .addFilterAfter(guardFilter, RememberMeAuthenticationFilter.class);
+            .addFilterAfter(new SessionGuardFilter(statusCache, audit, json), RememberMeAuthenticationFilter.class);
         return http.build();
     }
 }

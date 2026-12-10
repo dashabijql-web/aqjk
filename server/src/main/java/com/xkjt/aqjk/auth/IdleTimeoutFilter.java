@@ -37,7 +37,16 @@ public class IdleTimeoutFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         HttpSession s = req.getSession(false);
         if (s != null) {
-            Long last = (Long) s.getAttribute(AuthJson.LAST_ACTIVE);
+            Long last;
+            try {
+                last = (Long) s.getAttribute(AuthJson.LAST_ACTIVE);
+            } catch (IllegalStateException e) {
+                // 同一浏览器的另一个请求刚把会话作废了（多半是同时超时）：这次也当超时，不能抛 500（第十轮 3-2）
+                holder.clearContext();
+                req.setAttribute(AuthJson.IDLE_EXPIRED, Boolean.TRUE);
+                chain.doFilter(req, res);
+                return;
+            }
             Authentication auth = holder.getContext().getAuthentication();
             long now = System.currentTimeMillis();
             if (last != null && auth != null && now - last > idleMs) {

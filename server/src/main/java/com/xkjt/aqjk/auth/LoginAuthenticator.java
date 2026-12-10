@@ -16,6 +16,7 @@ import com.xkjt.aqjk.auth.AuditLog.Level;
  * <li><b>密码对了</b>才告诉停用、到期、管理员只能用命令行、该改密码——不让没密码的人探出账号状态</li>
  * </ol>
  * 不用 Spring 自带的 DaoAuthenticationProvider：它在比密码之前就检查停用、锁定，等于把账号状态告诉了没密码的人。
+ * 同一账号同一台电脑的请求排队做（{@link LoginGuard#serialized}），并发发一堆错密码也绕不过 5 次（第十轮 4-1）。
  */
 public class LoginAuthenticator implements AuthenticationProvider {
 
@@ -33,12 +34,15 @@ public class LoginAuthenticator implements AuthenticationProvider {
 
     @Override
     public Authentication authenticate(Authentication authentication) throws AuthenticationException {
-        String username = UserRepo.normalize(authentication.getName());
-        if (username.length() > 64) username = username.substring(0, 64);
+        String name = UserRepo.normalize(authentication.getName());
+        String username = name.length() > 64 ? name.substring(0, 64) : name;
         String password = authentication.getCredentials() == null ? "" : authentication.getCredentials().toString();
         String ip = authentication.getDetails() instanceof WebAuthenticationDetails d ? d.getRemoteAddress() : "?";
-        long now = System.currentTimeMillis();
+        return guard.serialized(username, ip, () -> check(username, password, ip, authentication));
+    }
 
+    private Authentication check(String username, String password, String ip, Authentication authentication) {
+        long now = System.currentTimeMillis();
         long wait = guard.lockedSeconds(username, ip, now);
         if (wait > 0) {
             audit.web("LOGIN_FAIL", Level.WARN, username, ip, null, "锁定中，还要等 " + wait + " 秒");
@@ -47,7 +51,8 @@ public class LoginAuthenticator implements AuthenticationProvider {
 
         UserAccount a = username.isEmpty() ? null : users.find(username);
         if (!Passwords.matches(password, a == null ? null : a.passwordHash())) {
-            int left = guard.onFailure(username, ip, now);
+            // 通用账号（allow_self_pwd = 0）不算"整个账号"那一层（用户 12-10 定）
+            int left = guard.onFailure(username, ip, now, a == null || a.allowSelfPwd());
             audit.web("LOGIN_FAIL", Level.INFO, username, ip, null, a == null ? "账号不存在" : "密码不对");
             long locked = guard.lockedSeconds(username, ip, now);
             throw locked > 0 ? LoginRejected.locked(locked) : LoginRejected.bad(left);
