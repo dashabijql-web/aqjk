@@ -2,8 +2,11 @@
   <div class="feed" :class="{ lite: LITE }">
     <!-- 进行中：报警红、故障橙，置顶 -->
     <div v-if="!live.length" class="calm"><i />当前没有进行中的报警和故障</div>
+    <!-- 进行中这一块（第九轮评审）：超过 2 条时，悬停大卡 300ms、"另有…"一行 150ms 弹出全部；点"另有…"钉住。"最近恢复"不算在里面（鼠标往下去名册时别误弹） -->
+    <div v-if="live.length" class="live-zone" @mouseleave="$emit('pop-leave')">
     <!-- 点卡片：地图、巡视卡跳到这个矿（第三轮评审第二部分第 3 条） -->
-    <div v-for="a in live.slice(0, MAX_LIVE)" :key="a.id" class="card" :class="[a.level, { sweep: a.id === fresh }]" :title="`点击查看${a.mineName}`" @click="$emit('select', a.mineCode)">
+    <div v-for="a in live.slice(0, MAX_LIVE)" :key="a.id" class="card" :class="[a.level, { sweep: a.id === fresh }]" :title="`点击查看${a.mineName}`" @click="$emit('select', a.mineCode)"
+      @mouseenter="live.length > MAX_LIVE && $emit('pop-hover', 300)">
       <div class="l1">
         <span class="chip">{{ a.typeName }}</span>
         <span class="mine">{{ a.mineName }}</span>
@@ -14,6 +17,13 @@
         <span class="val" v-if="valueText(a)">{{ valueText(a) }}</span>
       </div>
       <div class="l3" v-if="typeof a.value === 'number' && a.alarmValue">报警值 <span class="num">{{ a.alarmValue }}</span>{{ unitText(a.unit) }} · {{ hhmmss(a.start) }} 开始</div>
+    </div>
+    <!-- 放不下的：常驻一行写还有几条、哪几个矿（投到大屏没人动鼠标也看得出来不止 2 条） -->
+    <div v-if="rest.n" class="more" :class="{ fault: !rest.alarm }" data-pop-trigger title="点击列出全部进行中的报警和故障"
+      @mouseenter="$emit('pop-hover', 150)" @click="$emit('pop-pin')">
+      <span class="mt">{{ rest.text }}</span>
+      <span class="go">全部 <b class="num">{{ live.length }}</b> 条 ›</span>
+    </div>
     </div>
 
     <!-- 最近恢复：一律冷灰，不再挂红橙标签 -->
@@ -33,22 +43,34 @@
 import { computed } from 'vue'
 import { useNow } from '../../composables/useNow'
 import { parseTime, duration, hhmmss } from '../../utils/format'
-import { what, full, unitText, valueText, byUrgency } from '../../utils/alarmText'
+import { what, full, unitText, valueText, liveOf, isFaultLevel } from '../../utils/alarmText'
 import { LITE } from '../../config/lite'
 
 const props = defineProps({
   alarms: { type: Array, required: true },
+  mines: { type: Array, default: () => [] }, // 离线的矿不算进行中（和 KPI、名册一个口径）
   fresh: { type: String, default: null }, // 报警时刻（④）刚弹出的那条：卡片扫过一道亮光
 })
-defineEmits(['select'])
+defineEmits(['select', 'pop-hover', 'pop-pin', 'pop-leave'])
 const MAX_LIVE = 2
 const now = useNow()
 
 // 标校是例行标定，不算报警，这里也不显示
 const shown = computed(() => props.alarms.filter((a) => a.level !== 'info'))
-// 进行中：甲烷、CO 超限最前（只有它们触发报警时刻），然后是其余报警、故障；同级按开始时间新的在前
-const live = computed(() => shown.value.filter((a) => a.ongoing).sort(byUrgency))
-const ended = computed(() => shown.value.filter((a) => !a.ongoing).slice(0, live.value.length ? 4 : 7))
+// 进行中：甲烷、CO 超限最前（只有它们触发报警时刻），然后是其余报警、故障；同级按开始时间新的在前（liveOf 排好的）
+const live = computed(() => liveOf(props.alarms, props.mines))
+// 最近恢复：没有进行中 7 行，1～2 条 4 行，超过 2 条多了"另有…"一行，再让出一行（实时报警这块锁高 392，见 LayoutA）
+const ended = computed(() => shown.value.filter((a) => !a.ongoing).slice(0, !live.value.length ? 7 : live.value.length <= MAX_LIVE ? 4 : 3))
+// 没放进大卡的：报警几条、故障几条、哪几个矿（按排法先出现的矿在前，最多写 2 个）
+const rest = computed(() => {
+  const r = live.value.slice(MAX_LIVE)
+  const fault = r.filter(isFaultLevel).length
+  const alarm = r.length - fault
+  const names = [...new Set(r.map((a) => a.mineName))]
+  const who = names.slice(0, 2).join('、') + (names.length > 2 ? '等' : '')
+  const cnt = alarm && fault ? `报警 ${alarm} · 故障 ${fault}` : alarm ? `报警 ${alarm} 条` : `故障 ${fault} 条`
+  return { n: r.length, alarm, fault, text: `另有 ${cnt}（${who}）` }
+})
 
 const liveSeconds = (a) => Math.max(0, Math.round((now.value - parseTime(a.start)) / 1000))
 // "最近恢复"一行用简短说法（局扇停、风筒无风、CO超限，见 utils/alarmText.js），鼠标放上去看完整说法
@@ -105,6 +127,28 @@ const liveSeconds = (a) => Math.max(0, Math.round((now.value - parseTime(a.start
 .l3 { margin-top: 2px; font-size: 13px; color: #b79aa0; }
 .l3 .num { font-family: var(--num); font-size: 14px; }
 
+/* "另有…"一行（第九轮评审）：剩下的里有报警用红，只剩故障用橙 */
+.more {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  margin-bottom: 6px;
+  padding: 0 10px 0 12px;
+  cursor: pointer;
+  background: rgba(255, 61, 87, 0.14);
+  border: 1px solid rgba(255, 61, 87, 0.38);
+  border-left: 3px solid #ff3d57;
+  border-radius: 2px;
+  transition: background 0.2s, border-color 0.2s;
+}
+.more:hover { background: rgba(255, 61, 87, 0.24); border-color: rgba(255, 61, 87, 0.68); border-left-color: #ff3d57; }
+.more.fault { background: rgba(255, 154, 46, 0.14); border-color: rgba(255, 154, 46, 0.38); border-left-color: #ff9a2e; }
+.more.fault:hover { background: rgba(255, 154, 46, 0.24); border-color: rgba(255, 154, 46, 0.68); border-left-color: #ff9a2e; }
+.more .mt { flex: 1; min-width: 0; font-size: 13px; color: #e8f3ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.more .go { flex: none; font-size: 13px; color: #ffb3bd; white-space: nowrap; }
+.more.fault .go { color: #ffc47e; }
+.more .go .num { font-family: var(--num); font-size: 15px; }
 .sub-t { margin: 6px 0 2px; font-size: 13px; color: #7f9cbd; letter-spacing: 1px; }
 .ended { display: flex; flex-direction: column; }
 .row {

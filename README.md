@@ -42,7 +42,7 @@ npm install --registry=https://registry.npmmirror.com
 npm run dev        # 打开 http://localhost:5180
                    # 默认是方案甲（2026-12-07 选定）；旧布局加 ?layout=old（甲上线确认后删）
                    # 截图用：再加 &still=1（数字不滚动、不自动巡视、边界流光停在固定位置）、&focus=新安（巡视卡先看哪个矿）、
-                   #   &tip=新安（地图悬停提示一直弹着这个矿）
+                   #   &tip=新安（地图悬停提示一直弹着这个矿）、&popover=all（一打开就钉住全集团报警浮框）/ &popover=郭家河（钉住这个矿的，开在巡视卡旁）
                    # 笔记本调试嫌烫：加 ?lite=1 低功耗模式（3D 1 倍像素、无辉光、30 帧；2D 地图不扩散不走光点），大屏上别加
                    # 登录页样稿（A1a 接后端前）：?login（随便输账号密码就进首页，不刷新页面）；?login=err 输错（之后每次都算错，再错 4 次锁定）、
                    #   ?login=lock 已锁定（按钮倒计时，换个账号就能点）、?login=caps 大写锁定、&reason=expired / kicked 被退回登录页的提示

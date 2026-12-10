@@ -9,7 +9,13 @@
         <div class="k">测点有数据</div>
         <div class="v num">{{ mine.sensorsOnline }}<small>/ {{ mine.sensors }}</small></div>
       </div>
-      <div>
+      <!-- 有进行中的：这一格能悬停 200ms / 点击打开这个矿的报警浮框（第九轮评审） -->
+      <div v-if="live.length" class="cell hot" data-pop-trigger title="悬停或点击：列出这个矿全部进行中的报警和故障"
+        @mouseenter="$emit('pop-hover', 200)" @mouseleave="$emit('pop-leave')" @click="$emit('pop-pin')">
+        <div class="k">进行中 · <span class="lk">明细 ›</span></div>
+        <div class="v num two"><span :class="{ red: mine.alarmNow }"><small>报警</small>{{ mine.alarmNow }}</span><span :class="{ org: mine.faultNow }"><small>故障</small>{{ mine.faultNow }}</span></div>
+      </div>
+      <div v-else>
         <div class="k">进行中</div>
         <div class="v num two"><span :class="{ red: mine.alarmNow }"><small>报警</small>{{ mine.alarmNow }}</span><span :class="{ org: mine.faultNow }"><small>故障</small>{{ mine.faultNow }}</span></div>
       </div>
@@ -23,6 +29,19 @@
         <div class="v num" :class="{ over: over(mine.coAt) }">{{ mine.coAt ? mine.coAt.value : '—' }}<small>ppm</small></div>
         <div class="w" :title="where(mine.coAt, 'ppm')">{{ where(mine.coAt, 'ppm') }}</div>
       </div>
+    </div>
+    <!-- 摘要行（第九轮评审）：所有矿都有、一样高，巡视换矿时下面的曲线不跳。
+         有进行中：最要紧的 1 条 + 全部几条（投到大屏没人动鼠标也看得到头一条）；悬停 150ms / 点击打开这个矿的报警浮框 -->
+    <div v-if="live.length" class="sum hot" :class="{ fault: !hasAlarm }" data-pop-trigger
+      @mouseenter="$emit('pop-hover', 150)" @mouseleave="$emit('pop-leave')" @click="$emit('pop-pin')">
+      <span class="sw">{{ what(live[0]) }}</span>
+      <b v-if="typeof live[0].value === 'number'" class="sv num">{{ valueText(live[0]) }}</b>
+      <span class="sa" :title="live[0].address">{{ live[0].address }}</span>
+      <span class="sg">{{ live.length > 1 ? `全部 ${live.length} 条 ›` : '明细 ›' }}</span>
+    </div>
+    <div v-else class="sum" :class="{ off: mine.status === 'offline' }">
+      <template v-if="mine.status === 'offline'">矿井离线 · 进行中的报警暂不统计</template>
+      <template v-else>当前无进行中报警 · 今日报警 <b class="num">{{ mine.alarmToday }}</b> 次</template>
     </div>
     <div class="spark">
       <div class="k sk"><span title="每小时的最高值">近 24 小时{{ curve.name }}最高</span><span v-if="curve.peak" class="pk">峰值 <b :class="{ over: curve.peak.over }">{{ curve.peak.text }}</b> {{ curve.unit }}<template v-if="curve.peak.hour"> · {{ curve.peak.hour }}时</template></span></div>
@@ -42,10 +61,13 @@ import { ref, computed } from 'vue'
 import { useChart, tooltipStyle } from '../../utils/echarts'
 import { useNow } from '../../composables/useNow'
 import { ago, parseTime } from '../../utils/format'
+import { what, valueText, liveOf, isFaultLevel } from '../../utils/alarmText'
 import { T, onIntroAt } from '../../composables/useIntro'
 
 const props = defineProps({
   mine: { type: Object, default: null },
+  alarms: { type: Array, default: () => [] }, // 摘要行、单矿报警浮框要用（第九轮评审）
+  mines: { type: Array, default: () => [] },
   index: Number,
   total: Number,
   paused: Boolean,
@@ -53,8 +75,12 @@ const props = defineProps({
   cycle: { type: Number, default: 0 },
   updateTime: { type: String, default: '' }, // 数据更新时间：曲线最后一个点是这一刻所在的整点（不用浏览器自己的钟，跨整点时差 1 分钟会错 1 小时）
 })
+defineEmits(['pop-hover', 'pop-pin', 'pop-leave'])
 const el = ref(null)
 const now = useNow()
+// 这个矿进行中的报警、故障（和右上、浮框一个取法）
+const live = computed(() => (props.mine ? liveOf(props.alarms, props.mines, props.mine.code) : []))
+const hasAlarm = computed(() => live.value.some((a) => !isFaultLevel(a)))
 
 const stText = computed(() => ({ alarm: '报警', fault: '故障', offline: '离线', normal: '正常' })[props.mine?.status] || '')
 // 读数是 0 时不写位置（全矿都是 0，说不上哪个最高）
@@ -167,6 +193,36 @@ onIntroAt(T.wing + 2 * T.wingStep, replay)
 .v .red { color: #ff6b7f; }
 .v .org { color: #ffa24a; }
 .w { min-height: 18px; font-size: 13px; color: #6f8aa8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 进行中那一格能点：悬停泛一点红 */
+.cell.hot { margin: -4px -6px; padding: 4px 6px; cursor: pointer; border-radius: 2px; transition: background 0.2s; }
+.cell.hot:hover { background: rgba(255, 61, 87, 0.14); }
+.cell.hot .lk { color: #ff8091; }
+/* 摘要行：28px 高，所有矿都有 */
+.sum {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  margin-top: 8px;
+  padding: 0 8px 0 10px;
+  font-size: 13px;
+  color: #8fb0d2;
+  white-space: nowrap;
+  background: rgba(120, 170, 230, 0.06);
+  border-left: 2px solid rgba(34, 228, 255, 0.35);
+}
+.sum .num { font-family: var(--num); font-size: 15px; color: #b9d3ec; margin: 0 2px; }
+.sum.off { color: #aab6c8; border-left-color: rgba(120, 136, 160, 0.6); }
+.sum.hot { cursor: pointer; color: #e8f3ff; background: rgba(255, 61, 87, 0.14); border-left-color: #ff3d57; transition: background 0.2s; }
+.sum.hot:hover { background: rgba(255, 61, 87, 0.24); }
+.sum.hot.fault { background: rgba(255, 154, 46, 0.14); border-left-color: #ff9a2e; }
+.sum.hot.fault:hover { background: rgba(255, 154, 46, 0.24); }
+.sum .sw { flex: none; color: #ffb3bd; }
+.sum.fault .sw { color: #ffc47e; }
+.sum .sv { flex: none; font-family: var(--num); font-size: 15px; font-weight: 600; color: #ff8091; }
+.sum .sa { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #9db4cc; }
+.sum .sg { flex: none; color: #ffb3bd; }
+.sum.fault .sg { color: #ffc47e; }
 .spark { margin-top: 10px; }
 .chart { height: 46px; }
 .sk { display: flex; justify-content: space-between; white-space: nowrap; }

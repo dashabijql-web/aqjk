@@ -16,7 +16,8 @@
       </div>
     </div>
     <!-- 悬停提示（⑤f）：悬停矿点或标牌 150ms 后弹出 -->
-    <MapTip :mine="tipMine" :alarms="alarms" :at="tipCode && anchors ? anchors[tipCode] : null" :instant="!!pinCode && tipCode === pinCode" :left="tipDir === 'left'" :gap="20 + pad + (tipDir === 'bottom' ? 26 : 0)" />
+    <MapTip :mine="tipMine" :alarms="alarms" :at="tipCode && anchors ? anchors[tipCode] : null" :instant="!!pinCode && tipCode === pinCode" :left="tipDir === 'left'" :gap="20 + pad + (tipDir === 'bottom' ? 26 : 0)"
+      @enter="tipHover = true" @leave="tipHover = false" @pick="pick" />
   </div>
 </template>
 
@@ -37,31 +38,44 @@ const props = defineProps({
   ratio: { type: Number, default: 0.4 }, // 贴地椭圆的扁度（2D 和地图光圈一样 30:12）
   alarms: { type: Array, default: () => [] }, // 悬停提示要写进行中的警情
   pointHover: { type: String, default: null }, // 鼠标停在哪个矿点上（2D 是 ECharts 的点，3D 是拾取到的矿点、光柱）
+  suppressTip: Boolean, // 钉住了报警浮框：悬停提示不弹（第九轮评审）
 })
 const fxAt = computed(() => (props.fx && props.anchors ? props.anchors[props.fx.code] : null))
 const off = computed(() => new Set(props.hidden))
-const emit = defineEmits(['select', 'hover'])
+const emit = defineEmits(['select', 'hover', 'open-alarms'])
 
-// ---- 悬停：标牌和矿点两个来源合起来算（鼠标从点移到标牌上，两边的进出事件先后不定，分开记就不会错） ----
-const tagHover = ref(null)
-const hoverCode = computed(() => tagHover.value || props.pointHover)
-// 停在矿上：暂停巡视、3D 镜头慢漂停下（LayoutA）
-watch(() => !!hoverCode.value, (on) => emit('hover', on))
-
-// 悬停提示：停 150ms 才弹（鼠标只是划过不弹）；已经弹着时换到别的矿直接换；移开后留 100ms（从点挪到标牌中间不闪）。
+// ---- 悬停：标牌、矿点、提示框本身三个来源合起来算（鼠标从点移到标牌、再移进提示框，进出事件先后不定，分开记就不会错） ----
 // 截图用 ?tip=矿名：一直弹着这个矿的提示
 const PIN = new URLSearchParams(location.search).get('tip')
 const pinCode = PIN && (MINES.find((m) => m.name === PIN || m.code === PIN) || {}).code
-const tipCode = ref(pinCode || null)
+const tipCode = ref(pinCode || null) // 提示框弹着的矿
+const tagHover = ref(null)
+const tipHover = ref(false) // 鼠标在提示框里（第九轮评审：提示框能移进去、能点）
+const hoverCode = computed(() => tagHover.value || props.pointHover || (tipHover.value ? tipCode.value : null))
+// 停在矿上：暂停巡视、3D 镜头慢漂停下（LayoutA）
+watch(() => !!hoverCode.value, (on) => emit('hover', on))
+
+// 悬停提示：停 150ms 才弹（鼠标只是划过不弹）；已经弹着时换到别的矿直接换；移开后留 260ms（原来 100ms，鼠标往提示框挪的路上就没了；
+// 提示框朝点位那边还有 24px 看不见的过渡区，见 MapTip）。
 let tipTimer
 watch(hoverCode, (c) => {
   clearTimeout(tipTimer)
   if (c && tipCode.value && tipCode.value !== pinCode) tipCode.value = c
-  else tipTimer = setTimeout(() => (tipCode.value = c || pinCode || null), c ? 150 : 100)
+  else tipTimer = setTimeout(() => (tipCode.value = c || pinCode || null), c ? 150 : 260)
 })
 onBeforeUnmount(() => clearTimeout(tipTimer))
-// 3D 推近时被藏起来的标牌（伸进两翼了）不弹提示
-const tipMine = computed(() => (tipCode.value && !off.value.has(tipCode.value) ? props.mines.find((m) => m.code === tipCode.value) || null : null))
+// 3D 推近时被藏起来的标牌（伸进两翼了）不弹提示；钉住了报警浮框也不弹
+const tipMine = computed(() => (tipCode.value && !props.suppressTip && !off.value.has(tipCode.value) ? props.mines.find((m) => m.code === tipCode.value) || null : null))
+// 点了提示框：切到这个矿（巡视卡）；有进行中的再在矿点旁边钉住打开这个矿的报警浮框。提示框随手收起
+function pick(hasLive) {
+  const c = tipCode.value
+  if (!c) return
+  tipHover.value = false
+  clearTimeout(tipTimer)
+  tipCode.value = pinCode || null
+  emit('select', c)
+  if (hasLive) emit('open-alarms', { code: c, at: props.anchors ? props.anchors[c] : null })
+}
 // 该矿标牌在点位哪一边：在下方的（夏阔坦、郭家河）提示框再往下让开标牌——往上放会盖住北边挨着的矿（新疆 5 个矿、新安、百贯沟）
 const tipDir = computed(() => (MINES.find((m) => m.code === tipCode.value) || {}).label)
 

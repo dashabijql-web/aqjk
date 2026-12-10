@@ -3,7 +3,7 @@
   <div class="layout-a" :class="{ 'is-3d': V3D, intro: intro.phase !== 'done', wait: intro.phase === 'wait', 'keep-top': fromLogin }" :style="introVars">
     <!-- 底层：全屏地图（默认 2D；?v=3d 是 B 版 3D 地图，外围共用） -->
     <component :is="V3D ? MapStage3D : MapStage" class="map" :mines="data ? data.mines : []" :alarms="data ? data.alarms : []" :focus="focus" :paused="hovering"
-      :fx="fx" :cam="cam" :go="intro.phase !== 'wait'" @select="select" @hover="(on) => (hoverMap = on)" @ready="mapReady = true" />
+      :fx="fx" :cam="cam" :go="intro.phase !== 'wait'" :suppress-tip="!!pop && pop.pinned" @select="select" @hover="(on) => (hoverMap = on)" @ready="mapReady = true" @open-alarms="openFromMap" />
     <!-- 暗幕：两侧和顶部压暗，保证文字清楚；地图在下面自然隐去 -->
     <div class="curtain l" /><div class="curtain r" /><div class="curtain t" /><div class="curtain b" />
     <!-- 地图矿点悬停提示挂在这里（MapTip 用 Teleport 送过来）：压在暗幕上面、两翼下面 -->
@@ -13,7 +13,7 @@
       :ringing="snd.ringing.value.length" :snooze-left="snd.snoozeLeft.value" :audio-ready="audioReady && !speechBlocked" :voice-ready="voiceReady" @toggle-sound="$emit('toggle-sound')" @snooze="snd.snooze" />
 
     <template v-if="data">
-      <KpiRow class="kpi" :kpi="data.kpi" :regions="data.regions" />
+      <KpiRow class="kpi" :kpi="data.kpi" :regions="data.regions" @open-alarms="(tab) => popPin('kpi', null, tab)" />
 
       <!-- 左翼：片区概况、近 24 小时趋势、巡视卡 -->
       <aside class="wing left">
@@ -25,8 +25,9 @@
           <WingTitle title="近 24 小时报警" sub="超限、断电、馈电异常" />
           <TrendChart :trend="data.trend24h" />
         </section>
-        <PatrolCard class="patrol" style="--i: 2" :mine="focusMine" :index="focusIndex" :total="data.mines.length" :paused="paused" :period="wait" :cycle="cycle" :update-time="data.updateTime"
-          @mouseenter="hoverCard = true" @mouseleave="hoverCard = false" />
+        <PatrolCard class="patrol" style="--i: 2" :mine="focusMine" :alarms="data.alarms" :mines="data.mines" :index="focusIndex" :total="data.mines.length" :paused="paused" :period="wait" :cycle="cycle" :update-time="data.updateTime"
+          @mouseenter="hoverCard = true" @mouseleave="hoverCard = false"
+          @pop-hover="(ms) => popHover('patrol', focus, ms)" @pop-pin="popPin('patrol', focus)" @pop-leave="popLeave" />
       </aside>
 
       <!-- 地图下方：传感器在线（2026-12-09 领导要） -->
@@ -35,8 +36,15 @@
       <!-- 右翼：实时报警、11 矿名册 -->
       <aside class="wing right">
         <section style="--i: 0">
-          <WingTitle title="实时报警" :sub="liveSub" />
-          <AlarmFeed :alarms="data.alarms" :fresh="fx && fx.id" @select="select" />
+          <WingTitle title="实时报警">
+            <!-- 标题右边的计数（第九轮评审）：超过 2 条时悬停 150ms 弹出全部；有进行中就能点（钉住） -->
+            <template #sub>
+              <button class="live-btn" :class="{ on: liveCount > 0 }" data-pop-trigger :title="liveCount ? '点击列出全部进行中的报警和故障' : ''"
+                @mouseenter="liveCount > 2 && popHover('feed', null, 150)" @mouseleave="popLeave" @click="liveCount && popPin('feed')">{{ liveSub }}</button>
+            </template>
+          </WingTitle>
+          <AlarmFeed :alarms="data.alarms" :mines="data.mines" :fresh="fx && fx.id" @select="select"
+            @pop-hover="(ms) => popHover('feed', null, ms)" @pop-pin="popPin('feed')" @pop-leave="popLeave" />
         </section>
         <section style="--i: 1" @mouseenter="hoverRoster = true" @mouseleave="hoverRoster = false">
           <WingTitle :title="`${data.mines.length} 座矿井`">
@@ -51,6 +59,14 @@
         </section>
       </aside>
     </template>
+
+    <!-- 报警浮框（第九轮评审）：全页只有一个，压在两翼、顶栏上面，报警时刻下面 -->
+    <div class="pop-layer">
+      <Transition name="apop">
+        <AlarmPopover v-if="pop && data" :key="popKey" :alarms="data.alarms" :mines="data.mines" :src="pop.src" :code="pop.code" :pinned="pop.pinned" :tab="pop.tab" :at="pop.at" :banner="bannerOn"
+          @enter="popEnter" @leave="popLeave" @close="popClose" @pin="(on) => (pop.pinned = on)" @select="popSelect" />
+      </Transition>
+    </div>
 
     <!-- 报警时刻（④）：四边红晕 + 横幅（只给甲烷、CO 超限） -->
     <AlarmMoment :fx="fx" :moment="am.moment.value" :alarm="am.alarm.value" :others="am.others.value"
@@ -75,11 +91,15 @@ import MineRoster from '../components/a/MineRoster.vue'
 import PatrolCard from '../components/a/PatrolCard.vue'
 import SensorBand from '../components/a/SensorBand.vue'
 import AlarmMoment from '../components/a/AlarmMoment.vue'
+import AlarmPopover from '../components/a/AlarmPopover.vue'
+import { liveOf } from '../utils/alarmText'
 import { useAlarmMoment } from '../composables/useAlarmMoment'
 import { provideIntro, introVars, T } from '../composables/useIntro'
 import { audioReady, voiceReady, speechBlocked } from '../utils/sound'
 import { useAlarmSound } from '../composables/useAlarmSound'
 
+const Q = new URLSearchParams(location.search)
+const POP_Q = Q.get('popover')
 const props = defineProps({
   data: { type: Object, default: null },
   mock: Boolean,
@@ -94,6 +114,75 @@ const liveSub = computed(() => {
   if (!k) return ''
   return k.alarmNow + k.faultNow ? `进行中 报警 ${k.alarmNow} · 故障 ${k.faultNow}` : '当前无进行中的报警'
 })
+const liveCount = computed(() => (props.data ? liveOf(props.data.alarms, props.data.mines).length : 0))
+
+// ---- 报警浮框（第九轮评审，2026-12-10）：全页一个，从哪儿打开都是它 ----
+// 悬停打开：停一会儿才弹（右上大卡 300ms，"另有…"一行、标题计数 150ms，巡视卡 150～200ms），离开触发的地方和浮框 220ms 后关；
+// 点击打开 = 钉住：鼠标移开不关，点 ×、按 Esc、点外面、再点一下原来的入口才关。钉住时别处的悬停不顶掉它。
+// 浮框开着时自动巡视停住（看着某个矿的报警，巡视卡别换走）；切走窗口时悬停弹出的关掉；2 分钟没动鼠标键盘的也关掉，巡视接着走
+const pop = ref(null) // { src: feed / kpi / patrol / map, code: 只看哪个矿, pinned, tab: all / alarm / fault, at: 地图上的矿点坐标 }
+const popKey = computed(() => pop.value && `${pop.value.src}|${pop.value.code || ''}|${pop.value.tab}`)
+const POP_IDLE_MS = 120000
+let popTimer
+const samePop = (src, code) => !!pop.value && pop.value.src === src && (pop.value.code || null) === (code || null)
+function popHover(src, code = null, ms = 150) {
+  clearTimeout(popTimer)
+  if (pop.value && (pop.value.pinned || samePop(src, code))) return
+  popTimer = setTimeout(() => (pop.value = { src, code, pinned: false, tab: 'all', at: null }), ms)
+}
+function popLeave() {
+  clearTimeout(popTimer)
+  if (!pop.value || pop.value.pinned) return
+  popTimer = setTimeout(() => (pop.value = null), 220)
+}
+const popEnter = () => clearTimeout(popTimer) // 鼠标进了浮框：不关
+function popPin(src, code = null, tab = 'all', at = null) {
+  clearTimeout(popTimer)
+  if (samePop(src, code) && pop.value.pinned && pop.value.tab === tab) return popClose() // 再点一下原来的入口：关
+  pop.value = { src, code, pinned: true, tab, at }
+}
+function popClose() {
+  clearTimeout(popTimer)
+  pop.value = null
+}
+// 点浮框里的一行：定位到这个矿；悬停弹出的随手关掉让出地图，钉住的留着接着点
+function popSelect(code) {
+  select(code)
+  if (pop.value && !pop.value.pinned) popClose()
+}
+// 地图悬停框里点了"完整明细"：MapTags 先发了 select（定位到这个矿），这里在矿点旁边钉住打开
+function openFromMap({ code, at }) {
+  popPin('map', code, 'all', at)
+}
+let lastAct = Date.now()
+const onAct = () => (lastAct = Date.now())
+const onKey = (e) => {
+  onAct()
+  if (e.key === 'Escape' && pop.value) popClose()
+}
+const onDown = (e) => {
+  onAct()
+  const t = e.target
+  if (!pop.value || (t.closest && (t.closest('.apop') || t.closest('[data-pop-trigger]')))) return
+  popClose()
+}
+const onBlur = () => pop.value && !pop.value.pinned && popClose()
+const onVis = () => document.hidden && onBlur()
+const idleTimer = setInterval(() => pop.value && !POP_Q && Date.now() - lastAct > POP_IDLE_MS && popClose(), 5000)
+window.addEventListener('pointermove', onAct, { passive: true })
+window.addEventListener('keydown', onKey)
+window.addEventListener('pointerdown', onDown, true)
+window.addEventListener('blur', onBlur)
+document.addEventListener('visibilitychange', onVis)
+onBeforeUnmount(() => {
+  clearTimeout(popTimer)
+  clearInterval(idleTimer)
+  window.removeEventListener('pointermove', onAct)
+  window.removeEventListener('keydown', onKey)
+  window.removeEventListener('pointerdown', onDown, true)
+  window.removeEventListener('blur', onBlur)
+  document.removeEventListener('visibilitychange', onVis)
+})
 
 // ---- 自动巡视：按名册顺序轮流看；鼠标放在名册、巡视卡、地图矿点上时暂停；点哪个矿就看哪个 ----
 // 停多久（2026-12-09，第四轮评审方案 B）：有进行中报警的矿 20 秒，其余 12 秒（原来一律 15 秒）；手动点选后至少 30 秒。
@@ -107,18 +196,19 @@ const hoverRoster = ref(false)
 const userPaused = ref(false) // 点了名册右上的"自动巡视"：一直停着，再点才走
 const holdUntil = ref(0) // 手动点了某个矿：停 30 秒
 const lockUntil = ref(0) // 报警时刻：巡视停在报警的矿上
-const hovering = computed(() => hoverMap.value || hoverCard.value || hoverRoster.value)
+const hovering = computed(() => hoverMap.value || hoverCard.value || hoverRoster.value || !!pop.value)
 const paused = computed(() => hovering.value || userPaused.value)
 const focusIndex = computed(() => Math.max(0, props.data?.mines.findIndex((m) => m.code === focus.value) ?? 0))
 const focusMine = computed(() => props.data?.mines.find((m) => m.code === focus.value) || null)
 
-// 截图用：?focus=矿名或编码 指定先看哪个矿；?still=1 不自动轮换
-const Q = new URLSearchParams(location.search)
+// 截图用：?focus=矿名或编码 指定先看哪个矿；?still=1 不自动轮换；?popover=all 一打开就钉住全集团的报警浮框，?popover=矿名 钉住这个矿的（从巡视卡打开的位置）
 const STILL = Q.has('still')
 watch(() => props.data, (d) => {
   if (!d || focus.value) return
   const want = Q.get('focus')
-  focus.value = (want && d.mines.find((m) => m.name === want || m.code === want)?.code) || d.mines[0].code
+  const pm = POP_Q && POP_Q !== 'all' && d.mines.find((m) => m.name === POP_Q || m.code === POP_Q)
+  focus.value = (pm && pm.code) || (want && d.mines.find((m) => m.name === want || m.code === want)?.code) || d.mines[0].code
+  if (POP_Q) pop.value = { src: pm ? 'patrol' : 'feed', code: pm ? pm.code : null, pinned: true, tab: 'all', at: null }
 }, { immediate: true })
 
 const wait = ref(PATROL_MS.other) // 这一轮要停多久（毫秒），巡视卡进度条用
@@ -191,6 +281,8 @@ function locate() {
   select(m.code)
 }
 // 3D 镜头推近：横幅在、而且抢了镜头（或点了定位查看）
+// 报警时刻的横幅在：右上打开的报警浮框往下让
+const bannerOn = computed(() => !!(am.moment.value && am.alarm.value))
 const cam = computed(() => {
   const m = am.moment.value
   return m && m.steal ? { key: m.key, code: m.code } : null
@@ -220,6 +312,10 @@ const cam = computed(() => {
 .is-3d .curtain.r { width: 520px; background: linear-gradient(270deg, rgba(3, 9, 22, 0.94) 0%, rgba(3, 9, 22, 0.9) 75%, rgba(3, 9, 22, 0) 100%); }
 
 .tip-layer { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+/* 报警浮框层（第九轮评审）：两翼、KPI、传感器板块是 3，顶栏 4，报警时刻 6 */
+.pop-layer { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+.apop-enter-active, .apop-leave-active { transition: opacity 0.15s ease-out; }
+.apop-enter-from, .apop-leave-to { opacity: 0; }
 /* 重点传感器在线：两翼之间（左翼右边 412、南海小框左边 1366）；第七轮评审后下移 16px，盖住海南岛底边、让出台湾，底边和南海小框底边对齐 */
 .sband { position: absolute; left: 432px; width: 916px; bottom: 44px; z-index: 3; }
 
@@ -236,6 +332,12 @@ const cam = computed(() => {
 }
 .wing.left { left: 36px; width: 376px; }
 .wing.right { right: 36px; width: 396px; }
+/* 实时报警这块锁高（第九轮评审）：报警 0 / 1 / 2 / 20 条时下面的名册都不上下跳 */
+.wing.right > section:first-child { height: 392px; flex: none; }
+/* 实时报警标题右边的计数：有进行中时能点 */
+.live-btn { padding: 0; font: inherit; color: inherit; background: none; border: none; cursor: default; }
+.live-btn.on { color: #ffb3bd; cursor: pointer; }
+.live-btn.on:hover { color: #ffe1e5; text-decoration: underline; text-underline-offset: 3px; }
 /* 左翼三块均匀排开（原来巡视卡贴底、上面空一大截） */
 .wing.left { justify-content: space-between; gap: 0; }
 /* 名册右上"自动巡视 7/11 · 点击暂停" */

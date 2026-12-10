@@ -389,7 +389,9 @@ function snapshot() {
 
   const onlineMines = mines.filter((m) => m.status !== 'offline')
   const events = state.events.filter((e) => e.start <= now)
-  const liveAlarms = live.sort((a, b) => b.start - a.start).map((e) => toAlarm(e, now))
+  // 进行中：离线的矿不算（和各矿 alarmNow、KPI 一个口径；第九轮评审），一条不截
+  const offlineCodes = new Set(mines.filter((m) => m.status === 'offline').map((m) => m.code))
+  const liveAlarms = live.filter((e) => !offlineCodes.has(e.mineCode)).sort((a, b) => b.start - a.start).map((e) => toAlarm(e, now))
   const ended = events
     .filter((e) => now >= e.start + e.dur * 1000)
     .sort((a, b) => b.start + b.dur * 1000 - (a.start + a.dur * 1000))
@@ -476,7 +478,7 @@ function snapshot() {
     regions,
     mines,
     sensorKinds,
-    alarms: [...liveAlarms, ...ended].slice(0, 40),
+    alarms: [...liveAlarms, ...ended], // 已结束的上面截了最近 40 条；进行中的全给（原来合在一起截 40 条，进行中多了会被截掉）
     trend24h,
     alarm30d: {
       byType: Object.entries(byType).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value),

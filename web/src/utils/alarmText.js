@@ -1,4 +1,4 @@
-// 报警的简短说法：实时报警（AlarmFeed）和地图悬停提示（MapTip）共用一套，两处写法一致
+// 报警的简短说法和进行中的取法：实时报警（AlarmFeed）、报警浮框（AlarmPopover）、地图悬停提示（MapTip）、巡视卡共用一套，几处写法一致
 import { isGasOver } from '../config/dict'
 import { parseTime } from './format'
 
@@ -19,3 +19,12 @@ export const valueText = (a) => (a.value == null ? '' : typeof a.value === 'numb
 const RANK = { alarm: 0, warn: 1, fault: 2 }
 const rank = (a) => (isGasOver(a) ? -1 : RANK[a.level] ?? 3)
 export const byUrgency = (a, b) => rank(a) - rank(b) || parseTime(b.start) - parseTime(a.start)
+
+// 进行中的报警、故障（第九轮评审）：标校不算；离线的矿不算（和各矿 alarmNow、KPI 一个口径）；给了矿编码就只要这个矿；按上面的排法排好。
+// 右上实时报警、报警浮框、地图悬停提示、巡视卡都用它，条数才对得上
+export function liveOf(alarms, mines, mineCode = null) {
+  const off = new Set((mines || []).filter((m) => m.status === 'offline').map((m) => m.code))
+  return (alarms || []).filter((a) => a.ongoing && a.level !== 'info' && !off.has(a.mineCode) && (!mineCode || a.mineCode === mineCode)).sort(byUrgency)
+}
+// 报警还是故障（预警算报警一边，排在报警后面）
+export const isFaultLevel = (a) => a.level === 'fault'

@@ -18,12 +18,13 @@
         <div class="sub"><span class="num">{{ fmt(kpi.sensorsOnline) }} / {{ fmt(kpi.sensors) }}</span> 个测点有数据</div>
       </div>
     </div>
-    <div class="k" :class="{ hot: kpi.alarmNow > 0 }">
+    <!-- 第九轮评审：有进行中的就能点——点整块列出全部进行中的报警和故障，点"另有故障 N 条"直接看故障 -->
+    <div class="k" :class="{ hot: kpi.alarmNow > 0, link: live }" :data-pop-trigger="live ? '' : null" :title="live ? '点击列出全部进行中的报警和故障' : null" @click="live && $emit('open-alarms', 'all')">
       <svg class="ico" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" class="ring" /><g transform="translate(4 4)"><path d="M12 5 L19.5 18.5 H4.5 Z M12 10 V13.6 M12 15.6 V16" /></g></svg>
       <div class="body">
         <div class="label">当前报警</div>
         <div class="v"><CountUp :value="kpi.alarmNow" :delay="roll(2)" /><small>条</small></div>
-        <div class="sub">另有故障 <span class="num">{{ kpi.faultNow }}</span> 条进行中</div>
+        <div class="sub" :class="{ link: kpi.faultNow > 0 }" @click.stop="kpi.faultNow > 0 ? $emit('open-alarms', 'fault') : live && $emit('open-alarms', 'all')">另有故障 <span class="num">{{ kpi.faultNow }}</span> 条进行中</div>
       </div>
     </div>
     <div class="k">
@@ -46,6 +47,8 @@ import CountUp from '../CountUp.vue'
 import { T } from '../../composables/useIntro'
 
 const props = defineProps({ kpi: { type: Object, required: true }, regions: { type: Array, default: () => [] } })
+defineEmits(['open-alarms'])
+const live = computed(() => props.kpi.alarmNow + props.kpi.faultNow > 0)
 // 入场（⑥）：第 i 项上浮出来后 0.1 秒开始滚（上浮的时间表在 LayoutA 的 CSS 里，同一个 T）
 const roll = (i) => T.kpi + i * T.kpiStep + 0.1
 const fmt = (n) => (n ?? 0).toLocaleString('en-US')
@@ -98,6 +101,11 @@ const diff = computed(() => {
 .k.hot .label { color: #ffb3bd; }
 .k.hot .ico { stroke: #ff8a99; filter: drop-shadow(0 0 4px rgba(255, 61, 87, 0.7)); }
 .k.hot .ico .ring { stroke: rgba(255, 77, 100, 0.5); }
+/* 能点的"当前报警"：悬停微微提亮 */
+.k.link { cursor: pointer; }
+.k.link:hover .v { filter: brightness(1.15); }
+.k.link:hover .label { text-decoration: underline; text-underline-offset: 4px; }
+.sub.link:hover { color: #ffc47e; }
 .k.off .v { color: #ffb066; text-shadow: 0 0 14px rgba(255, 154, 46, 0.35); }
 .k.off .v .of { color: #c9a37c; }
 .k.off .label { color: #ffcf9e; }

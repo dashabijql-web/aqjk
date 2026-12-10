@@ -6,7 +6,8 @@
     <div ref="el" class="chart" />
     <!-- decor（登录页当背景用）：不要标牌、图例，只留地图、飞线、光圈；南海诸岛小框一定要有（版图完整，第八轮评审），位置由登录页自己挪 -->
     <template v-if="!decor">
-      <MapTags :mines="mines" :alarms="alarms" :anchors="anchors" :point-hover="pointHover" :fx="fx" waves :ratio="GROUND[1] / GROUND[0]" @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" />
+      <MapTags :mines="mines" :alarms="alarms" :anchors="anchors" :point-hover="pointHover" :fx="fx" waves :ratio="GROUND[1] / GROUND[0]" :suppress-tip="suppressTip"
+        @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" @open-alarms="(e) => emit('open-alarms', e)" />
       <MapLegend />
     </template>
     <ScsInset />
@@ -35,10 +36,11 @@ const props = defineProps({
   cam: { type: Object, default: null }, // 3D 版报警推近用；2D 不动地图，用不到
   go: Boolean, // 3D 版入场用（开场推近从这一刻算起）；2D 的入场是 LayoutA 里的 CSS 动画，用不到
   decor: Boolean, // 登录页当背景用（2026-12-09）：只画地图、飞线、光圈，不要标牌、图例，也不接悬停
+  suppressTip: Boolean, // 钉住了报警浮框：地图悬停框不弹（第九轮评审）
   center: { type: Array, default: null }, // 地图中心（ECharts layoutCenter），默认 ['50%', '55%']；登录页左移给登录框让位（第八轮评审）
 })
 // ready：底图画完了（入场动画 ⑥ 以它为第 0 秒）
-const emit = defineEmits(['select', 'hover', 'ready'])
+const emit = defineEmits(['select', 'hover', 'ready', 'open-alarms'])
 const el = ref(null)
 const baseEl = ref(null)
 const flowEl = ref(null)

@@ -3,18 +3,23 @@
        挂到 LayoutA 的 #map-tip-layer 上：地图整层在暗幕下面，提示框要压在暗幕上面、两翼下面，不然靠两边的矿提示框会被压暗 -->
   <Teleport defer to="#map-tip-layer">
     <Transition :name="instant ? 'none' : 'tip'">
-      <div v-if="mine && at" ref="box" class="tip" :class="[mine.status, { lite: LITE }]" :style="pos">
+      <!-- 第九轮评审：鼠标能移进来（朝点位那边有 24px 看不见的过渡区），点一下 = 切到这个矿，有进行中的再打开这个矿的报警浮框 -->
+      <div v-if="mine && at" ref="box" class="tip" :class="[mine.status, { lite: LITE, up: place.up }]" :style="place.style" data-pop-trigger
+        @mouseenter="$emit('enter')" @mouseleave="$emit('leave')" @click="$emit('pick', live.length > 0)">
         <div class="r1"><span class="fn">{{ mine.fullName || mine.name }}</span><span class="st">{{ STATUS[mine.status].name }}</span></div>
         <div class="r2">测点有数据 <b class="num">{{ mine.sensorsOnline }}</b><span class="num">/{{ mine.sensors }}</span>（{{ pct }}%）</div>
-        <!-- 有进行中的报警、故障：写最要紧的一条（排法和实时报警一样）；没有就写今天的次数 -->
-        <div v-if="first" class="r3 hot" :class="first.level">
-          <span class="w">{{ what(first) }}</span>
-          <b v-if="typeof first.value === 'number'" class="num v">{{ valueText(first) }}</b>
-          <em>{{ first.address }}</em>
-          <span v-if="live.length > 1" class="more">等 {{ live.length }} 条</span>
-        </div>
+        <!-- 有进行中的报警、故障：直接列出前 3 条（排法和实时报警一样），多的写还有几条；没有就写今天的次数 -->
+        <template v-if="live.length">
+          <div v-for="a in live.slice(0, 3)" :key="a.id" class="r3 hot" :class="a.level">
+            <span class="w">{{ what(a) }}</span>
+            <b v-if="typeof a.value === 'number'" class="num v">{{ valueText(a) }}</b>
+            <em>{{ a.address }}</em>
+            <span class="du num">{{ duration(liveSeconds(a)) }}</span>
+          </div>
+          <div v-if="live.length > 3" class="more">另有 {{ live.length - 3 }} 条进行中</div>
+        </template>
         <div v-else class="r3">今日报警 <b class="num">{{ mine.alarmToday }}</b> 次 · 故障 <b class="num">{{ mine.faultToday ?? 0 }}</b> 次</div>
-        <div class="r4">最后上传 {{ ago(mine.lastTime, now) }} · 点击查看</div>
+        <div class="r4"><span>最后上传 {{ ago(mine.lastTime, now) }}</span><span class="act" :class="{ hot: live.length, fault: live.length && live.every((a) => a.level === 'fault') }">{{ actText }}</span></div>
       </div>
     </Transition>
   </Teleport>
@@ -24,8 +29,8 @@
 import { ref, computed, onUpdated } from 'vue'
 import { STATUS } from '../../config/dict'
 import { useNow } from '../../composables/useNow'
-import { ago } from '../../utils/format'
-import { what, valueText, byUrgency } from '../../utils/alarmText'
+import { ago, duration, parseTime } from '../../utils/format'
+import { what, valueText, liveOf } from '../../utils/alarmText'
 import { LITE } from '../../config/lite'
 
 const props = defineProps({
@@ -36,24 +41,30 @@ const props = defineProps({
   instant: Boolean, // 不要淡入（截图参数 ?tip= 用：无头 Chrome 里过渡动画停在开头，截出来是半透明的）
   left: Boolean, // 标牌在点位左边：提示框往左伸，缩在自己标牌底下，少盖邻矿（新安左边是空的，右边挨着郭家河）
 })
+defineEmits(['enter', 'leave', 'pick'])
 const now = useNow()
 const box = ref(null)
 const h = ref(96) // 提示框高度，弹出后现量（翻面要用）
 onUpdated(() => { if (box.value && box.value.offsetHeight) h.value = box.value.offsetHeight })
 
-const W = 240
-// 提示框只在两翼之间（左翼右边 412、右翼左边 1488，各让 18 像素），上面让开顶栏和大数字，下面留 32 像素
-const BOX = { x0: 430, x1: 1470, y0: 200, y1: 1048 }
+const W = 296 // 第九轮评审：原来 240，要列 3 条警情
+// 提示框只在两翼之间（左翼右边 412、右翼左边 1488，各让 18 像素），上面让开顶栏和大数字，
+// 下面到 896：传感器板块顶边 906（原来到 1048，提示框会钻到板块底下）
+const BOX = { x0: 430, x1: 1470, y0: 200, y1: 896 }
 
-// 先放点位下方，放不下翻到上方，再沿横向挤回框内（Floating UI 的 flip + shift）。
+// 先放点位下方，放不下翻到上方（up：过渡区改到下边），再沿横向挤回框内（Floating UI 的 flip + shift）。
 // 默认往右伸、左边的状态条大致对着点位；标牌在左边的往左伸
-const pos = computed(() => {
+const place = computed(() => {
   const [x, y] = props.at
   let top = y + props.gap
-  if (top + h.value > BOX.y1) top = y - 20 - h.value
+  let up = false
+  if (top + h.value > BOX.y1) {
+    top = y - 20 - h.value
+    up = true
+  }
   top = Math.min(BOX.y1 - h.value, Math.max(BOX.y0, top))
   const left = Math.min(BOX.x1 - W, Math.max(BOX.x0, props.left ? x + 28 - W : x - 28))
-  return { left: left + 'px', top: top + 'px', width: W + 'px' }
+  return { up, style: { left: left + 'px', top: top + 'px', width: W + 'px' } }
 })
 
 const pct = computed(() => {
@@ -61,12 +72,10 @@ const pct = computed(() => {
   return m && m.sensors ? ((m.sensorsOnline / m.sensors) * 100).toFixed(1) : '—'
 })
 // 该矿进行中的报警、故障（标校不算）；离线的矿不写进行中（和地图、名册一样按离线算）
-const live = computed(() => {
-  const m = props.mine
-  if (!m || m.status === 'offline') return []
-  return props.alarms.filter((a) => a.ongoing && a.mineCode === m.code && a.level !== 'info').sort(byUrgency)
-})
-const first = computed(() => live.value[0] || null)
+const live = computed(() => (props.mine ? liveOf(props.alarms, [props.mine], props.mine.code) : []))
+const liveSeconds = (a) => Math.max(0, Math.round((now.value - parseTime(a.start)) / 1000))
+// 底行右边写点了会怎样（原来写"点击查看"，其实只是左下巡视卡换矿，看不出来）
+const actText = computed(() => (!live.value.length ? '切至巡视卡 ›' : live.value.length > 3 ? `全部 ${live.value.length} 条 ›` : '完整明细 ›'))
 </script>
 
 <style scoped>
@@ -82,13 +91,17 @@ const first = computed(() => live.value[0] || null)
   border-radius: 2px;
   box-shadow: 0 6px 18px rgba(0, 4, 12, 0.55);
   backdrop-filter: blur(8px);
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: pointer;
   font-size: 13px;
   line-height: 19px;
   color: #b4c9de;
   white-space: nowrap;
 }
 .tip.lite { backdrop-filter: none; }
+/* 朝点位那边 24px 看不见的过渡区：从矿点、标牌挪进来，中间那段不算离开 */
+.tip::before { content: ''; position: absolute; left: 0; right: 0; top: -24px; height: 24px; }
+.tip.up::before { top: auto; bottom: -24px; }
 .tip.alarm { --c: #ff3d57; }
 .tip.fault { --c: #ff9a2e; }
 .tip.offline { --c: #78889f; }
@@ -105,8 +118,13 @@ const first = computed(() => live.value[0] || null)
 .r3.hot.fault .w { color: #ffc47e; }
 .r3.hot .v { color: #ff8091; }
 .r3 em { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-style: normal; color: #7f9cbd; }
-.r3 .more { color: #8fa8c4; }
-.r4 { color: #7f9cbd; }
+.r3 .du { flex: none; font-size: 13px; font-weight: 500; color: #a9bdd2; }
+.more { font-size: 12px; line-height: 18px; color: #8fa8c4; }
+.r4 { display: flex; justify-content: space-between; gap: 8px; margin-top: 2px; color: #7f9cbd; }
+.r4 .act { color: #8fb0d2; }
+.r4 .act.hot { color: #ff8091; }
+.r4 .act.fault { color: #ffb066; }
+.tip:hover .r4 .act { color: #dff8ff; }
 .tip.offline .r4 { color: #aab6c8; }
 
 .tip-enter-active, .tip-leave-active { transition: opacity 0.15s ease-out, transform 0.15s ease-out; }

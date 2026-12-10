@@ -17,7 +17,7 @@
         <span class="num" :class="{ over: over(m.ch4At), zero: !m.ch4At?.value }">{{ m.ch4At ? m.ch4At.value.toFixed(2) : '—' }}</span>
         <span class="num" :class="{ over: over(m.coAt), zero: !m.coAt?.value }">{{ m.coAt ? m.coAt.value : '—' }}</span>
         <span class="num today" :class="{ zero: !m.alarmToday }">{{ m.alarmToday }}</span>
-        <span class="st">{{ stText(m) }}</span>
+        <span class="st">{{ stText(m) }}<em v-if="m.status === 'alarm' && m.faultNow" class="fc" :title="`另有 ${m.faultNow} 条故障进行中`">故{{ m.faultNow }}</em></span>
       </div>
     </template>
   </div>
@@ -75,7 +75,8 @@ function stText(m) {
 .roster { display: flex; flex-direction: column; }
 .head, .row {
   display: grid;
-  grid-template-columns: 1fr 68px 68px 76px 70px;
+  /* 状态列放宽（第九轮评审）：报警的矿同时有故障时写"报警 2 故1"；总宽不变，矿名列不受影响 */
+  grid-template-columns: 1fr 62px 62px 66px 92px;
   align-items: center;
   text-align: right;
 }
@@ -104,6 +105,8 @@ function stText(m) {
 .num.over { color: #ff6b7f; font-weight: 700; }
 .st { font-size: 14px; color: #56718f; }
 .alarm .st { color: #ff6b7f; }
+.st { white-space: nowrap; }
+.st .fc { margin-left: 4px; padding: 0 4px; font-style: normal; font-size: 12px; line-height: 16px; color: #ffb066; border: 1px solid rgba(255, 154, 46, 0.45); border-radius: 2px; vertical-align: 1px; }
 .fault .st { color: #ffa24a; }
 .offline .st, .offline .name { color: #7d8ba0; }
 /* 报警时刻（④）：这一行底色泛红两次（0.8 秒一次） */
