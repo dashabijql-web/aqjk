@@ -12,6 +12,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.core.annotation.Order;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -51,7 +52,9 @@ public class OracleDbs implements DisposableBean {
         this.minesByDb = Collections.unmodifiableMap(byDb);
     }
 
+    /** 排在采集器（screen.ScreenCache，@Order(10)）前面：先把查表名单放进各库的采集线程。 */
     @EventListener(ApplicationReadyEvent.class)
+    @Order(0)
     public void start() {
         dbs.values().forEach(db -> db.refreshTablesAsync("启动"));
     }

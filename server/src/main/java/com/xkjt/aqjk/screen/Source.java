@@ -1,0 +1,41 @@
+package com.xkjt.aqjk.screen;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+
+import com.xkjt.aqjk.screen.Rows.Alarm;
+import com.xkjt.aqjk.screen.Rows.Sensor;
+import com.xkjt.aqjk.screen.Rows.Stat;
+
+/**
+ * 一个库的取数（正式是 {@link OracleSource}，测试用假的）。出错一律抛 {@link com.xkjt.aqjk.oracle.DbException}。
+ * 时间都按库的时钟（sysdate），不按本机时钟：解析程序写的 UPDATETIME 也是库那边的时间。
+ */
+interface Source {
+
+    /**
+     * 实时一轮：库的时钟、各矿最后上传、实时表，和报警增量。<b>放在同一个只读事务里</b>：Oracle 的只读事务里几条查询看到的是同一时刻的库，
+     * 实时表的报警状态和报警表对得上。
+     *
+     * @param now          sysdate（先取它，增量的下一次起点按它算）
+     * @param lastUpload   矿编码 → MINE_INFO.LAST_TIME_SERVER
+     * @param sensors      这个库里展示的矿的有效测点
+     * @param alarmChanges UPDATETIME ≥ alarmSince 的报警行；没要增量（alarmSince 是 null）、或报警表出错时是 null
+     * @param alarmError   报警表出错的原因（今年的报警表看不到）；实时表照样能用
+     */
+    record Realtime(LocalDateTime now, Map<String, LocalDateTime> lastUpload, List<Sensor> sensors, List<Alarm> alarmChanges,
+            String alarmError) {}
+
+    /** 报警全量：now 是查之前的 sysdate（之后改的由下一次增量补上），rows 是 windowStart 以来开始的和所有没结束的。 */
+    record AlarmLoad(LocalDateTime now, List<Alarm> rows) {}
+
+    /** @param alarmSince 报警增量从哪个 UPDATETIME 开始；null = 这次不取增量 */
+    Realtime realtime(LocalDateTime alarmSince);
+
+    /** @param windowStart 内存里留多少天的报警（没结束的不管多久都要） */
+    AlarmLoad alarmsFull(LocalDateTime windowStart);
+
+    /** 5 分钟统计里开始时间在 [from, to) 的行（这个库里展示的矿的全部模拟量测点，调用方自己挑甲烷、CO）。 */
+    List<Stat> stats(LocalDateTime from, LocalDateTime to);
+}

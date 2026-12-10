@@ -49,6 +49,13 @@ public record AqjkProperties(
      * @param pipeExcludeWords    安装位置带这些词的不算环境测点
      * @param localFan            哪些设备开停算局部通风机
      * @param onlineWindowMinutes 多久没数据算不在线
+     * @param o2Types             传感器在线板块"氧气"的类型
+     * @param tempTypes           "温度"的类型（环境温度）
+     * @param tempExcludeWords    温度里安装位置带这些词的不算（量的是设备，不是巷道环境）
+     * @param localFanTypes       "局部通风机"的类型（另有 1004 里按安装位置归进来的，见 localFan）
+     * @param mainFanTypes        "主通风机"的类型
+     * @param onoffExcludeWords   设备开停（localFan.sensorType 里不算局扇的）安装位置带这些词的不算（馈电、风筒、调试）
+     * @param mineOfflineMinutes  矿多久没上传文件（MINE_INFO.LAST_TIME_SERVER）算离线
      */
     public record Rules(
             List<String> methaneTypes,
@@ -56,7 +63,14 @@ public record AqjkProperties(
             List<String> coTypes,
             List<String> pipeExcludeWords,
             LocalFan localFan,
-            @DefaultValue("30") int onlineWindowMinutes) {}
+            @DefaultValue("30") int onlineWindowMinutes,
+            @DefaultValue("0012") List<String> o2Types,
+            @DefaultValue("0003") List<String> tempTypes,
+            @DefaultValue List<String> tempExcludeWords,
+            @DefaultValue("1001") List<String> localFanTypes,
+            @DefaultValue("1010") List<String> mainFanTypes,
+            @DefaultValue List<String> onoffExcludeWords,
+            @DefaultValue("10") int mineOfflineMinutes) {}
 
     /** 设备开停里，安装位置带 includeWords 之一、又不带 excludeWords 的，算局部通风机。 */
     public record LocalFan(String sensorType, List<String> includeWords, @DefaultValue List<String> excludeWords) {}

@@ -1,0 +1,109 @@
+package com.xkjt.aqjk.screen;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+
+import com.xkjt.aqjk.config.AqjkProperties;
+import com.xkjt.aqjk.config.AqjkProperties.Db;
+import com.xkjt.aqjk.config.AqjkProperties.Mine;
+import com.xkjt.aqjk.config.DbSettings;
+import com.xkjt.aqjk.config.DbSettings.Conn;
+import com.xkjt.aqjk.oracle.DbTime;
+import com.xkjt.aqjk.oracle.OracleDb;
+import com.xkjt.aqjk.oracle.OracleProperties;
+import com.xkjt.aqjk.screen.AlarmTally.Day;
+import com.xkjt.aqjk.screen.MineFacts.LiveAlarm;
+
+/**
+ * 连三个真库跑一遍采集（只读，用新平台的只读账号 AQJK_READ），把每个矿算出来的数打出来，好和另外手写的核对 SQL 对。平时不跑；Mac 上手动：
+ * {@code cd server && mvn -q test -Dtest=ScreenLiveTest -Daqjk.live=true}
+ */
+@EnabledIfSystemProperty(named = "aqjk.live", matches = "true")
+class ScreenLiveTest {
+
+    /** 和 application.yml 的 aqjk.mines 一样。 */
+    static final List<Mine> MINES = List.of(
+            new Mine("652201028630", "哈密能源", "xj", "xj"), new Mine("652923021494", "天山俄矿", "xj", "xj"),
+            new Mine("652923021507", "夏阔坦", "xj", "xj"), new Mine("654226009814", "赛尔六矿", "xj", "xj"),
+            new Mine("654226019550", "红山能源", "xj", "xj"), new Mine("610301006605", "郭家河", "sg", "sg"),
+            new Mine("620823009201", "新安", "sg", "sg"), new Mine("620823009202", "百贯沟", "sg", "sg"),
+            new Mine("620823009203", "张双楼", "xz", "sg"), new Mine("110201801000", "森泰", "tg", "tg"),
+            new Mine("141026014453", "玉华", "tg", "tg"));
+
+    @Test
+    void collectAllThree() throws Exception {
+        var props = new AqjkProperties("../../../项目交接-服务器及源码信息.md", Map.of(
+                "xj", new Db("新疆库", null, null, null, "新疆联网（新疆库，aqjk 只读）", "XJLW"),
+                "sg", new Db("陕甘库", null, null, null, "新疆联网（陕甘库，aqjk 只读）", "XKJT"),
+                "tg", new Db("托管库", null, null, null, "托管矿井（aqjk 只读）", "MKTG")), MINES, Fx.rawRules());
+        SensorRules rules = new SensorRules(props.rules());
+        CollectProperties cp = CollectProperties.defaults();
+        for (Conn c : new DbSettings(props).all().values()) {
+            List<Mine> mines = MINES.stream().filter(m -> m.db().equals(c.key())).toList();
+            try (OracleDb db = new OracleDb(c, OracleProperties.defaults())) {
+                db.refreshTablesAsync("测试");
+                for (int i = 0; i < 100 && !db.tables().loaded(); i++) Thread.sleep(100);
+                assertTrue(db.tables().loaded(), db.name() + " 表名单没载入");
+                AtomicReference<DbSnapshot> ref = new AtomicReference<>();
+                DbCollector col = new DbCollector(c.key(), c.name(), mines, new OracleSource(db, mines, cp.alarmWindowDays(),
+                        rules.gasTypes(mines.stream().map(Mine::code).toList())), rules, cp,
+                        Clock.systemDefaultZone(), Runnable::run, ref::set);
+                long t0 = System.nanoTime();
+                col.realtimeCycle(); // 第一轮：全量 + 实时
+                long t1 = System.nanoTime();
+                col.realtimeCycle(); // 第二轮：实时 + 增量
+                long t2 = System.nanoTime();
+                col.statsCycle(); // 补 24 小时统计
+                long t3 = System.nanoTime();
+                col.statsCycle(); // 之后每 5 分钟那种
+                long t4 = System.nanoTime();
+                col.reconcile();
+                long t5 = System.nanoTime();
+                DbSnapshot s = ref.get();
+                System.out.printf("%n===== %s 库时钟 %s｜全量+实时 %d ms｜实时+增量 %d ms｜补统计 %d ms｜统计回看 %d ms｜对账 %d ms%n", s.name(),
+                        DbTime.fmt(s.now()), ms(t0, t1), ms(t1, t2), ms(t2, t3), ms(t3, t4), ms(t4, t5));
+                System.out.printf("实时 %s｜报警 %s｜统计 %s%n", s.realtime(), s.alarms(), s.stats());
+                assertTrue(s.realtime().loaded() && s.alarms().loaded() && s.stats().loaded(), s.name() + " 有一类没载入");
+                print(s);
+            }
+        }
+    }
+
+    private static long ms(long a, long b) {
+        return (b - a) / 1_000_000;
+    }
+
+    private static void print(DbSnapshot s) {
+        LocalDateTime now = s.now();
+        for (MineFacts m : s.mines().values()) {
+            Day d = AlarmTally.day(m.events(), now);
+            System.out.printf("-- %s %s 最后上传 %s%s｜测点 %d/%d｜分站 %d｜%s%n", m.name(), m.code(),
+                    m.lastUpload() == null ? "无" : DbTime.fmt(m.lastUpload()), m.offline() ? "（离线）" : "", m.sensorsOnline(), m.sensors(),
+                    m.stations(), m.kinds().stream().map(k -> k.kind().label + " " + k.online() + "/" + k.total())
+                            .collect(Collectors.joining("、")));
+            System.out.printf("   甲烷最高 %s｜CO 最高 %s%n", m.ch4At(), m.coAt());
+            System.out.printf("   今日报警 %d（昨日同时 %d）故障 %d（昨日同时 %d）｜近 24 小时 CO 超限 %d｜快照里报警 %d 条%n", d.alarmToday(),
+                    d.alarmYesterday(), d.faultToday(), d.faultYesterday(), AlarmTally.gasOver(m.events(), SensorKind.CO, now, 24),
+                    m.events().size());
+            for (LiveAlarm a : m.ongoing())
+                System.out.printf("   进行中 %s %s %s 开始 %s 读数 %s/%s%n", a.event().type(), a.event().sensor(), a.event().address(),
+                        DbTime.fmt(a.event().start()), a.value(), a.other());
+            System.out.printf("   甲烷曲线 %s%n   CO 曲线   %s%n", m.ch4Trend(), m.coTrend());
+        }
+        List<MineFacts> all = new ArrayList<>(s.mines().values());
+        List<AlarmEvent> ev = all.stream().flatMap(m -> m.events().stream()).toList();
+        System.out.printf("全库近 24 小时逐小时（报警/故障/标校｜前一天报警/故障）：%s%n", AlarmTally.hourly(ev, now, 24).stream()
+                .map(h -> h.start().getHour() + "时 " + h.alarm() + "/" + h.fault() + "/" + h.info() + "｜" + h.alarmPrev() + "/" + h.faultPrev())
+                .collect(Collectors.joining("，")));
+    }
+}

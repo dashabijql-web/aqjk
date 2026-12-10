@@ -89,6 +89,19 @@ aqjk:
       exclude-words: [压风机]
     # 测点多久没数据算不在线（郭家河分批上传，有的晚到 10～18 分钟，所以用 30 分钟）
     online-window-minutes: 30
+    # 传感器在线板块的另外几类（12-09 查三个库的安装位置定的，见改版计划"新加一个小板块"）
+    o2-types: ["0012"]
+    temp-types: ["0003"]
+    temp-exclude-words: [电机]            # 张双楼"电机温度"量的是电机
+    local-fan-types: ["1001"]
+    main-fan-types: ["1010"]
+    onoff-exclude-words: [馈电, 风筒, 调试]  # 赛尔六矿的馈电、森泰的风筒、天山俄矿的"调试"不属于 7 类
+    # 矿多久没上传文件算离线（MINE_INFO.LAST_TIME_SERVER，服务器收到文件的时间）
+    mine-offline-minutes: 10
+
+  # 采集和内存缓存（A3）。默认值见 screen/CollectProperties.java，一般不用写
+  collect:
+    enabled: true
 
   # 三个 Oracle 库的取数（A2）：只读、限时、限流。默认值见 oracle/OracleProperties.java（改版计划 A2 定的），一般不用写。
   # 例：某个库慢，要把实时表的限时放宽到 5 秒，就在 config/application.yml 里写 aqjk.oracle.realtime-timeout: 5s

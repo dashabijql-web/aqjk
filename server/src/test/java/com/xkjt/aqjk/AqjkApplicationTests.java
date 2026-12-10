@@ -85,6 +85,13 @@ class AqjkApplicationTests {
         assertThat(r.localFan().includeWords()).contains("局部通风", "局扇", "主扇", "备扇", "主风机", "备风机");
         assertThat(r.localFan().excludeWords()).containsExactly("压风机");
         assertThat(r.onlineWindowMinutes()).isEqualTo(30);
+        assertThat(r.o2Types()).containsExactly("0012");
+        assertThat(r.tempTypes()).containsExactly("0003");
+        assertThat(r.tempExcludeWords()).containsExactly("电机");
+        assertThat(r.localFanTypes()).containsExactly("1001");
+        assertThat(r.mainFanTypes()).containsExactly("1010");
+        assertThat(r.onoffExcludeWords()).containsExactly("馈电", "风筒", "调试");
+        assertThat(r.mineOfflineMinutes()).isEqualTo(10);
         assertThat(props.mines()).hasSize(11)
                 .anySatisfy(m -> {
                     assertThat(m.name()).isEqualTo("张双楼");
