@@ -27,16 +27,22 @@ import com.xkjt.aqjk.screen.Rows.Stat;
  * 所以下面的状态不加锁；对外只发不可变的 {@link DbSnapshot}。
  *
  * <ul>
- * <li>实时一轮（每 10 秒）：库的时钟、各矿最后上传、实时表、报警增量（UPDATETIME ≥ 上次的库时钟 − 30 分钟，按 ID 合并），同一个只读事务</li>
- * <li>报警全量（启动、每 30 分钟对账、增量连不上之后）：近 35 天开始的 + 所有没结束的，整个换掉</li>
- * <li>5 分钟统计（每 5 分钟）：启动时一段一段补齐 24 小时，之后每次回看 60 分钟</li>
+ * <li>实时一轮（每 10 秒）：库的时钟、各矿最后上传、实时表、报警增量（UPDATETIME ≥ 上次的库时钟 − 30 分钟，按 ID 合并），同一个只读事务；
+ *     报警增量单独限时、单独出错（第十一轮 #1）</li>
+ * <li>报警全量（启动、每 30 分钟对账、增量起点落后 2 小时以上时）：近 35 天开始的 + 所有没结束的，整个换掉</li>
+ * <li>5 分钟统计（每 5 分钟）：启动时一小时一段补齐 24 小时（失败了下次从断点接着补），之后每次回看 60 分钟</li>
  * </ul>
- * 哪一步出错只记那一类数据的错，别的照常；快照里保留上一次成功的数（A5 按各类"最后成功时间"标滞后，不当成 0）。
+ * 哪一步出错只记那一类数据的错，别的照常；快照里保留上一次成功的数，数据时刻停在最后一次实时成功时库的时钟
+ * （第十一轮 #21：库连不上不改写成"矿离线"，A5 按各类"最后成功时间"标滞后、中断）。
  */
 final class DbCollector {
 
     private static final Logger log = LoggerFactory.getLogger(DbCollector.class);
     private static final Duration FULL_RETRY = Duration.ofMinutes(1);
+    /** 增量起点落后这么多（库断了很久才连上）就不再增量、改做一次全量 */
+    private static final Duration INCREMENT_MAX_GAP = Duration.ofHours(2);
+    /** 矿的时钟和库差这么多就记一条日志（每矿最多一小时一条） */
+    private static final Duration SKEW_WARN = Duration.ofMinutes(2);
 
     private final String db;
     private final String name;
@@ -55,12 +61,19 @@ final class DbCollector {
     private final StatBook stats = new StatBook();
     private List<Sensor> sensors;
     private Map<String, LocalDateTime> lastUpload;
-    /** 库的时钟比本机快多少（最近一次实时一轮量的）；库连不上时"现在"照样往前走 */
+    /** 最后一次实时成功时库的时钟（快照的数据时刻）；库连不上时停在这里 */
+    private LocalDateTime dataNow;
+    /** 库的时钟比本机快多少（最近一次实时成功时量的）；估"库那边现在几点"用 */
     private Duration dbOffset;
+    /** 每个矿：上次看到的最后上传、测点最新时间，和按库时钟最后一次看到它们往前走的时刻（#14：不拿矿的时钟和"现在"比） */
+    private final Map<String, LocalDateTime> prevUpload = new HashMap<>(), prevValue = new HashMap<>(), lastSeen = new HashMap<>();
+    private final Map<String, Instant> skewLogged = new HashMap<>();
     private Instant lastFullTry = Instant.EPOCH;
     private LocalDateTime alarmSince;
-    private Part pReal = Part.NEVER, pAlarm = Part.NEVER, pStats = Part.NEVER;
-    private boolean backfilling;
+    private Part pReal = Part.NEVER, pAlarm = Part.NEVER, pReconcile = Part.NEVER, pStats = Part.NEVER;
+    /** 补统计：下一段从哪开始（null = 没在补）；一直补到"现在 + 5 分钟" */
+    private LocalDateTime backfillAt;
+    private boolean backfillRunning;
     private long version;
 
     DbCollector(String db, String name, List<Mine> mines, Source src, SensorRules rules, CollectProperties p, Clock clock,
@@ -85,19 +98,24 @@ final class DbCollector {
     // ================= 实时一轮 =================
 
     void realtimeCycle() {
-        // 全量还没载入成功过：最多每分钟试一次（整表扫，库有毛病时别每 10 秒扫一遍）
-        if (!alarms.loaded() && Duration.between(lastFullTry, clock.instant()).compareTo(FULL_RETRY) >= 0) loadAlarms("首次");
+        // 全量还没载入成功过，或者库断了很久、增量起点落后太多（#1：范围太大不再增量）：做一次全量。
+        // 最多每分钟试一次（整表扫，库有毛病时别每 10 秒扫一遍）；还没轮到时这一轮只取实时、不取增量
+        boolean canFull = Duration.between(lastFullTry, clock.instant()).compareTo(FULL_RETRY) >= 0;
+        if (!alarms.loaded() && canFull) loadAlarms("首次");
+        else if (incrementTooOld() && canFull) loadAlarms("增量落后");
         Instant t = clock.instant();
-        boolean wantAlarms = alarms.loaded();
+        boolean wantAlarms = alarms.loaded() && !incrementTooOld();
         long t0 = System.nanoTime();
         try {
             Source.Realtime r = src.realtime(wantAlarms ? alarmSince : null);
             if (log.isDebugEnabled())
                 log.debug("{} 实时一轮：测点 {}，报警增量 {} 行，{} 毫秒", name, r.sensors().size(),
                         r.alarmChanges() == null ? "-" : r.alarmChanges().size(), (System.nanoTime() - t0) / 1_000_000);
+            dataNow = r.now();
             dbOffset = Duration.between(localNow(), r.now());
             sensors = r.sensors();
             lastUpload = r.lastUpload();
+            track(r.now(), r.lastUpload(), r.sensors());
             pReal = pReal.ok(t);
             if (r.alarmChanges() != null) {
                 alarms.merge(r.alarmChanges());
@@ -106,14 +124,62 @@ final class DbCollector {
                 pAlarm = pAlarm.ok(t);
             } else if (r.alarmError() != null) {
                 pAlarm = pAlarm.fail(t, r.alarmError());
-                log.warn("{} 报警增量：{}", name, r.alarmError());
+                log.warn("{} 报警增量失败（实时照常）：{}", name, r.alarmError().getMessage());
             }
         } catch (DbException e) {
-            pReal = pReal.fail(t, e.getMessage());
-            if (wantAlarms) pAlarm = pAlarm.fail(t, e.getMessage()); // 增量和实时在同一个事务里，一起没取到
+            pReal = pReal.fail(t, e);
+            if (wantAlarms) pAlarm = pAlarm.fail(t, e); // 增量和实时在同一个事务里，一起没取到
             log.warn("{} 实时一轮失败：{}", name, e.getMessage());
         }
         rebuild();
+    }
+
+    private boolean incrementTooOld() {
+        return alarms.loaded() && alarmSince != null && alarmSince.isBefore(estimatedDbNow().minus(INCREMENT_MAX_GAP));
+    }
+
+    /**
+     * 每个矿"最后一次看到它有新数据"（按库的时钟）：最后上传或测点最新时间比上一轮往前走了，就记成这一轮库的时钟（#14）。
+     * 第一次看到时没得比，记成矿自己的时间（不晚于库的时钟）——矿的时钟慢时一开始可能显示落后，下一次上传就纠正过来。
+     */
+    private void track(LocalDateTime now, Map<String, LocalDateTime> uploads, List<Sensor> list) {
+        Map<String, LocalDateTime> maxValue = new HashMap<>();
+        for (Sensor s : list)
+            if (s.valueTime() != null) maxValue.merge(s.mine(), s.valueTime(), (a, b) -> b.isAfter(a) ? b : a);
+        for (Mine m : mines) {
+            String c = m.code();
+            LocalDateTime up = uploads.get(c), val = maxValue.get(c);
+            LocalDateTime pu = prevUpload.get(c), pv = prevValue.get(c);
+            boolean moved = (up != null && pu != null && up.isAfter(pu)) || (val != null && pv != null && val.isAfter(pv));
+            if (moved) lastSeen.put(c, now);
+            else if (!lastSeen.containsKey(c)) {
+                LocalDateTime own = later(up, val);
+                if (own != null) lastSeen.put(c, own.isAfter(now) ? now : own);
+            }
+            if (up != null) prevUpload.put(c, up);
+            if (val != null) prevValue.put(c, val);
+            logSkew(m, now, up, moved);
+        }
+    }
+
+    /** 矿的时钟比库快 2 分钟以上，或刚上传过却落后 2 分钟以上：记一条（矿上时钟不准，判断离线、归天归小时都会受影响）。 */
+    private void logSkew(Mine m, LocalDateTime now, LocalDateTime up, boolean moved) {
+        if (up == null) return;
+        Duration lag = Duration.between(up, now);
+        boolean ahead = lag.isNegative() && lag.abs().compareTo(SKEW_WARN) > 0;
+        boolean behind = moved && lag.compareTo(SKEW_WARN) > 0;
+        if (!ahead && !behind) return;
+        Instant t = clock.instant(), last = skewLogged.get(m.code());
+        if (last != null && Duration.between(last, t).compareTo(Duration.ofHours(1)) < 0) return;
+        skewLogged.put(m.code(), t);
+        log.warn("{} {} 的时钟和库差 {} 秒（最后上传 {}，库 {}），请矿上校时", name, m.name(), -lag.toSeconds(), DbTime.fmt(up),
+                DbTime.fmt(now));
+    }
+
+    private static LocalDateTime later(LocalDateTime a, LocalDateTime b) {
+        if (a == null) return b;
+        if (b == null) return a;
+        return b.isAfter(a) ? b : a;
     }
 
     // ================= 报警全量 =================
@@ -133,9 +199,11 @@ final class DbCollector {
             alarms.replaceAll(l.rows());
             alarmSince = l.now().minus(p.alarmLookback());
             pAlarm = pAlarm.ok(t);
+            pReconcile = pReconcile.ok(t);
             log.info("{} 报警全量（{}）：{} 行，{} 毫秒", name, why, l.rows().size(), (System.nanoTime() - t0) / 1_000_000);
         } catch (DbException e) {
-            pAlarm = pAlarm.fail(t, e.getMessage());
+            pAlarm = pAlarm.fail(t, e);
+            pReconcile = pReconcile.fail(t, e);
             log.warn("{} 报警全量（{}）失败：{}", name, why, e.getMessage());
         }
     }
@@ -143,13 +211,14 @@ final class DbCollector {
     // ================= 5 分钟统计 =================
 
     void statsCycle() {
-        if (backfilling) return;
-        LocalDateTime now = now();
+        if (backfillRunning) return;
+        LocalDateTime now = estimatedDbNow();
         if (!stats.loaded()) {
-            // 补齐曲线要的这么多小时：从最早那个整点往前多取 10 分钟（有的矿 5 分钟段不从整点开始）
+            // 补齐曲线要的这么多小时：从最早那个整点往前多取 10 分钟（有的矿 5 分钟段不从整点开始）；上次没补完就从断点接着补（#24）
             LocalDateTime from = now.truncatedTo(ChronoUnit.HOURS).minusHours(p.trendHours() - 1).minusMinutes(10);
-            backfilling = true;
-            backfill(from, now.plusMinutes(5));
+            if (backfillAt == null || backfillAt.isBefore(from)) backfillAt = from;
+            backfillRunning = true;
+            backfill();
             return;
         }
         Instant t = clock.instant();
@@ -159,45 +228,48 @@ final class DbCollector {
             stats.prune(trendStart(now).minusMinutes(10));
             pStats = pStats.ok(t);
         } catch (DbException e) {
-            pStats = pStats.fail(t, e.getMessage());
+            pStats = pStats.fail(t, e);
             log.warn("{} 5 分钟统计失败：{}", name, e.getMessage());
         }
         rebuild();
     }
 
-    /** 启动时补统计：一段一段查（每段 statsChunk），段与段之间把采集线程让给实时一轮。中途出错就停，下一个 5 分钟从头再补。 */
-    private void backfill(LocalDateTime from, LocalDateTime end) {
+    /** 补统计的一段（每段 statsChunk），段与段之间把采集线程让给实时一轮。中途出错就停在这一段，下一个 5 分钟从这里接着补。 */
+    private void backfill() {
         Instant t = clock.instant();
+        LocalDateTime end = estimatedDbNow().plusMinutes(5);
+        LocalDateTime from = backfillAt;
         LocalDateTime to = from.plus(p.statsChunk());
         if (to.isAfter(end)) to = end;
         try {
             stats.merge(gasOnly(src.stats(from, to)));
         } catch (DbException e) {
-            backfilling = false;
-            pStats = pStats.fail(t, e.getMessage());
-            log.warn("{} 补 24 小时统计失败（{} 起）：{}", name, DbTime.fmt(from), e.getMessage());
+            backfillRunning = false;
+            pStats = pStats.fail(t, e);
+            log.warn("{} 补 24 小时统计失败（{} 起，下次从这里接着补）：{}", name, DbTime.fmt(from), e.getMessage());
             rebuild();
             return;
         }
+        backfillAt = to;
         if (to.isBefore(end)) {
-            LocalDateTime f = to;
             try {
                 next.execute(() -> {
                     try {
-                        backfill(f, end);
+                        backfill();
                     } catch (RuntimeException e) {
-                        backfilling = false;
+                        backfillRunning = false;
                         log.error("{} 补 24 小时统计出错", name, e);
                     }
                 });
             } catch (RuntimeException e) { // 服务正在关、采集线程不收任务了：别让"正在补"一直挂着
-                backfilling = false;
+                backfillRunning = false;
                 log.warn("{} 补 24 小时统计没排上：{}", name, e.toString());
             }
             return;
         }
         stats.markLoaded();
-        backfilling = false;
+        backfillRunning = false;
+        backfillAt = null;
         pStats = pStats.ok(t);
         log.info("{} 24 小时统计已补齐：{} 段", name, stats.size());
         rebuild();
@@ -218,16 +290,16 @@ final class DbCollector {
 
     private DbSnapshot build() {
         Instant t = clock.instant();
-        LocalDateTime now = now();
+        LocalDateTime now = dataNow != null ? dataNow : localNow();
         Map<String, Sensor> byCode = new HashMap<>();
         if (sensors != null) for (Sensor s : sensors) byCode.put(s.code(), s);
         List<AlarmEvent> events = alarms.loaded() ? alarms.events(byCode::get, rules) : null;
-        return builder.build(new SnapshotBuilder.Input(db, name, ++version, t, now, mines, sensors, lastUpload, events, stats, pReal,
-                pAlarm, pStats));
+        return builder.build(new SnapshotBuilder.Input(db, name, ++version, t, now, mines, sensors, lastUpload, Map.copyOf(lastSeen),
+                events, stats, pReal, pAlarm, pReconcile, pStats));
     }
 
-    /** 按库的时钟算的"现在"（本机时钟 + 最近一次量到的差）；一次都没量到时用本机时钟。 */
-    private LocalDateTime now() {
+    /** 估计库那边现在几点（本机时钟 + 最近一次量到的差；一次都没量到时用本机时钟）。查数用；快照的数据时刻用 dataNow。 */
+    private LocalDateTime estimatedDbNow() {
         LocalDateTime local = localNow();
         return dbOffset == null ? local : local.plus(dbOffset);
     }
@@ -237,7 +309,7 @@ final class DbCollector {
     }
 
     private LocalDateTime windowStart() {
-        return now().truncatedTo(ChronoUnit.DAYS).minusDays(p.alarmWindowDays());
+        return estimatedDbNow().truncatedTo(ChronoUnit.DAYS).minusDays(p.alarmWindowDays());
     }
 
     private LocalDateTime trendStart(LocalDateTime now) {

@@ -38,6 +38,14 @@ public final class ReadSession {
         this.maxRows = maxRows;
     }
 
+    /**
+     * 同一个连接、同一个只读事务，换一个单条查询限时（秒）。实时一轮里报警增量用增量那一档的限时（第十一轮 #1：
+     * 增量偶尔取得多时不至于撞上实时表的 3 秒限时、把整轮拖垮）。
+     */
+    public ReadSession withTimeout(int seconds) {
+        return new ReadSession(db, conn, Math.max(1, seconds), fetchSize, maxRows);
+    }
+
     /** 查出所有行，每行用 mapper 转成一个对象。 */
     public <T> List<T> list(String sql, RowMapper<T> mapper, Object... params) throws SQLException {
         List<T> out = new ArrayList<>();

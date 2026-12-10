@@ -41,6 +41,18 @@ class AlarmBookTest {
     }
 
     @Test
+    void 重复行_13_被写成管理员的那行不优先() {
+        String s = code(XINAN, "1008", "A11TX01");
+        Rows.Alarm bad = new Rows.Alarm("9", s, XINAN, "坏行", null, "004", t("2026-12-02 10:17:28"), t("2026-12-02 10:17:54"), true,
+                null, "管理员");
+        Rows.Alarm good = new Rows.Alarm("1", s, XINAN, "好行", null, "004", t("2026-12-02 10:17:28"), t("2026-12-02 10:17:54"), true,
+                null, "2026-12-02 10:59:54");
+        AlarmBook b = new AlarmBook();
+        b.replaceAll(List.of(bad, good));
+        assertThat(b.events(c -> null, rules).get(0).address()).isEqualTo("好行");
+    }
+
+    @Test
     void 增量按ID覆盖_没结束的变结束() {
         String s = code(XINAN, "0004", "A16TX02");
         AlarmBook b = new AlarmBook();
@@ -79,5 +91,17 @@ class AlarmBookTest {
         assertThat(OracleSource.alarmYears(t("2027-02-04 08:00:00"), 35)).containsExactly(2026, 2027);
         assertThat(OracleSource.alarmYears(t("2027-02-05 08:00:00"), 35)).containsExactly(2027);
         assertThat(OracleSource.alarmYears(t("2026-12-10 21:00:00"), 35)).containsExactly(2026);
+        // #2：12-31 深夜时钟快的矿的报警已经进了明年的表
+        assertThat(OracleSource.alarmYears(t("2026-12-31 23:59:10"), 35)).containsExactly(2026, 2027);
+    }
+
+    @Test
+    void 当月统计表看不到算出错_以前月份看不到跳过() {
+        var parts = List.of(new com.xkjt.aqjk.oracle.TableCatalog.Part(null, "SENSOR_STATISTIC_202611", "2026-11-30 23:00:00",
+                "2026-12-01 00:00:00"),
+                new com.xkjt.aqjk.oracle.TableCatalog.Part(null, "SENSOR_STATISTIC_202612", "2026-12-01 00:00:00", "2026-12-01 00:05:00"));
+        assertThat(OracleSource.missingCurrent(parts, t("2026-12-01 00:00:10"))).isEqualTo("SENSOR_STATISTIC_202612");
+        assertThat(OracleSource.missingCurrent(parts.subList(0, 1), t("2026-11-30 23:55:00"))).isEqualTo("SENSOR_STATISTIC_202611");
+        assertThat(OracleSource.missingCurrent(parts.subList(0, 1), t("2026-12-01 00:00:10"))).isNull();
     }
 }

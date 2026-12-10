@@ -67,7 +67,7 @@ class AlarmTallyTest {
                 alarm("6", FAN, "001", "2026-12-09 21:40:00", null, "x"), // 昨天同一小时、此刻之后：不算
                 alarm("7", FAN, "001", "2026-12-09 21:20:00", null, "x"), // 和 5 是重复行
                 alarm("8", FAN, "001", "2026-12-09 22:30:00", null, "x"), // 24 小时窗口的第一个小时（昨天 22 时），算实线
-                alarm("9", FAN, "001", "2026-12-10 21:40:00", null, "x")); // 矿上时钟快：开始时间比此刻还晚，不算
+                alarm("9", FAN, "001", "2026-12-10 21:40:00", null, "x")); // 开始时间比此刻晚 10 分钟：超过 5 分钟容差，不算
         List<Hour> h = AlarmTally.hourly(ev, now, 24);
         assertThat(h).hasSize(24);
         Hour cur = h.get(23);
@@ -80,6 +80,22 @@ class AlarmTallyTest {
         assertThat(h.get(0).alarm()).isEqualTo(1);
         assertThat(h.get(0).alarmPrev()).isZero();
         assertThat(h.stream().mapToInt(Hour::alarm).sum()).isEqualTo(2);
+    }
+
+    @Test
+    void 矿时钟快_11_晚5分钟以内当成现在_三处一致_更晚的都不算() {
+        LocalDateTime now = t("2026-12-10 21:59:10");
+        List<AlarmEvent> ev = events(alarm("1", CO, "001", "2026-12-10 22:00:20", null, "x"), // 哈密那样快 70 秒
+                alarm("2", CO, "001", "2026-12-10 22:20:00", null, "x")); // 快了 20 分钟：时钟错乱，先不算
+        assertThat(AlarmTally.day(ev, now).alarmToday()).isEqualTo(1);
+        List<Hour> h = AlarmTally.hourly(ev, now, 24);
+        assertThat(h.get(23).start()).isEqualTo(t("2026-12-10 21:00:00"));
+        assertThat(h.get(23).alarm()).isEqualTo(1);
+        assertThat(h.stream().mapToInt(Hour::alarm).sum()).isEqualTo(1);
+        assertThat(AlarmTally.gasOver(ev, SensorKind.CO, now, 24)).isEqualTo(1);
+        // 23:59:10 时开始在次日 00:00:20 的：算今天
+        List<AlarmEvent> ev2 = events(alarm("3", CO, "001", "2026-12-11 00:00:20", null, "x"));
+        assertThat(AlarmTally.day(ev2, t("2026-12-10 23:59:10")).alarmToday()).isEqualTo(1);
     }
 
     @Test

@@ -35,7 +35,7 @@ final class OracleSource implements Source {
 
     /** 有效测点：要用的列。陕甘、托管全表扫（500 块以内），新疆走 IDX_SENSOR_INFO_FILTER。 */
     static final String SENSORS_SQL = "select SENSOR_CODE, MINE_CODE, STATION_CODE, SENSOR_TYPE, SENSOR_ADDRESS, ALARM_MAX, SENSOR_VALUE_UNIT,"
-            + " SENSOR_VALUE_NUM, SENSOR_VALUE_OTHER, WARN_STATUS, SENSOR_STATUS10, UPDATETIME_VALUE from %s"
+            + " SENSOR_VALUE_NUM, SENSOR_VALUE_OTHER, WARN_STATUS, SENSOR_STATUS10, UPDATETIME_VALUE, ON_DES, OFF_DES from %s"
             + " where IS_VALID = 'Y' and IS_NEW = 'Y' and MINE_CODE in (%s)";
 
     static final String MINES_SQL = "select MINE_CODE, LAST_TIME_SERVER from %s where MINE_CODE in (%s)";
@@ -44,7 +44,8 @@ final class OracleSource implements Source {
             + " a.STARTTIME, a.ENDTIME, a.MAX_VALUE, a.UPDATETIME";
 
     /**
-     * 报警增量：按 UPDATETIME 索引取。上限挡掉被旧系统"处置"功能写成"管理员""admin"的行（中文排在数字后面，不挡的话每次都取到）。
+     * 报警增量：按 UPDATETIME 索引取。上限是常量 {@link #UPDATETIME_MAX}：挡掉被旧系统"处置"功能写成"管理员""admin"的行
+     * （字母、中文都排在数字后面，不挡的话每次都取到），又不会把时钟快了一天以上的矿漏掉（第十一轮 #3）。
      */
     static final String ALARM_INC_SQL = "select /*+ INDEX(a (UPDATETIME)) */ " + ALARM_COLS + " from %s a"
             + " where a.UPDATETIME >= ? and a.UPDATETIME < ? and a.MINE_CODE in (%s)";
@@ -59,6 +60,8 @@ final class OracleSource implements Source {
      */
     static final String STATS_SQL = "select /*+ INDEX(t (STARTTIME)) */ t.SENSOR_CODE, t.MINE_CODE, t.STARTTIME, t.ENDTIME, t.MAX_VALUE"
             + " from %s t where t.STARTTIME >= ? and t.STARTTIME < ? and t.MINE_CODE in (%s) and substr(t.SENSOR_CODE, 17, 4) in (%s)";
+
+    static final String UPDATETIME_MAX = "2999-12-31 23:59:59";
 
     private final OracleDb db;
     private final List<String> mineCodes;
@@ -89,21 +92,21 @@ final class OracleSource implements Source {
                     mineCodes.toArray());
             List<Sensor> sensors = s.list(SENSORS_SQL.formatted(sensorInfo.name(), marks), OracleSource::sensor, mineCodes.toArray());
             List<Alarm> changes = null;
-            String alarmError = null;
+            DbException alarmError = null;
             if (alarmSince != null) {
-                List<Table> tables;
+                // 同一个只读事务（和实时表看到的是同一时刻），但单独限时（增量那一档）、单独接住：报警这边出错只记报警一类，实时表照样用
+                ReadSession inc = s.withTimeout(db.timeoutSeconds(QueryKind.INCREMENTAL));
                 try {
-                    tables = alarmTables(now);
-                } catch (DbException e) { // 报警表看不到只算报警这一类出错，实时表照样用
-                    tables = null;
-                    alarmError = e.getMessage();
-                }
-                if (tables != null) {
-                    changes = new ArrayList<>();
-                    for (Table t : tables) {
-                        Object[] params = params(DbTime.fmt(alarmSince), DbTime.fmt(now.plusDays(1)), List.of());
-                        s.each(ALARM_INC_SQL.formatted(t.name(), marks), alarmInto(changes), params);
+                    List<Alarm> rows = new ArrayList<>();
+                    for (Table t : alarmTables(now)) {
+                        Object[] params = params(DbTime.fmt(alarmSince), UPDATETIME_MAX, List.of());
+                        inc.each(ALARM_INC_SQL.formatted(t.name(), marks), alarmInto(rows), params);
                     }
+                    changes = rows;
+                } catch (DbException e) {
+                    alarmError = e;
+                } catch (SQLException e) {
+                    alarmError = new DbException(db.key(), kindOf(e), db.name() + "「报警增量」：" + oneLine(e), e);
                 }
             }
             return new Realtime(now, last, sensors, changes, alarmError);
@@ -128,11 +131,15 @@ final class OracleSource implements Source {
     @Override
     public List<Stat> stats(LocalDateTime from, LocalDateTime to) {
         List<TableCatalog.Part> parts = db.tables().split(Family.SENSOR_STATISTIC, from, to);
+        // "现在"所在月的统计表看不到算出错（第十一轮 #19：不能悄悄当成"这段没数据"、还标成功）；更早的月份看不到就跳过
+        String missing = missingCurrent(parts, to.minusMinutes(5));
+        if (missing != null)
+            throw new DbException(db.key(), DbException.Kind.MISSING_TABLE, db.name() + "看不到这个月的 5 分钟统计表 " + missing);
         String typeMarks = gasTypes.stream().map(x -> "?").collect(Collectors.joining(","));
         return db.read(QueryKind.INCREMENTAL, "5 分钟统计", s -> {
             List<Stat> out = new ArrayList<>();
             for (TableCatalog.Part part : parts) {
-                if (!part.exists()) continue; // 这个月的表还没建：这段没有数据
+                if (!part.exists()) continue; // 以前月份的表没有：这段没有数据
                 Object[] p = params(part.from(), part.to(), gasTypes);
                 s.each(STATS_SQL.formatted(part.table().name(), marks, typeMarks), rs -> {
                     LocalDateTime start = DbTime.parse(rs.getString(3));
@@ -145,8 +152,8 @@ final class OracleSource implements Source {
     }
 
     /**
-     * 报警要查哪几张年表：从内存窗口开始那年到今年（1 月初窗口跨年时连上一年的表一起查）。
-     * 今年的表看不到算出错（解析程序没建表或没授权，不能悄悄当成"没有报警"）；去年的看不到就跳过。
+     * 报警要查哪几张年表：从内存窗口开始那年到"库时钟 + 1 天"那年（1 月初窗口跨年时连上一年的表；12-31 深夜时钟快的矿的报警
+     * 已经进了明年的表，第十一轮 #2）。今年的表看不到算出错（解析程序没建表或没授权，不能悄悄当成"没有报警"）；别的年看不到就跳过。
      */
     private List<Table> alarmTables(LocalDateTime now) {
         TableCatalog tc = db.tables();
@@ -160,11 +167,34 @@ final class OracleSource implements Source {
         return out;
     }
 
-    /** 报警要查哪几年的表：内存窗口开始那天所在的年到今年（窗口按天取整，和采集器一样）。 */
+    /** 拆出来的几段里，含 current 那一刻的那段表不在名单上时返回它的表名；都在（或缺的是以前月份的）返回 null。 */
+    static String missingCurrent(List<TableCatalog.Part> parts, LocalDateTime current) {
+        for (TableCatalog.Part part : parts)
+            if (!part.exists() && !DbTime.parse(part.from()).isAfter(current) && DbTime.parse(part.to()).isAfter(current))
+                return part.name();
+        return null;
+    }
+
+    /** 报警要查哪几年的表：内存窗口开始那天所在的年到"库时钟 + 1 天"所在的年（窗口按天取整，和采集器一样）。 */
     static List<Integer> alarmYears(LocalDateTime now, int windowDays) {
         List<Integer> ys = new ArrayList<>();
-        for (int y = now.toLocalDate().minusDays(windowDays).getYear(); y <= now.getYear(); y++) ys.add(y);
+        for (int y = now.toLocalDate().minusDays(windowDays).getYear(); y <= now.plusDays(1).getYear(); y++) ys.add(y);
         return ys;
+    }
+
+    /** SQLException 分成几种（和 OracleDb 的分法一样，A5 按种类提示）。 */
+    static DbException.Kind kindOf(SQLException e) {
+        if (e instanceof java.sql.SQLTimeoutException || e.getErrorCode() == 1013) return DbException.Kind.TIMEOUT;
+        if (e.getErrorCode() == 942) return DbException.Kind.MISSING_TABLE;
+        String st = e.getSQLState();
+        if (e instanceof java.sql.SQLTransientConnectionException || (st != null && st.startsWith("08")) || e.getErrorCode() == 17002)
+            return DbException.Kind.UNAVAILABLE;
+        return DbException.Kind.SQL;
+    }
+
+    private static String oneLine(SQLException e) {
+        String m = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+        return m.replaceAll("\\s+", " ").trim();
     }
 
     /** 时间参数在前、矿编码在后，再后面是别的（类型）。 */
@@ -201,7 +231,7 @@ final class OracleSource implements Source {
         if (rs.wasNull()) status = 0;
         return new Sensor(rs.getString(1), rs.getString(2), trim(rs.getString(3)), trim(rs.getString(4)), trim(rs.getString(5)),
                 parse(rs.getString(6)), trim(rs.getString(7)), num(rs, 8), trim(rs.getString(9)), trim(rs.getString(10)), status,
-                DbTime.parse(rs.getString(12)));
+                DbTime.parse(rs.getString(12)), trim(rs.getString(13)), trim(rs.getString(14)));
     }
 
     private static Double num(ResultSet rs, int i) throws SQLException {

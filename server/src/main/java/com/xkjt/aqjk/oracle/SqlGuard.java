@@ -11,13 +11,14 @@ final class SqlGuard {
 
     private static final Pattern LEADING_COMMENTS = Pattern.compile("^(\\s+|/\\*.*?\\*/|--[^\\n]*(\\n|$))+", Pattern.DOTALL);
     private static final Pattern FOR_UPDATE = Pattern.compile("\\bfor\\s+update\\b");
+    private static final Pattern QUERY_START = Pattern.compile("^(select|with)\\b");
 
     private SqlGuard() {}
 
     static void check(String sql) {
         if (sql == null) throw new IllegalArgumentException("SQL 是空的");
         String s = LEADING_COMMENTS.matcher(sql).replaceFirst("").toLowerCase(Locale.ROOT);
-        if (!(s.startsWith("select") || s.startsWith("with")))
+        if (!QUERY_START.matcher(s).find())
             throw new IllegalArgumentException("只许查询（SELECT / WITH 开头）：" + head(sql));
         if (s.indexOf(';') >= 0) throw new IllegalArgumentException("SQL 里不能有分号：" + head(sql));
         if (FOR_UPDATE.matcher(s).find()) throw new IllegalArgumentException("不许 FOR UPDATE：" + head(sql));

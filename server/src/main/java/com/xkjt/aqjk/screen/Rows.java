@@ -15,10 +15,12 @@ public final class Rows {
      * @param other     开关量等的读数（SENSOR_VALUE_OTHER）
      * @param warn      报警状态（WARN_STATUS，报警类型编码；没报警是 null）
      * @param status    测点状态（SENSOR_STATUS10，见 {@link Codes}；库里是空的当 0）
-     * @param valueTime 最后一次实时值的时间（UPDATETIME_VALUE）
+     * @param valueTime 最后一次实时值的时间（UPDATETIME_VALUE，矿上的时钟）
+     * @param onDes     开关量读数是 1 时的文字（ON_DES，如"开""有风""有烟""复电"）
+     * @param offDes    读数是 0 时的文字（OFF_DES，如"停""无风""无烟""断电"）
      */
     public record Sensor(String code, String mine, String station, String type, String address, Double alarmMax, String unit,
-            Double value, String other, String warn, int status, LocalDateTime valueTime) {}
+            Double value, String other, String warn, int status, LocalDateTime valueTime, String onDes, String offDes) {}
 
     /**
      * 报警表 SENSOR_ALARM_年 的一行。

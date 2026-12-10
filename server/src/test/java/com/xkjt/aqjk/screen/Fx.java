@@ -19,8 +19,8 @@ final class Fx {
     static final String GJH = "610301006605";
     static final String YUHUA = "141026014453";
 
-    static final List<Mine> SG_MINES = List.of(new Mine(GJH, "郭家河", "sg", "sg"), new Mine(XINAN, "新安", "sg", "sg"));
-    static final List<Mine> TG_MINES = List.of(new Mine(YUHUA, "玉华", "tg", "tg"));
+    static final List<Mine> SG_MINES = List.of(new Mine(GJH, "郭家河", "sg", "sg", null), new Mine(XINAN, "新安", "sg", "sg", null));
+    static final List<Mine> TG_MINES = List.of(new Mine(YUHUA, "玉华", "tg", "tg", null));
 
     private Fx() {}
 
@@ -46,7 +46,19 @@ final class Fx {
     static Sensor sensor(String mine, String type, String tail, String address, Double value, String warn, int status,
             LocalDateTime valueTime, Double alarmMax) {
         return new Sensor(code(mine, type, tail), mine, mine + "-S1", type, address, alarmMax, null, value, null, warn, status,
-                valueTime);
+                valueTime, null, null);
+    }
+
+    /** 开关量测点：读数 other（"0" / "1"），这个测点自己的文字 onDes / offDes。 */
+    static Sensor switchSensor(String mine, String type, String tail, String address, String other, String warn, int status,
+            LocalDateTime valueTime, String onDes, String offDes) {
+        return new Sensor(code(mine, type, tail), mine, mine + "-S1", type, address, null, null, null, other, warn, status, valueTime,
+                onDes, offDes);
+    }
+
+    static Alarm alarm(String id, String sensorCode, String type, String start, String end, String updated, Double max) {
+        Alarm a = alarm(id, sensorCode, type, start, end, updated);
+        return new Alarm(a.id(), a.sensor(), a.mine(), a.address(), a.unit(), a.type(), a.start(), a.end(), a.ended(), max, a.updated());
     }
 
     static Alarm alarm(String id, String sensorCode, String type, String start, String end, String updated) {

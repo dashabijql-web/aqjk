@@ -126,6 +126,11 @@ public final class OracleDb implements AutoCloseable {
         return name;
     }
 
+    /** 这一档查询的单条限时（秒），给 {@link ReadSession#withTimeout} 用。 */
+    public int timeoutSeconds(QueryKind kind) {
+        return (int) Math.max(1, p.timeoutOf(kind).toSeconds());
+    }
+
     public TableCatalog tables() {
         return tables;
     }

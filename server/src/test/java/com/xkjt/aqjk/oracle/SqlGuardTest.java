@@ -34,6 +34,8 @@ class SqlGuardTest {
             "select * from sensor_info for update",
             "select * from sensor_info FOR\n UPDATE nowait",
             "/* select */ delete from t",
+            "selectx from t", // 第十一轮 #25：开头要是整个词
+            "without_clause as (select 1 from dual) select * from without_clause",
             "",
     })
     void rejectsEverythingElse(String sql) {

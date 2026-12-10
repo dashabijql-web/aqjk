@@ -56,20 +56,20 @@ aqjk:
       name: 托管库
       schema: MKTG
 
-  # 展示的 11 个矿（和 web/src/config/mines.js 一致；地图位置只在前端）。
+  # 展示的 11 个矿（和 web/src/config/mines.js 一致，全名也一样；地图位置只在前端）。
   # region = 页面上归哪个片区；db = 数据在哪个库。两者不一定相同：张双楼数据在陕甘库，但归徐州片区。
   mines:
-    - { code: "652201028630", name: 哈密能源, region: xj, db: xj }
-    - { code: "652923021494", name: 天山俄矿, region: xj, db: xj }
-    - { code: "652923021507", name: 夏阔坦,   region: xj, db: xj }
-    - { code: "654226009814", name: 赛尔六矿, region: xj, db: xj }
-    - { code: "654226019550", name: 红山能源, region: xj, db: xj }
-    - { code: "610301006605", name: 郭家河,   region: sg, db: sg }
-    - { code: "620823009201", name: 新安,     region: sg, db: sg }
-    - { code: "620823009202", name: 百贯沟,   region: sg, db: sg }
-    - { code: "620823009203", name: 张双楼,   region: xz, db: sg }
-    - { code: "110201801000", name: 森泰,     region: tg, db: tg }
-    - { code: "141026014453", name: 玉华,     region: tg, db: tg }
+    - { code: "652201028630", name: 哈密能源, region: xj, db: xj, full-name: 徐矿集团哈密能源有限公司 }
+    - { code: "652923021494", name: 天山俄矿, region: xj, db: xj, full-name: 俄霍布拉克煤矿 }
+    - { code: "652923021507", name: 夏阔坦,   region: xj, db: xj, full-name: 榆树田煤矿 }
+    - { code: "654226009814", name: 赛尔六矿, region: xj, db: xj, full-name: 赛尔能源六矿 }
+    - { code: "654226019550", name: 红山能源, region: xj, db: xj, full-name: 赛尔能源红山煤矿 }
+    - { code: "610301006605", name: 郭家河,   region: sg, db: sg, full-name: 陕西郭家河煤业有限责任公司 }
+    - { code: "620823009201", name: 新安,     region: sg, db: sg, full-name: 新安煤矿 }
+    - { code: "620823009202", name: 百贯沟,   region: sg, db: sg, full-name: 百贯沟煤矿 }
+    - { code: "620823009203", name: 张双楼,   region: xz, db: sg, full-name: 张双楼煤矿 }
+    - { code: "110201801000", name: 森泰,     region: tg, db: tg, full-name: 森泰煤业 }
+    - { code: "141026014453", name: 玉华,     region: tg, db: tg, full-name: 玉华煤矿 }
 
   # 现场特例和口径（出处：docs/改版计划.md 第二阶段"4 件数据口径"和第 17 项下面的"分类规则"）。
   # 要改时在 config/application.yml 里写同名项；列表是整个替换，不是追加。

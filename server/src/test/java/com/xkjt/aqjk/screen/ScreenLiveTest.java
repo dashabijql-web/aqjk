@@ -33,12 +33,12 @@ class ScreenLiveTest {
 
     /** 和 application.yml 的 aqjk.mines 一样。 */
     static final List<Mine> MINES = List.of(
-            new Mine("652201028630", "哈密能源", "xj", "xj"), new Mine("652923021494", "天山俄矿", "xj", "xj"),
-            new Mine("652923021507", "夏阔坦", "xj", "xj"), new Mine("654226009814", "赛尔六矿", "xj", "xj"),
-            new Mine("654226019550", "红山能源", "xj", "xj"), new Mine("610301006605", "郭家河", "sg", "sg"),
-            new Mine("620823009201", "新安", "sg", "sg"), new Mine("620823009202", "百贯沟", "sg", "sg"),
-            new Mine("620823009203", "张双楼", "xz", "sg"), new Mine("110201801000", "森泰", "tg", "tg"),
-            new Mine("141026014453", "玉华", "tg", "tg"));
+            new Mine("652201028630", "哈密能源", "xj", "xj", null), new Mine("652923021494", "天山俄矿", "xj", "xj", null),
+            new Mine("652923021507", "夏阔坦", "xj", "xj", null), new Mine("654226009814", "赛尔六矿", "xj", "xj", null),
+            new Mine("654226019550", "红山能源", "xj", "xj", null), new Mine("610301006605", "郭家河", "sg", "sg", null),
+            new Mine("620823009201", "新安", "sg", "sg", null), new Mine("620823009202", "百贯沟", "sg", "sg", null),
+            new Mine("620823009203", "张双楼", "xz", "sg", null), new Mine("110201801000", "森泰", "tg", "tg", null),
+            new Mine("141026014453", "玉华", "tg", "tg", null));
 
     @Test
     void collectAllThree() throws Exception {
@@ -87,8 +87,9 @@ class ScreenLiveTest {
         LocalDateTime now = s.now();
         for (MineFacts m : s.mines().values()) {
             Day d = AlarmTally.day(m.events(), now);
-            System.out.printf("-- %s %s 最后上传 %s%s｜测点 %d/%d｜分站 %d｜%s%n", m.name(), m.code(),
-                    m.lastUpload() == null ? "无" : DbTime.fmt(m.lastUpload()), m.offline() ? "（离线）" : "", m.sensorsOnline(), m.sensors(),
+            System.out.printf("-- %s %s 最后上传 %s（看到在动 %s）%s｜测点 %d/%d｜分站 %d｜%s%n", m.name(), m.code(),
+                    m.lastUpload() == null ? "无" : DbTime.fmt(m.lastUpload()), m.lastSeen() == null ? "无" : DbTime.fmt(m.lastSeen()),
+                    m.offline() ? "（离线）" : "", m.sensorsOnline(), m.sensors(),
                     m.stations(), m.kinds().stream().map(k -> k.kind().label + " " + k.online() + "/" + k.total())
                             .collect(Collectors.joining("、")));
             System.out.printf("   甲烷最高 %s｜CO 最高 %s%n", m.ch4At(), m.coAt());
@@ -96,8 +97,10 @@ class ScreenLiveTest {
                     d.alarmYesterday(), d.faultToday(), d.faultYesterday(), AlarmTally.gasOver(m.events(), SensorKind.CO, now, 24),
                     m.events().size());
             for (LiveAlarm a : m.ongoing())
-                System.out.printf("   进行中 %s %s %s 开始 %s 读数 %s/%s%n", a.event().type(), a.event().sensor(), a.event().address(),
-                        DbTime.fmt(a.event().start()), a.value(), a.other());
+                System.out.printf("   进行中 %s%s %s %s 开始 %s 读数 %s/%s %s%n", a.event().type(), a.companions(), a.event().sensor(),
+                        a.event().address(), DbTime.fmt(a.event().start()), a.value(), a.other(), a.text() == null ? "" : a.text());
+            for (LiveAlarm a : m.gasBeforeOffline())
+                System.out.printf("   离线前没恢复的气体报警 %s %s 开始 %s%n", a.event().type(), a.event().address(), DbTime.fmt(a.event().start()));
             System.out.printf("   甲烷曲线 %s%n   CO 曲线   %s%n", m.ch4Trend(), m.coTrend());
         }
         List<MineFacts> all = new ArrayList<>(s.mines().values());

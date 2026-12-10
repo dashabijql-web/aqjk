@@ -1,5 +1,6 @@
 package com.xkjt.aqjk.screen;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -7,20 +8,23 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-import com.xkjt.aqjk.oracle.DbTime;
 import com.xkjt.aqjk.screen.Codes.Level;
 
 /**
  * 报警计数的口径（2026-12-07 用户定，见改版计划"今日报警口径"）。都是纯函数：给去重后的报警和"现在"，算出几个数。
- * 几个矿的数可以直接相加（去重的键里有测点，一个测点只属于一个矿）。
+ * 几个矿的数可以直接相加（去重的键里有测点，一个测点只属于一个矿）。<b>几个库合起来算时用同一个"现在"</b>（A4 用服务器本机时钟）。
  *
  * <ul>
  * <li>"报警"只算超限、断电、馈电异常；"故障"是断线、基站断电、基站不通、超量程；标校单独数（曲线上不画报警色）</li>
  * <li>按 (测点, 开始时间) 去重：同一测点同一时刻常常同时报"超限 + 断电"两条，算一次</li>
- * <li>按开始时间归到哪一天、哪一小时</li>
+ * <li>按开始时间归到哪一天、哪一小时。矿上时钟快、开始时间比"现在"晚的（第十一轮 #11）：晚 {@link #MAX_AHEAD} 以内的当成"现在"开始，
+ *     更晚的当时钟错乱、先不算——今日报警、逐小时、CO 超限次数三处一致</li>
  * </ul>
  */
 public final class AlarmTally {
+
+    /** 开始时间最多比"现在"晚多少还算数（矿上时钟快；12-10 量到最快的哈密快 79 秒） */
+    public static final Duration MAX_AHEAD = Duration.ofMinutes(5);
 
     private AlarmTally() {}
 
@@ -37,6 +41,12 @@ public final class AlarmTally {
     /** 一小时：报警、故障、标校，和前一天同一小时的报警、故障。 */
     public record Hour(LocalDateTime start, int alarm, int fault, int info, int alarmPrev, int faultPrev) {}
 
+    /** 这条报警按什么时间归天、归小时：比"现在"晚 MAX_AHEAD 以内的当成现在；更晚的是 null（不算）。 */
+    static LocalDateTime effectiveStart(AlarmEvent e, LocalDateTime now) {
+        if (!e.start().isAfter(now)) return e.start();
+        return e.start().isAfter(now.plus(MAX_AHEAD)) ? null : now;
+    }
+
     public static Day day(List<AlarmEvent> events, LocalDateTime now) {
         LocalDateTime today = now.truncatedTo(ChronoUnit.DAYS);
         LocalDateTime yesterday = today.minusDays(1);
@@ -45,10 +55,11 @@ public final class AlarmTally {
         for (AlarmEvent e : events) {
             Level lv = e.level();
             if (lv != Level.ALARM && lv != Level.FAULT) continue;
+            LocalDateTime t = effectiveStart(e, now);
+            if (t == null) continue;
             boolean isAlarm = lv == Level.ALARM;
-            // 今天：0 点以后开始的都算（矿上时钟快一点、开始时间比库的时钟还晚的也算今天）
-            if (!e.start().isBefore(today) && e.start().isBefore(today.plusDays(1))) (isAlarm ? at : ft).add(e);
-            else if (!e.start().isBefore(yesterday) && !e.start().isAfter(yesterdayNow)) (isAlarm ? ay : fy).add(e);
+            if (!t.isBefore(today)) (isAlarm ? at : ft).add(e);
+            else if (!t.isBefore(yesterday) && !t.isAfter(yesterdayNow)) (isAlarm ? ay : fy).add(e);
         }
         return new Day(at.n(), ft.n(), ay.n(), fy.n());
     }
@@ -65,12 +76,14 @@ public final class AlarmTally {
         for (AlarmEvent e : events) {
             Level lv = e.level();
             if (lv == Level.OTHER || lv == Level.WARN) continue;
-            int i = (int) ChronoUnit.HOURS.between(first, e.start().truncatedTo(ChronoUnit.HOURS));
-            if (i >= 0 && i < n && !e.start().isAfter(now)) {
+            LocalDateTime t = effectiveStart(e, now);
+            if (t == null) continue;
+            int i = (int) ChronoUnit.HOURS.between(first, t.truncatedTo(ChronoUnit.HOURS));
+            if (i >= 0 && i < n) {
                 (lv == Level.ALARM ? alarm : lv == Level.FAULT ? fault : info)[i].add(e);
                 continue;
             }
-            LocalDateTime shifted = e.start().plusDays(1);
+            LocalDateTime shifted = t.plusDays(1);
             int j = (int) ChronoUnit.HOURS.between(first, shifted.truncatedTo(ChronoUnit.HOURS));
             if (j >= 0 && j < n && !shifted.isAfter(now)) {
                 if (lv == Level.ALARM) alarmPrev[j].add(e);
@@ -87,17 +100,22 @@ public final class AlarmTally {
     public static int gasOver(List<AlarmEvent> events, SensorKind gas, LocalDateTime now, int hours) {
         LocalDateTime from = now.minusHours(hours);
         Counter c = new Counter();
-        for (AlarmEvent e : events)
-            if (gas == e.gas() && Codes.T_OVER.equals(e.type()) && e.start().isAfter(from) && !e.start().isAfter(now)) c.add(e);
+        for (AlarmEvent e : events) {
+            if (gas != e.gas() || !Codes.T_OVER.equals(e.type())) continue;
+            LocalDateTime t = effectiveStart(e, now);
+            if (t != null && t.isAfter(from)) c.add(e);
+        }
         return c.n();
     }
 
-    /** 按 (测点, 开始时间) 去重的计数器。 */
+    /** 按 (测点, 开始时间) 去重的计数器（用原始开始时间去重）。 */
     private static final class Counter {
-        private final Set<String> seen = new HashSet<>();
+        private record Key(String sensor, LocalDateTime start) {}
+
+        private final Set<Key> seen = new HashSet<>();
 
         void add(AlarmEvent e) {
-            seen.add(e.sensor() + "|" + DbTime.fmt(e.start()));
+            seen.add(new Key(e.sensor(), e.start()));
         }
 
         int n() {

@@ -39,7 +39,7 @@ class DbSettingsTest {
     void 开发时从交接md读() throws IOException {
         Map<String, Db> dbs = new LinkedHashMap<>();
         dbs.put("tg", new Db("托管库", null, null, null, "托管矿井", null));
-        DbSettings s = new DbSettings(props(md().toString(), dbs, List.of(new Mine("141026014453", "玉华", "tg", "tg"))));
+        DbSettings s = new DbSettings(props(md().toString(), dbs, List.of(new Mine("141026014453", "玉华", "tg", "tg", null))));
         DbSettings.Conn c = s.all().get("tg");
         assertThat(c.url()).isEqualTo("jdbc:oracle:thin:@3.3.3.3:1522:ORCL");
         assertThat(c.username()).isEqualTo("u_tg");
@@ -59,7 +59,7 @@ class DbSettingsTest {
         Map<String, Db> dbs = new LinkedHashMap<>();
         dbs.put("xj", new Db("新疆库", null, null, null, null, null));
         dbs.put("sg", new Db("陕甘库", null, null, null, "新疆联网（陕甘库，主库）", null));
-        List<Mine> mines = List.of(new Mine("12345", "某矿", "xj", "zz"));
+        List<Mine> mines = List.of(new Mine("12345", "某矿", "xj", "zz", null));
         assertThatThrownBy(() -> new DbSettings(props(md().toString(), dbs, mines)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("xj（新疆库）：url / username / password 没配全")

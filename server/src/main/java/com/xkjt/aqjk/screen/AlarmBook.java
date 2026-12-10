@@ -22,11 +22,12 @@ final class AlarmBook {
 
     /**
      * 同一 (测点, 类型, 开始时间) 有好几行时挑哪一行（12-10 查库：矿上重传时解析程序有时新插一行，最多见到 7 行一样的；
-     * 还有"一行没结束 + 一行已结束、开始时间相同"）：已结束的优先 → 结束时间晚的 → UPDATETIME 大的 → ID 大的。
+     * 还有"一行没结束 + 一行已结束、开始时间相同"）：已结束的优先 → 结束时间晚的 → UPDATETIME 晚的（按时间比：被旧系统写成
+     * "管理员"的读不出时间、排最后，第十一轮 #13）→ ID 大的。
      */
     static final Comparator<Alarm> BEST = Comparator.comparing(Alarm::ended)
             .thenComparing(Alarm::end, Comparator.nullsFirst(Comparator.naturalOrder()))
-            .thenComparing(Alarm::updated, Comparator.nullsFirst(Comparator.naturalOrder()))
+            .thenComparing((Alarm a) -> DbTime.parse(a.updated()), Comparator.nullsFirst(Comparator.naturalOrder()))
             .thenComparing(Alarm::id);
 
     private final Map<String, Alarm> rows = new HashMap<>();

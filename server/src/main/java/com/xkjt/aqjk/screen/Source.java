@@ -4,6 +4,8 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
+import com.xkjt.aqjk.oracle.DbException;
+
 import com.xkjt.aqjk.screen.Rows.Alarm;
 import com.xkjt.aqjk.screen.Rows.Sensor;
 import com.xkjt.aqjk.screen.Rows.Stat;
@@ -21,11 +23,11 @@ interface Source {
      * @param now          sysdate（先取它，增量的下一次起点按它算）
      * @param lastUpload   矿编码 → MINE_INFO.LAST_TIME_SERVER
      * @param sensors      这个库里展示的矿的有效测点
-     * @param alarmChanges UPDATETIME ≥ alarmSince 的报警行；没要增量（alarmSince 是 null）、或报警表出错时是 null
-     * @param alarmError   报警表出错的原因（今年的报警表看不到）；实时表照样能用
+     * @param alarmChanges UPDATETIME ≥ alarmSince 的报警行；没要增量（alarmSince 是 null）、或报警增量出错时是 null
+     * @param alarmError   报警增量出错（今年的报警表看不到、超时等）；<b>只算报警这一类出错，实时表照样能用</b>（第十一轮 #1）
      */
     record Realtime(LocalDateTime now, Map<String, LocalDateTime> lastUpload, List<Sensor> sensors, List<Alarm> alarmChanges,
-            String alarmError) {}
+            DbException alarmError) {}
 
     /** 报警全量：now 是查之前的 sysdate（之后改的由下一次增量补上），rows 是 windowStart 以来开始的和所有没结束的。 */
     record AlarmLoad(LocalDateTime now, List<Alarm> rows) {}

@@ -36,11 +36,12 @@ public record AqjkProperties(
     }
 
     /**
-     * @param code   12 位矿井编码
-     * @param region 页面上归哪个片区（xj / sg / xz / tg）
-     * @param db     数据在哪个库（xj / sg / tg），和 region 不一定相同
+     * @param code     12 位矿井编码
+     * @param region   页面上归哪个片区（xj / sg / xz / tg）
+     * @param db       数据在哪个库（xj / sg / tg），和 region 不一定相同
+     * @param fullName 全名（巡视卡、地图悬停框上用；和 web/src/config/mines.js 一致）
      */
-    public record Mine(String code, String name, String region, String db) {}
+    public record Mine(String code, String name, String region, String db, String fullName) {}
 
     /**
      * @param methaneTypes        算甲烷最高值的传感器类型

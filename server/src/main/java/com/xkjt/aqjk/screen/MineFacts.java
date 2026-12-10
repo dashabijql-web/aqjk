@@ -7,22 +7,31 @@ import java.util.List;
  * 一个矿此刻的情况（快照里每个矿一份，不可变）。A4 按账号能看的矿挑出来、再汇总成 /api/screen；
  * "今日报警""近 24 小时逐小时"这些要几个矿相加的，用 {@link AlarmTally} 按同一个时刻从 {@link #events} 现算。
  *
- * @param lastUpload    服务器最后收到这个矿文件的时间（MINE_INFO.LAST_TIME_SERVER），没有是 null
- * @param offline       离线：lastUpload 是空的、或者超过 mineOfflineMinutes 没上传
- * @param sensors       有效测点数
- * @param sensorsOnline 有数据的测点数（近 onlineWindowMinutes 有实时值、状态位不是故障类）；离线矿算 0
- * @param stations      有效测点挂在几个分站上（首页现在不显示分站数）
- * @param kinds         传感器在线板块 7 类，顺序同 {@link SensorKind}
- * @param ch4At         甲烷最高值（井下环境、有数据、不在标校）；离线或一个能算的测点都没有时是 null
- * @param coAt          CO 最高值，同上
- * @param ch4Trend      近 trendHours 小时每小时甲烷最高值（5 分钟统计，去掉标校、断线的时段），最后一个是当前小时；没数据的小时是 null
- * @param coTrend       同上，CO
- * @param events        eventHours 小时内开始的报警（去重后，从新到旧），加上进行中的（不管多久以前开始）
- * @param ongoing       进行中的报警（报警表没结束 + 实时表报警状态是同一类型 + 矿在线），从新到旧
+ * <p><b>没取到不是 0</b>（第十一轮 #22）：实时一次都没取到时 {@code realtimeLoaded=false}、不算离线、各个数是 0 但不能用；
+ * 报警一次都没取到时 {@code events}、{@code ongoing}、{@code gasBeforeOffline} 是 null（A4 必须先看是不是 null，不能当成"0 条报警"）。
+ *
+ * @param realtimeLoaded   这个库的实时表至少取到过一次
+ * @param alarmsLoaded     这个库的报警至少全量载入过一次
+ * @param lastUpload       这个矿最后上传的时间（MINE_INFO.LAST_TIME_SERVER，<b>矿上的时钟</b>，哈密比库快 79 秒；只给人看、排查用）
+ * @param lastSeen         按库的时钟，最后一次看到这个矿"最后上传"或测点最新时间往前走的时刻（判离线、页面"最后上传 X 前"用这个）
+ * @param offline          离线：库连得上，但 mineOfflineMinutes 内没看到这个矿有新数据（库连不上时快照停在最后一次成功的时刻，不会变成离线）
+ * @param sensors          有效测点数
+ * @param sensorsOnline    有数据的测点数（近 onlineWindowMinutes 有实时值、状态位不是故障类）；离线矿算 0
+ * @param stations         有效测点挂在几个分站上（首页现在不显示）
+ * @param kinds            传感器在线板块 7 类，顺序同 {@link SensorKind}
+ * @param ch4At            甲烷最高值（井下环境、有数据、不在标校）；离线或一个能算的测点都没有时是 null
+ * @param coAt             CO 最高值，同上
+ * @param ch4Trend         近 trendHours 小时每小时甲烷最高值（5 分钟统计，去掉标校、断线的时段；当前小时并进此刻最高值和超限峰值），
+ *                         最后一个是当前小时；没数据的小时是 null
+ * @param coTrend          同上，CO
+ * @param events           eventHours 小时内开始的报警（去重后，从新到旧），加上进行中的（不管多久以前开始）；报警没载入过是 null
+ * @param ongoing          进行中的报警（见 SnapshotBuilder），从新到旧；矿离线时是空的；报警没载入过是 null
+ * @param gasBeforeOffline 矿离线时：离线前最后看到的、还没恢复的井下甲烷 / CO 报警（第十一轮 #10，页面怎么提示 A5 定）；在线时是空的
  */
-public record MineFacts(String code, String name, String region, LocalDateTime lastUpload, boolean offline, int sensors,
-        int sensorsOnline, int stations, List<KindCount> kinds, GasAt ch4At, GasAt coAt, List<Double> ch4Trend,
-        List<Double> coTrend, List<AlarmEvent> events, List<LiveAlarm> ongoing) {
+public record MineFacts(String code, String name, String fullName, String region, boolean realtimeLoaded, boolean alarmsLoaded,
+        LocalDateTime lastUpload, LocalDateTime lastSeen, boolean offline, int sensors, int sensorsOnline, int stations,
+        List<KindCount> kinds, GasAt ch4At, GasAt coAt, List<Double> ch4Trend, List<Double> coTrend, List<AlarmEvent> events,
+        List<LiveAlarm> ongoing, List<LiveAlarm> gasBeforeOffline) {
 
     /** 一类传感器：有效测点数、有数据的个数。 */
     public record KindCount(SensorKind kind, int total, int online) {}
@@ -36,7 +45,13 @@ public record MineFacts(String code, String name, String region, LocalDateTime l
     public record GasAt(double value, Double alarm, String address, String sensor) {}
 
     /**
-     * 进行中的一条报警，带上那个测点此刻的读数（模拟量 value，开关量 other）。
+     * 进行中的一条报警（同一测点同一次事件只出一条），带上那个测点此刻的读数。
+     *
+     * @param event      主报警：同一事件里有超限 001 就是它，否则是和实时表报警状态对上的那条
+     * @param companions 同一事件里别的报警类型（如超限时一起报的断电 002），从小到大；没有是空的
+     * @param value      此刻读数（模拟量）
+     * @param other      此刻读数（开关量 0 / 1）
+     * @param text       开关量此刻的文字（这个测点自己的 ON_DES / OFF_DES，如"停""无风"）；模拟量是 null
      */
-    public record LiveAlarm(AlarmEvent event, Double value, String other) {}
+    public record LiveAlarm(AlarmEvent event, List<String> companions, Double value, String other, String text) {}
 }
