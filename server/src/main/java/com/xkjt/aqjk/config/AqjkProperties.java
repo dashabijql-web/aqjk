@@ -26,8 +26,9 @@ public record AqjkProperties(
      * 一个库的连接。url / username / password 只在仓库外的配置里写。
      *
      * @param handoffRow 开发时用：交接 md 里这个库那一行的第一格
+     * @param schema     表的主人（解析程序的账号，如 XJLW）。不写就当和登录账号一样；用单独的只读账号登录时必须写
      */
-    public record Db(String name, String url, String username, String password, String handoffRow) {
+    public record Db(String name, String url, String username, String password, String handoffRow, String schema) {
         @Override
         public String toString() { // 别让密码进日志
             return "Db[name=" + name + ", url=" + url + ", username=" + username + ", password=***]";

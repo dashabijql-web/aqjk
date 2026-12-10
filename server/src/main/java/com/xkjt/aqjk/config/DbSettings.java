@@ -24,12 +24,18 @@ public class DbSettings {
 
     private static final Logger log = LoggerFactory.getLogger(DbSettings.class);
     private static final Pattern MINE_CODE = Pattern.compile("\\d{12}");
+    private static final Pattern SCHEMA = Pattern.compile("[A-Z][A-Z0-9_]{0,29}");
 
-    /** 一个库最终用的连接。 */
-    public record Conn(String key, String name, String url, String username, String password) {
+    /**
+     * 一个库最终用的连接。
+     *
+     * @param schema 表的主人（大写），SQL 里的表名都写成 {@code 主人.表名}
+     */
+    public record Conn(String key, String name, String url, String username, String password, String schema) {
         @Override
         public String toString() {
-            return "Conn[key=" + key + ", name=" + name + ", url=" + url + ", username=" + username + ", password=***]";
+            return "Conn[key=" + key + ", name=" + name + ", url=" + url + ", username=" + username + ", schema=" + schema
+                    + ", password=***]";
         }
     }
 
@@ -62,8 +68,13 @@ public class DbSettings {
                 problems.add(key + "（" + d.name() + "）：url / username / password 没配全");
                 continue;
             }
-            result.put(key, new Conn(key, d.name(), url, user, pwd));
-            log.info("库 {}（{}）：{}，来自{}", key, d.name(), url, from);
+            String schema = (blank(d.schema()) ? user : d.schema()).trim().toUpperCase(java.util.Locale.ROOT);
+            if (!SCHEMA.matcher(schema).matches()) {
+                problems.add(key + "（" + d.name() + "）：表的主人 schema 不像 Oracle 用户名：" + schema);
+                continue;
+            }
+            result.put(key, new Conn(key, d.name(), url, user, pwd, schema));
+            log.info("库 {}（{}）：{}，账号 {}，表在 {} 下，来自{}", key, d.name(), url, user, schema, from);
         }
         if (result.isEmpty() && problems.isEmpty()) problems.add("一个库都没配（aqjk.dbs）");
 

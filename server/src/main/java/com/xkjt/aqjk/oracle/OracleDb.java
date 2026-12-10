@@ -50,7 +50,8 @@ public final class OracleDb implements AutoCloseable {
 
     /** 这个库此刻的状态（A5 用来判断"连接中断"；页面、日志也看这个）。 */
     public record Health(String key, String name, Instant lastOk, Instant lastFail, String lastError, int failsInRow,
-            Instant tablesLoadedAt, int tableCount, int activeConnections, int idleConnections, int onlineWaiting) {}
+            Instant tablesLoadedAt, int tableCount, List<String> tablesMissingNow, int activeConnections, int idleConnections,
+            int onlineWaiting) {}
 
     private final String key;
     private final String name;
@@ -69,16 +70,16 @@ public final class OracleDb implements AutoCloseable {
 
     /** 正式用：按连接配置建连接池。建池时不连库（库连不上服务也照样起来），连接在后台慢慢补上。 */
     public OracleDb(Conn conn, OracleProperties p) {
-        this(conn.key(), conn.name(), new HikariDataSource(hikari(conn, p)), p);
+        this(conn.key(), conn.name(), conn.schema(), new HikariDataSource(hikari(conn, p)), p);
     }
 
     /** 测试用：自己给连接来源。 */
-    OracleDb(String key, String name, DataSource ds, OracleProperties p) {
+    OracleDb(String key, String name, String schema, DataSource ds, OracleProperties p) {
         this.key = key;
         this.name = name;
         this.ds = ds;
         this.p = p;
-        this.tables = new TableCatalog(key);
+        this.tables = new TableCatalog(key, schema);
         this.online = new Semaphore(p.onlineConcurrency(), true);
         this.collector = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "collect-" + key);
@@ -209,9 +210,13 @@ public final class OracleDb implements AutoCloseable {
     /** 当场查表名单（采集线程、测试里调）。失败而名单还没载入过时，过 tablesRetry 再试。 */
     void refreshTables(String why) {
         try {
-            List<String> raw = read(QueryKind.INCREMENTAL, "表名单", s -> s.list(TableCatalog.LIST_SQL, rs -> rs.getString(1)));
+            List<String> raw = read(QueryKind.INCREMENTAL, "表名单",
+                    s -> s.list(TableCatalog.LIST_SQL, rs -> rs.getString(1), tables.schema()));
             int n = tables.replace(raw, Instant.now());
             log.info("{} 表名单已载入（{}）：{} 张", name, why, n);
+            if (!tables.missingNow().isEmpty())
+                log.error("{} 看不到这些表：{}（解析程序没建表，或者只读账号没授权；每年 12-31 解析程序建好下一年的日表后要给只读账号补授权）",
+                        name, tables.missingNow());
         } catch (DbException e) {
             log.warn("{} 表名单载入失败（{}）：{}", name, why, e.getMessage());
             if (!tables.loaded() && retryPending.compareAndSet(false, true)) {
@@ -234,7 +239,7 @@ public final class OracleDb implements AutoCloseable {
         }
         synchronized (healthLock) {
             return new Health(key, name, lastOk, lastFail, lastError, failsInRow, tables.loadedAt(), tables.size(),
-                    active, idle, online.getQueueLength());
+                    tables.missingNow(), active, idle, online.getQueueLength());
         }
     }
 

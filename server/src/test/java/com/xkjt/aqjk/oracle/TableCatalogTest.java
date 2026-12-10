@@ -18,7 +18,7 @@ import com.xkjt.aqjk.oracle.TableCatalog.Part;
 class TableCatalogTest {
 
     private static TableCatalog loaded() {
-        TableCatalog c = new TableCatalog("xj");
+        TableCatalog c = new TableCatalog("xj", "XJLW");
         int n = c.replace(List.of(
                 "SENSOR_INFO", "STATION_INFO", "MINE_INFO",
                 "SENSOR_MONITOR_20261209", "SENSOR_MONITOR_20261210",
@@ -41,12 +41,13 @@ class TableCatalogTest {
         assertTrue(c.at(Family.SENSOR_MONITOR, LocalDateTime.of(2026, 12, 10, 23, 59, 59)).isPresent());
         assertFalse(c.at(Family.SENSOR_MONITOR, LocalDateTime.of(2026, 12, 11, 0, 0)).isPresent());
         assertFalse(c.at(Family.SENSOR_MONITOR, LocalDateTime.of(2022, 3, 1, 0, 0)).isPresent());
-        assertEquals("SENSOR_INFO", c.fixed(TableCatalog.SENSOR_INFO).name());
+        assertEquals("XJLW.SENSOR_INFO", c.fixed(TableCatalog.SENSOR_INFO).name());
+        assertEquals("SENSOR_INFO", c.fixed(TableCatalog.SENSOR_INFO).bare());
     }
 
     @Test
     void notLoadedIsUnavailable() {
-        TableCatalog c = new TableCatalog("sg");
+        TableCatalog c = new TableCatalog("sg", "XKJT");
         DbException e = assertThrows(DbException.class, () -> c.at(Family.SENSOR_ALARM, LocalDateTime.now()));
         assertEquals(DbException.Kind.UNAVAILABLE, e.kind());
         assertEquals("sg", e.db());
@@ -54,7 +55,7 @@ class TableCatalogTest {
 
     @Test
     void missingFixedTable() {
-        TableCatalog c = new TableCatalog("tg");
+        TableCatalog c = new TableCatalog("tg", "MKTG");
         c.replace(List.of("SENSOR_INFO"), Instant.now());
         assertEquals(DbException.Kind.MISSING_TABLE, assertThrows(DbException.class, () -> c.fixed(TableCatalog.STATION_INFO)).kind());
         assertThrows(IllegalArgumentException.class, () -> c.fixed("SENSOR_MONITOR_20261210"));
@@ -96,7 +97,7 @@ class TableCatalogTest {
 
     @Test
     void forcedRefreshCooldown() {
-        TableCatalog c = new TableCatalog("xj");
+        TableCatalog c = new TableCatalog("xj", "XJLW");
         Instant t = Instant.parse("2026-12-10T12:00:00Z");
         assertTrue(c.claimForcedRefresh(t, Duration.ofSeconds(60)));
         assertFalse(c.claimForcedRefresh(t.plusSeconds(59), Duration.ofSeconds(60)));

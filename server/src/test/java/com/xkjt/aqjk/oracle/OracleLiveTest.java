@@ -29,9 +29,9 @@ class OracleLiveTest {
 
     private static Map<String, Conn> conns() {
         var props = new AqjkProperties("../../../项目交接-服务器及源码信息.md", Map.of(
-                "xj", new Db("新疆库", null, null, null, "新疆联网（新疆库）"),
-                "sg", new Db("陕甘库", null, null, null, "新疆联网（陕甘库，主库）"),
-                "tg", new Db("托管库", null, null, null, "托管矿井")), List.of(), null);
+                "xj", new Db("新疆库", null, null, null, System.getProperty("aqjk.live.xj", "新疆联网（新疆库）"), "XJLW"),
+                "sg", new Db("陕甘库", null, null, null, System.getProperty("aqjk.live.sg", "新疆联网（陕甘库，主库）"), "XKJT"),
+                "tg", new Db("托管库", null, null, null, System.getProperty("aqjk.live.tg", "托管矿井"), "MKTG")), List.of(), null);
         return new DbSettings(props).all();
     }
 
@@ -50,12 +50,21 @@ class OracleLiveTest {
                 assertTrue(db.tables().at(Family.SENSOR_MONITOR, LocalDateTime.now()).isPresent());
                 assertTrue(db.tables().at(Family.SENSOR_ALARM, LocalDateTime.now()).isPresent());
 
-                // 连接上标了程序名；只读事务开得起来（驱动没有自己先开事务，不会报 ORA-01453）
+                assertTrue(db.tables().missingNow().isEmpty(), db.name() + " 看不到：" + db.tables().missingNow());
+
+                // 连接上标了程序名；只读事务开得起来（驱动没有自己先开事务，不会报 ORA-01453）。只读账号看不了 v$session，跳过
                 t0 = System.nanoTime();
-                List<String> who = db.read(QueryKind.REALTIME, "程序名", s -> s.list(
-                        "select program from v$session where sid = sys_context('userenv', 'sid')", rs -> rs.getString(1)));
-                System.out.printf("%s v$session.program = %s，%d 毫秒%n", db.name(), who, (System.nanoTime() - t0) / 1_000_000);
-                assertEquals(List.of("aqjk-api"), who);
+                try {
+                    List<String> who = db.read(QueryKind.REALTIME, "程序名", s -> s.list(
+                            "select program from v$session where sid = sys_context('userenv', 'sid')", rs -> rs.getString(1)));
+                    System.out.printf("%s v$session.program = %s，%d 毫秒%n", db.name(), who, (System.nanoTime() - t0) / 1_000_000);
+                    assertEquals(List.of("aqjk-api"), who);
+                } catch (DbException e) {
+                    assertEquals(DbException.Kind.MISSING_TABLE, e.kind());
+                    System.out.printf("%s 看不了 v$session（只读账号），跳过程序名检查%n", db.name());
+                }
+                String me = db.read(QueryKind.REALTIME, "账号", s -> s.list("select user from dual", rs -> rs.getString(1)).get(0));
+                System.out.printf("%s 登录账号 %s%n", db.name(), me);
 
                 // 实时表：按矿编码过滤
                 Table info = db.tables().fixed(TableCatalog.SENSOR_INFO);

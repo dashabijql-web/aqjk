@@ -20,7 +20,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 一个库的表名单（白名单）。启动时、每天 00:01 / 00:05 / 00:15、遇到 ORA-00942 时从 USER_TABLES 重新查（见 {@link OracleDb}）。
+ * 一个库的表名单（白名单）。启动时、每天 00:01 / 00:05 / 00:15、遇到 ORA-00942 时从 ALL_TABLES 重新查（见 {@link OracleDb}）：
+ * 只查表的主人（解析程序的账号）名下的；用只读账号登录时，ALL_TABLES 里只有授了权的表。
  *
  * <p>分表规则（12-10 只读查过三个库）：原始数据 {@code SENSOR_MONITOR_年月日}、分站 {@code STATION_MONITOR_年月日} 一天一张，
  * 5 分钟统计 {@code SENSOR_STATISTIC_年月} 一月一张，报警 {@code SENSOR_ALARM_年} 一年一张；不带后缀的同名表是空的，不用。
@@ -104,21 +105,28 @@ public final class TableCatalog {
 
     private static final Pattern SPLIT_NAME = Pattern.compile("(SENSOR_MONITOR|STATION_MONITOR|SENSOR_STATISTIC|SENSOR_ALARM)_(\\d{4}|\\d{6}|\\d{8})");
 
-    /** 查表名单的 SQL（只查名字，USER_TABLES 是本账号自己的表）。 */
-    static final String LIST_SQL = "select table_name from user_tables"
-            + " where table_name like 'SENSOR\\_%' escape '\\' or table_name like 'STATION\\_%' escape '\\' or table_name = 'MINE_INFO'";
+    /** 查表名单的 SQL（只查名字；参数是表的主人）。 */
+    static final String LIST_SQL = "select table_name from all_tables where owner = ? and (table_name like 'SENSOR\\_%' escape '\\'"
+            + " or table_name like 'STATION\\_%' escape '\\' or table_name = 'MINE_INFO')";
 
     private final String db;
+    private final String schema;
     private volatile Set<String> names = Set.of();
     private volatile Instant loadedAt;
+    private volatile List<String> missingNow = List.of();
     private Instant lastForced = Instant.EPOCH;
 
-    TableCatalog(String db) {
+    TableCatalog(String db, String schema) {
         this.db = db;
+        this.schema = schema;
+    }
+
+    String schema() {
+        return schema;
     }
 
     /**
-     * 把 USER_TABLES 查到的名字过一遍：只留不分表的那几张、和名字合规又是真实日期的分表。
+     * 把 ALL_TABLES 查到的名字过一遍：只留不分表的那几张、和名字合规又是真实日期的分表。
      * 返回留下的个数。
      */
     int replace(Collection<String> raw, Instant now) {
@@ -137,9 +145,25 @@ public final class TableCatalog {
             if (digits.length() != switch (f.period) { case DAY -> 8; case MONTH -> 6; case YEAR -> 4; }) continue;
             if (f.period.valid(digits)) keep.add(n);
         }
+        LocalDateTime t = LocalDateTime.ofInstant(now, DbTime.ZONE);
+        List<String> miss = new ArrayList<>();
+        for (String f : FIXED) if (!keep.contains(f)) miss.add(f);
+        for (Family f : Family.values()) {
+            String n = f.name() + "_" + f.period.suffix(f.period.start(t));
+            if (!keep.contains(n)) miss.add(n);
+        }
         this.names = Collections.unmodifiableSet(keep);
-        this.loadedAt = now;
+        this.missingNow = List.copyOf(miss);
+        this.loadedAt = now; // 最后写：别的线程看到"载入了"时，名单和缺的表都已经是新的
         return keep.size();
+    }
+
+    /**
+     * 上次载入时就该有、却看不到的表：不分表的那几张，和当天的日表、当月的统计表、当年的报警表。
+     * 不是空的就要查：解析程序没建表，或者只读账号没授权（解析程序每年 12-31 白天一次建好下一年的日表）。
+     */
+    public List<String> missingNow() {
+        return missingNow;
     }
 
     public boolean loaded() {
@@ -159,14 +183,14 @@ public final class TableCatalog {
         requireLoaded();
         if (!FIXED.contains(name)) throw new IllegalArgumentException("不是不分表的表：" + name);
         if (!names.contains(name)) throw new DbException(db, DbException.Kind.MISSING_TABLE, db + " 库没有表 " + name);
-        return new Table(name);
+        return new Table(schema, name);
     }
 
     /** 时刻 t 所在的那张分表；表还没建（或名单里没有）就是空。 */
     public Optional<Table> at(Family f, LocalDateTime t) {
         requireLoaded();
         String n = f.name() + "_" + f.period.suffix(f.period.start(t));
-        return names.contains(n) ? Optional.of(new Table(n)) : Optional.empty();
+        return names.contains(n) ? Optional.of(new Table(schema, n)) : Optional.empty();
     }
 
     /**
@@ -185,7 +209,7 @@ public final class TableCatalog {
             String n = f.name() + "_" + f.period.suffix(start);
             LocalDateTime a = from.isAfter(start) ? from : start;
             LocalDateTime b = to.isBefore(next) ? to : next;
-            parts.add(new Part(names.contains(n) ? new Table(n) : null, n, DbTime.fmt(a), DbTime.fmt(b)));
+            parts.add(new Part(names.contains(n) ? new Table(schema, n) : null, n, DbTime.fmt(a), DbTime.fmt(b)));
             start = next;
         }
         return parts;
@@ -195,7 +219,7 @@ public final class TableCatalog {
      * 拆出来的一段：查 {@code table} 里时间列 ≥ from 且 &lt; to 的行（from、to 是 CHAR(19) 同格式字符串，直接 setString 绑定）。
      *
      * @param table 这段对应的表；null = 名单上没有这张表
-     * @param name  这段本该查的表名（table 为 null 时写日志用）
+     * @param name  这段本该查的表名，不带主人（table 为 null 时写日志用）
      */
     public record Part(Table table, String name, String from, String to) {
         public boolean exists() {

@@ -43,14 +43,18 @@ logging:
       total-size-cap: 1GB
 
 aqjk:
-  # 三个库的连接（url / username / password）只写在仓库外的配置里，这里只放名字
+  # 三个库的连接（url / username / password）只写在仓库外的配置里，这里只放名字和表的主人。
+  # schema = 表的主人（解析程序的账号）；新平台用单独的只读账号登录，SQL 里写"主人.表名"
   dbs:
     xj:
       name: 新疆库
+      schema: XJLW
     sg:
       name: 陕甘库
+      schema: XKJT
     tg:
       name: 托管库
+      schema: MKTG
 
   # 展示的 11 个矿（和 web/src/config/mines.js 一致；地图位置只在前端）。
   # region = 页面上归哪个片区；db = 数据在哪个库。两者不一定相同：张双楼数据在陕甘库，但归徐州片区。

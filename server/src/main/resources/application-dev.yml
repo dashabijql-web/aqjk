@@ -1,14 +1,16 @@
 # Mac 上开发用（--spring.profiles.active=dev，在 server 目录里运行）。
-# 三个库的连接从项目根目录的交接 md 读（和 tools/Q.java 一样），md 里那张表的行名写在下面。
+# 三个库的连接从项目根目录的交接 md 读，md 里那张表的行名写在下面。
+# 用的是新平台自己的只读账号 AQJK_READ（12-10 建，只有 CREATE SESSION + SELECT ANY TABLE）；表的主人见 application.yml 的 schema。
+# tools/Q.java、tools/Plan.java 还是用解析程序的账号（Plan 要写会话临时表）
 aqjk:
   handoff-md: ../../../项目交接-服务器及源码信息.md
   dbs:
     xj:
-      handoff-row: 新疆联网（新疆库）
+      handoff-row: 新疆联网（新疆库，aqjk 只读）
     sg:
-      handoff-row: 新疆联网（陕甘库，主库）
+      handoff-row: 新疆联网（陕甘库，aqjk 只读）
     tg:
-      handoff-row: 托管矿井
+      handoff-row: 托管矿井（aqjk 只读）
 
 logging:
   file:

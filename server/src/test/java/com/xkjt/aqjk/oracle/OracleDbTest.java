@@ -27,7 +27,7 @@ class OracleDbTest {
         OracleProperties p = new OracleProperties(true, 2, 5, Duration.ofSeconds(5), Duration.ofSeconds(3), Duration.ofSeconds(8),
                 Duration.ofSeconds(15), Duration.ofSeconds(20), 3, queueWait, 500, maxRows, Duration.ofSeconds(60), retry,
                 Duration.ofSeconds(2));
-        db = new OracleDb("xj", "新疆库", jdbc.dataSource(), p);
+        db = new OracleDb("xj", "新疆库", "XJLW", jdbc.dataSource(), p);
         return db;
     }
 
@@ -91,7 +91,7 @@ class OracleDbTest {
     void missingTableTriggersOneRefreshWithinCooldown() throws Exception {
         open();
         jdbc.responder = sql -> {
-            if (sql.contains("user_tables")) return List.<Object[]>of(new Object[] { "SENSOR_INFO" });
+            if (sql.contains("all_tables")) return List.<Object[]>of(new Object[] { "SENSOR_INFO" });
             throw new SQLException("ORA-00942: table or view does not exist", "42000", 942);
         };
         for (int i = 0; i < 3; i++) {
@@ -101,7 +101,7 @@ class OracleDbTest {
         }
         waitFor(() -> db.tables().loaded());
         Thread.sleep(200);
-        assertEquals(1, jdbc.log.stream().filter(l -> l.contains("user_tables")).count());
+        assertEquals(1, jdbc.log.stream().filter(l -> l.contains("all_tables")).count());
     }
 
     @Test
@@ -156,6 +156,8 @@ class OracleDbTest {
         jdbc.responder = sql -> List.<Object[]>of(new Object[] { "SENSOR_INFO" }, new Object[] { "SENSOR_ALARM_2026" });
         waitFor(() -> db.tables().loaded());
         assertEquals(2, db.tables().size());
+        assertTrue(jdbc.log.contains("bind:XJLW")); // 按表的主人查名单
+        assertTrue(db.health().tablesMissingNow().contains("STATION_INFO")); // 看不到的表报出来
     }
 
     @Test

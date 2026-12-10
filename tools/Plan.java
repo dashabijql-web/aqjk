@@ -5,7 +5,7 @@ import java.util.regex.*;
 
 /**
  * 看 SQL 的执行计划（A2 起：每条上线的 SQL 先在三个库各看一遍，确认走索引、没有百万行的全表扫）。
- * 用法：java -cp ojdbc8.jar tools/Plan.java <xj|sg|tg|all> "select ..." ...
+ * 用法：java -cp ojdbc8.jar tools/Plan.java <xj|sg|tg|all> "select ... from XJLW.SENSOR_INFO ..." ...（表名带主人：xj 是 XJLW、sg 是 XKJT、tg 是 MKTG）
  *
  * <p>只做 EXPLAIN PLAN，不执行 SQL 本身。EXPLAIN PLAN 要往 PLAN_TABLE 写几行（Oracle 自带的会话级临时表，别的会话看不到），
  * 所以这里不能开只读事务；看完 rollback，什么也不留下。SQL 只许 SELECT / WITH 开头（和后端 SqlGuard 一样）。
@@ -17,9 +17,10 @@ public class Plan {
     static final String MD = "/Users/jiangqianli/Documents/xjlw/项目交接-服务器及源码信息.md";
     static final Map<String, String> KEYS = new LinkedHashMap<>();
     static {
-        KEYS.put("xj", "新疆联网（新疆库）");
-        KEYS.put("sg", "新疆联网（陕甘库，主库）");
-        KEYS.put("tg", "托管矿井");
+        // 用新平台的只读账号 AQJK_READ（12-10 建）：EXPLAIN PLAN 只写 Oracle 自带的会话临时表，只读账号就够；SQL 里表名写成"主人.表名"
+        KEYS.put("xj", "新疆联网（新疆库，aqjk 只读）");
+        KEYS.put("sg", "新疆联网（陕甘库，aqjk 只读）");
+        KEYS.put("tg", "托管矿井（aqjk 只读）");
     }
     static final Pattern BIG_FULL = Pattern.compile("TABLE ACCESS FULL\\s*\\|\\s*(SENSOR_MONITOR_|STATION_MONITOR_|SENSOR_STATISTIC_)\\w*");
     /** 计划表格的一行：| Id | Operation | Name | Rows | */

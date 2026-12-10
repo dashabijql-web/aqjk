@@ -31,8 +31,9 @@
 - `tools/Q.java` 只读查库小工具（Oracle 11.2，Python 驱动连不上，用 JDBC）：
   `java -cp ~/.m2/repository/com/oracle/database/jdbc/ojdbc8/19.33.0.0/ojdbc8-19.33.0.0.jar tools/Q.java <xj|sg|tg> "select ..."`（19.3 的旧路径 `~/.m2/repository/com/oracle/ojdbc/ojdbc8/19.3.0.0/` 也能用）
   账号从项目根目录的交接 md 里读，连接设为只读。
-- `tools/Plan.java` 看执行计划（A2 起每条上线的 SQL 都先看三个库）：`java -cp <同上的 ojdbc8> tools/Plan.java all "select ... where sensor_code = :b1 and updatetime >= :b2"`。只 EXPLAIN、不执行；大分表全表扫、估计百万行以上的整表 / 整索引扫描会标出来（退出码 2）
-- 后端取数层（A2）：`server/src/main/java/com/xkjt/aqjk/oracle/`。`OracleDbs.get("xj")` 拿到一个库，`read(QueryKind, 名字, s -> s.list(sql, 行转换, 参数...))` 查（只读事务、限时、出错统一成 `DbException`），定时采集用 `scheduleCollect`，页面点出来的查询用 `online`；SQL 里的表名只从 `tables()`（白名单）拿，时间参数用 `DbTime.fmt`。连三个真库的测试平时不跑：`cd server && mvn -q test -Dtest=OracleLiveTest -Daqjk.live=true`
+- `tools/Plan.java` 看执行计划（A2 起每条上线的 SQL 都先看三个库）：`java -cp <同上的 ojdbc8> tools/Plan.java <xj|sg|tg> "select ... from XJLW.SENSOR_MONITOR_20261209 where sensor_code = :b1 and updatetime >= :b2"`（表名带主人：xj 是 XJLW、sg 是 XKJT、tg 是 MKTG；`all` 只适合不带主人的 SQL）。只 EXPLAIN、不执行；大分表全表扫、估计百万行以上的整表 / 整索引扫描会标出来（退出码 2）。用新平台的只读账号登录
+- **三个库的账号**：新平台（后端、本机 dev、连真库测试、`Plan.java`）用只读账号 `AQJK_READ`（12-10 建，`CREATE SESSION` + `SELECT ANY TABLE`，密码在交接 md"…（aqjk 只读）"三行），表的主人在 `application.yml` 的 `aqjk.dbs.xx.schema`；`Q.java` 还用解析程序的账号（要查 `dba_*`、`v$`）
+- 后端取数层（A2）：`server/src/main/java/com/xkjt/aqjk/oracle/`。`OracleDbs.get("xj")` 拿到一个库，`read(QueryKind, 名字, s -> s.list(sql, 行转换, 参数...))` 查（只读事务、限时、出错统一成 `DbException`），定时采集用 `scheduleCollect`，页面点出来的查询用 `online`；SQL 里的表名只从 `tables()`（白名单）拿，时间参数用 `DbTime.fmt`。连三个真库的测试平时不跑：`cd server && mvn -q test -Dtest=OracleLiveTest -Daqjk.live=true`（默认用解析程序的账号；用只读账号加 `"-Daqjk.live.xj=新疆联网（新疆库，aqjk 只读）"` 等三个参数，行名见交接 md）
 - `tools/voice/` 离线语音包（2026-12-09）：报警播报用的录音片段，Qwen3-TTS 在 HP战99 上预先生成，页面报警时按顺序拼起来放（`web/src/utils/sound.js`），不连外网。成品在 `web/public/voice/v1/`（文件名是那句字的哈希，`web/src/utils/voiceText.js` 的 `clipId`）
   - 念什么：`web/src/utils/voiceText.js`（页面和脚本共用，改了念法要重新生成）
   - 测点：`sensors.tsv`，三个库只读查有效的甲烷、CO 测点（每个库只查 `mines.js` 里 `db` 是它的矿）：
