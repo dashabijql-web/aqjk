@@ -57,6 +57,14 @@ class AqjkApplicationTests {
     }
 
     @Test
+    void jar里只有这一次打包的页面文件() throws IOException {
+        // 旧的打包文件留在 jar 里会被当成公开文件给出去（12-10：A1a 拆包前的入口里有首页和演示数据）
+        var r = new PathMatchingResourcePatternResolver();
+        assertThat(r.getResources("classpath:/static/assets/index-*.js")).as("公开入口只能有一个").hasSize(1);
+        assertThat(r.getResources("classpath:/static/assets/app/Home-*.js")).as("首页那一包只能有一个").hasSize(1);
+    }
+
+    @Test
     void 健康检查不带库的地址() throws Exception {
         mvc.perform(get("/api/health"))
                 .andExpect(status().isOk())

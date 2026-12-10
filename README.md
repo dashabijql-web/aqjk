@@ -20,10 +20,13 @@
   - 配置：`src/main/resources/application.yml` 是默认值（11 个矿、现场特例规则 `aqjk.rules`，不含账号密码）。三个库的连接：128.4 上写在服务目录 `config/application.yml`（样子见 `server/config-example/`，不进仓库）；Mac 上用 dev 配置（`--spring.profiles.active=dev`，在 `server` 目录里运行）从项目根目录的交接 md 读。缺了哪个库、矿配错了库，启动时直接报错说清楚
   - 前端 `npm run dev` 时 `/api` 转给本机 18080
   - **登录（A1a，2026-12-10）**：Spring Security 7.2，设计照 `docs/布局评审-Gemini-第八轮.md` 末尾"用户的决定"，做法和数值见计划 A1a 下面 1～8 步。代码在 `server/src/main/java/com/xkjt/aqjk/auth/`（`SecurityConfig` 是总入口），本机 SQLite 在 `local/`（文件 `data/aqjk.db`，相对服务目录，不进仓库）
-    - 不用登录的只有：登录页本身（`index.html`、`assets/` 下的入口、`fonts/`、`geo/`）、`/api/health`、`/api/auth/me`、`/api/auth/password`。首页和演示数据在 `assets/app/`、语音包 `voice/`、其余 `/api/**` 都要登录，没登录回 401 + 原因码
-    - 新写 `/api/**` 接口必须标 `@RequireMineScope`（业务数据，方法里用 `MineAccessGuard` 按账号的矿取数）/ `@SessionEndpoint` / `@AdminOnly` / `@AuditorOnly` / `@PublicEndpoint` 之一，漏了服务起不来；10 秒一次的轮询接口要加进 `SessionGuardFilter.POLLING`（不算"在用"）
-    - 账号用命令行管（在服务目录里运行，服务开着也行）：`java -jar aqjk.jar init-accounts`（第一次部署建 sysadmin、sec_auditor、xkjt，密码只显示一次）、`user list`、`user create 账号 --role=VIEWER|OPERATOR --all|--region=xj|--mines=矿名`、`user scope|passwd|unlock|disable|enable|kick 账号`、`audit [条数]`；`help` 看全部。ssh 远程跑中文乱码加 `--utf8`
-    - 本机测试：`cd server && java -jar target/aqjk.jar --spring.profiles.active=dev`（测空闲超时可加 `--aqjk.auth.idle-timeout=3m`），先用上面的命令行在 `server/data/` 里建本机账号
+    - 不用登录的只有：登录页本身（`index.html`、`assets/` 下**一层**的入口 js、css、字体，`fonts/`、`geo/`）、`/api/health`、`/api/auth/me`、`/api/auth/password`。首页和演示数据在 `assets/app/`、语音包 `voice/`、其余 `/api/**` 都要登录，没登录回 401 + 原因码；这两个目录每次向服务器确认、只许浏览器自己缓存（`WebConfig`）。被挤下线、账号变了时按 F5，后端跳回 `/?reason=kicked|changed`，登录框照原因提示
+    - 打包前 pom 会先清掉 `target/classes/static`（不清的话旧打包文件一直留在 jar 里，12-10 出过拆包前的入口带着演示数据还在公开目录的事），测试里也查"入口、首页那一包各只有一个"
+    - 新写接口路径必须在 `/api/` 下，且标 `@RequireMineScope`（业务数据：参数里要有 `@AuthenticationPrincipal AqjkUser`，方法里用 `MineAccessGuard` 按账号的矿取数）/ `@SessionEndpoint` / `@AdminOnly` / `@AuditorOnly` / `@PublicEndpoint` 之一；`@PublicEndpoint` 和 `SecurityConfig.PUBLIC_API` 要一一对上、不许通配。不合格服务起不来（`ApiAnnotationCheck`）。10 秒一次的轮询接口要加进 `SessionGuardFilter.POLLING`（不算"在用"）
+    - 账号用命令行管（服务开着也行）：`java -jar aqjk.jar init-accounts`（第一次部署建 sysadmin、sec_auditor、xkjt，密码只显示一次）、`user list`、`user create 账号 --role=VIEWER|OPERATOR --all|--region=xj|--mines=矿名`、`user scope|passwd|unlock|disable|enable|kick 账号`、`audit [条数] [--event=LOGIN_FAIL] [--level=WARN|HIGH] [--user=账号]`；`help` 看全部。ssh 远程跑中文乱码加 `--utf8`
+      - 找库：当前目录有 `config/application.yml` 就按当前目录，否则按 jar 所在目录；库文件不存在就不做（只有 `init-accounts` 会新建），用 `--db=文件` 指定别的。审计里操作人记成 `CLI_LOCAL:Windows用户名@主机名`
+      - 锁定：同一账号同一台电脑连续错 5 次锁 15 分钟；个人账号 15 分钟内各处合计错 20 次整个账号锁，**通用账号不加这一层**（用户 12-10 定）；`user unlock` 连最近的输错记录一起清
+    - 本机测试：`cd server && java -jar target/aqjk.jar --spring.profiles.active=dev`（测空闲超时可加 `--aqjk.auth.idle-timeout=3m`）。本机账号在 `server/data/aqjk.db`，在 `server` 目录里跑命令行要加 `--db=data/aqjk.db`（那里没有 `config/`，不加会去 `target/` 下找）
 - `tools/Q.java` 只读查库小工具（Oracle 11.2，Python 驱动连不上，用 JDBC）：
   `java -cp ~/.m2/repository/com/oracle/ojdbc/ojdbc8/19.3.0.0/ojdbc8-19.3.0.0.jar tools/Q.java <xj|sg|tg> "select ..."`
   账号从项目根目录的交接 md 里读，连接设为只读。

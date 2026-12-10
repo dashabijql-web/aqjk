@@ -32,9 +32,13 @@ async function call(path, init = {}) {
   return res
 }
 
-/** 开页时问：登录没有、我是谁。返回 { authenticated, user?, idleTimeoutSeconds, touchSeconds }；连不上抛 Offline */
+/**
+ * 开页时问：登录没有、我是谁。返回 { authenticated, user?, idleTimeoutSeconds, touchSeconds }；连不上抛 Offline。
+ * 被挤下线、账号变了以后的第一个请求后端回 401 + 原因码：返回 { authenticated: false, reason }，不当成连不上（第十轮 6-1）
+ */
 export async function me() {
   const res = await call('me')
+  if (res.status === 401) return { authenticated: false, reason: (await json(res)).code || 'UNAUTHORIZED' }
   if (!res.ok) throw new Offline(`接口返回 ${res.status}`)
   return json(res)
 }
@@ -72,18 +76,21 @@ export async function changePassword(username, oldPassword, newPassword) {
   return res.ok ? { ok: true } : { ok: false, ...body }
 }
 
+/** 退出。返回服务器收到没有（false = 网断了等：服务器上的会话和记住我都还在，要提示用户） */
 export async function logout() {
   try {
-    await post('logout')
+    return (await post('logout')).ok
   } catch {
-    // 连不上也照样回登录页
+    return false
   }
 }
 
-/** 报"在用"（前端动了鼠标键盘时最多 5 分钟一次）。会话没了返回 401 的原因码，否则返回 '' */
+/** 报"在用"（前端动了鼠标键盘时报一次）。会话没了返回 401 的原因码，报上了返回 ''；没报上（断网、5xx、403）抛 Offline */
 export async function touch() {
   const res = await post('touch')
-  return res.status === 401 ? (await json(res)).code || 'UNAUTHORIZED' : ''
+  if (res.status === 401) return (await json(res)).code || 'UNAUTHORIZED'
+  if (!res.ok) throw new Offline(`接口返回 ${res.status}`)
+  return ''
 }
 
 /** 轮询登录状态（演示数据阶段代替 /api/screen；后端不把它算"在用"）。会话没了返回原因码，否则 '' */
@@ -98,4 +105,8 @@ export const REASON_TEXT = {
   KICKED_OUT: '账号已在其他位置登录，请重新登录',
   ACCOUNT_CHANGED: '账号已停用或权限有变动，请重新登录',
   UNAUTHORIZED: '请重新登录',
+  LOGOUT_FAILED: '退出没送到服务器，公用电脑请关掉浏览器', // 服务器上的会话、记住我都还在
 }
+
+// 后端跳回登录页时带的 ?reason=（被挤下线、账号变了时按了 F5，第十轮 3-1）→ 原因码
+export const URL_REASON = { kicked: 'KICKED_OUT', changed: 'ACCOUNT_CHANGED', expired: 'SESSION_EXPIRED' }

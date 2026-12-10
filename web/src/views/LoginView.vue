@@ -211,7 +211,8 @@ function startTick() {
     }
   }, 1000)
 }
-const locked = computed(() => !!lock.value && username.value.trim() === lock.value.user && now.value < lock.value.until)
+// 账号名不分大小写（后端按小写记锁）
+const locked = computed(() => !!lock.value && username.value.trim().toLowerCase() === lock.value.user && now.value < lock.value.until)
 const p2 = (n) => String(n).padStart(2, '0')
 const lockLeft = computed(() => {
   const sec = lock.value ? Math.max(0, Math.ceil((lock.value.until - now.value) / 1000)) : 0
@@ -248,17 +249,18 @@ function need(text, which, el) {
 }
 
 function lockFor(seconds) {
-  lock.value = { user: username.value.trim(), until: Date.now() + seconds * 1000 }
+  lock.value = { user: username.value.trim().toLowerCase(), until: Date.now() + seconds * 1000 }
   now.value = Date.now()
   startTick()
 }
 
 // 登录成功：不整页刷新（第八轮评审）。登录框往右退、地图滑到首页的位置并暗下去，450 毫秒后切到首页；
 // App 同时预先拉首页那一包。声音在点"登录"（或按回车）的那一下已经解锁了（utils/sound 的 initAudio），进首页不用再点
+let leaveTimer
 function leave(me) {
   emit('login', me)
   leaving.value = true
-  setTimeout(() => emit('done'), STILL ? 0 : 450)
+  leaveTimer = setTimeout(() => emit('done'), STILL ? 0 : 450)
 }
 
 async function submit() {
@@ -385,7 +387,11 @@ onMounted(() => {
   else if (DEMO === 'pwd') newEl.value?.focus()
   else if (!DEMO) userEl.value?.focus()
 })
-onBeforeUnmount(() => clearInterval(tick))
+// 退场那 450 毫秒里被别的标签页退回（登录页重新挂）：旧的定时器不能再把页面切到首页（第十轮 6-5）
+onBeforeUnmount(() => {
+  clearInterval(tick)
+  clearTimeout(leaveTimer)
+})
 </script>
 
 <style scoped>

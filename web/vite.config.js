@@ -4,7 +4,7 @@ import vue from '@vitejs/plugin-vue'
 // 登录前不露数据（A1a）：登录页用的代码打进入口 assets/index-*.js（公开），首页、演示数据等登录后才用的
 // 全部分到 assets/app/（后端要登录才给）。这个插件在打包时检查：入口里不许有演示数据、首页；
 // 入口以外的 js 都必须在 assets/app/ 里。不合格直接打包失败，免得哪天顺手一个 import 把数据带进公开的包
-const PRIVATE = ['/src/mock/', '/src/Home.vue', '/src/layouts/']
+const PRIVATE = ['/src/mock/', '/src/Home.vue', '/src/layouts/', '/src/api/index.js']
 function checkPublicEntry() {
   return {
     name: 'aqjk-check-public-entry',

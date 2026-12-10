@@ -6,7 +6,7 @@
       @login="onLogin" @done="enterHome" />
     <div v-else-if="phase === 'home'" class="screen" :style="screenStyle">
       <!-- 首页和演示数据在单独一包（assets/app/），登录后才向后端要 -->
-      <Home :from-login="fromLogin" :user="user" :auth="authOn" @lost="onLost" @logout="doLogout" />
+      <Home :key="homeKey" :from-login="fromLogin" :user="user" :auth="authOn" @lost="onLost" @logout="doLogout" />
     </div>
   </div>
 </template>
@@ -14,17 +14,27 @@
 <script setup>
 import { ref, reactive, computed, provide, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import * as auth from './api/auth'
-import { initAudio, stopSpeak, loadVoicePack } from './utils/sound'
+import { initAudio, stopSpeak, stopTone, loadVoicePack } from './utils/sound'
 import LoginView from './views/LoginView.vue'
 
 const Q = new URLSearchParams(location.search)
+// 被挤下线、账号变了时按 F5，后端跳回 /?reason=kicked|changed：记下原因，从地址栏去掉（再刷新不重复提示）
+const URL_REASON = auth.URL_REASON[Q.get('reason')] || ''
+if (Q.has('reason')) {
+  const u = new URL(location.href)
+  u.searchParams.delete('reason')
+  history.replaceState(history.state, '', u.pathname + u.search + u.hash)
+}
 const loadHome = () => import('./Home.vue')
-// 首页那一包要登录才给：万一下载时会话刚好没了（401）或网络抖了，重试两次，还不行就重新问登录状态（没登录就回登录页），不留空白屏
+// 首页那一包要登录才给：万一下载时会话刚好没了（401）或网络抖了，重试两次，还不行就重新问登录状态（没登录就回登录页）。
+// 还登录着的话换个 key 重新挂一次（失败过的异步组件不会自己再下载，第十轮 6-4），不留空白屏
+let homeFailed = false
 const Home = defineAsyncComponent({
   loader: loadHome,
   onError(err, retry, fail, attempts) {
     if (attempts <= 2) return setTimeout(retry, 1000)
     fail()
+    homeFailed = true
     boot()
   },
 })
@@ -54,8 +64,10 @@ const reason = ref('') // 被退回登录页的原因码（SESSION_EXPIRED / KIC
 const offline = ref(false) // 连不上服务器
 const loginKey = ref(0) // 每次回登录页都重新挂一个（入场动画、表单状态从头来）
 const fromLogin = ref(false) // 从登录页切过来的：首页顶栏标题已经亮着，不再重放入场
-let cfg = { touchSeconds: 300 }
+const homeKey = ref(0) // 首页那一包下载失败、恢复后加一，重新挂
+let cfg = { touchSeconds: 300, idleTimeoutSeconds: 1800 }
 let retry
+let loggingOut = false
 
 async function boot() {
   clearTimeout(retry)
@@ -63,15 +75,21 @@ async function boot() {
     const m = await auth.me()
     authOn.value = true
     offline.value = false
-    cfg = m
+    if (m.idleTimeoutSeconds) cfg = m
     if (m.authenticated) {
       user.value = m.user
+      if (homeFailed) {
+        homeFailed = false
+        homeKey.value++
+      }
       phase.value = 'home'
       startActivity()
       loadVoicePack()
     } else if (phase.value === 'home') {
-      backToLogin('UNAUTHORIZED')
+      backToLogin(m.reason || 'UNAUTHORIZED')
     } else {
+      // 开页就没登录：后端跳回来带的原因、或被挤下线后第一次问到的原因，登录框上提示
+      if (!reason.value) reason.value = URL_REASON || m.reason || ''
       phase.value = 'login'
     }
   } catch (e) {
@@ -117,6 +135,8 @@ function enterHome() {
 function backToLogin(code) {
   stopActivity()
   stopSpeak()
+  stopTone()
+  homeFailed = false
   user.value = null
   fromLogin.value = false
   reason.value = code || ''
@@ -124,13 +144,24 @@ function backToLogin(code) {
   phase.value = 'login'
 }
 function onLost(code) {
+  if (loggingOut) return // 正在退出：退出请求和轮询前后脚到，轮询回的 401 不算"被退回"
   backToLogin(code)
   channel?.postMessage({ type: 'lost', code })
 }
+// 退出：先停声音、通知别的标签页（它们马上停声音回登录页），等服务器回话再回登录页（第十轮 6-3）。
+// 没送到（网断了）：服务器上的会话和记住我都还在，公用电脑上刷新又会进来——登录页上明说
 async function doLogout() {
-  backToLogin('')
-  await auth.logout()
+  if (loggingOut) return
+  loggingOut = true
+  stopSpeak()
+  stopTone()
   channel?.postMessage({ type: 'logout' })
+  try {
+    const ok = await auth.logout()
+    backToLogin(ok ? '' : 'LOGOUT_FAILED')
+  } finally {
+    loggingOut = false
+  }
 }
 
 const channel = 'BroadcastChannel' in window ? new BroadcastChannel('aqjk-auth') : null
@@ -146,21 +177,24 @@ if (channel) {
 }
 
 // ---- 报"在用"：动了鼠标键盘，最多每 5 分钟告诉后端一次（30 分钟都没报就退出；10 秒一次的取数不算在用） ----
+// 间隔不超过空闲时长的 1/3（本机测试把空闲调短时也不会动着鼠标被退出）；报上了才算，没报上 10 秒后动了再报（第十轮 6-2）
 const ACT_EVENTS = ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchstart']
-let lastTouch = 0
+let nextTouchAt = 0
 let touching = false
+const touchGap = () => Math.min(cfg.touchSeconds || 300, Math.floor((cfg.idleTimeoutSeconds || 1800) / 3)) * 1000
 function onActivity() {
-  const now = Date.now()
-  if (touching || now - lastTouch < (cfg.touchSeconds || 300) * 1000) return
-  lastTouch = now
+  if (touching || Date.now() < nextTouchAt) return
   touching = true
   auth.touch()
-    .then((code) => code && phase.value === 'home' && onLost(code))
-    .catch(() => {}) // 网断了：下次动的时候再报
+    .then((code) => {
+      if (code) phase.value === 'home' && onLost(code)
+      else nextTouchAt = Date.now() + touchGap()
+    })
+    .catch(() => (nextTouchAt = Date.now() + 10000))
     .finally(() => (touching = false))
 }
 function startActivity() {
-  lastTouch = Date.now() // 刚登录 / 刚开页，后端已经算过一次"在用"
+  nextTouchAt = Date.now() + touchGap() // 刚登录 / 刚开页，后端已经算过一次"在用"
   ACT_EVENTS.forEach((ev) => window.addEventListener(ev, onActivity, { capture: true, passive: true }))
 }
 function stopActivity() {

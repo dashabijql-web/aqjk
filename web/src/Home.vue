@@ -75,6 +75,7 @@ const REFRESH = 10000 // 协议规定实时数据最多 20 秒传一次，10 秒
 const data = ref(null)
 const error = ref('')
 let timer
+let fireTimers = []
 let lost = false
 async function load() {
   if (lost) return
@@ -130,11 +131,14 @@ onMounted(() => {
   load()
   timer = setInterval(load, REFRESH)
   // 演示数据 ?fire=8：到点多取一次数，报警时刻不用等 10 秒一次的刷新（见 mock/screen.js）
-  if (USE_MOCK) MOCK_FIRE_AT.forEach((s) => setTimeout(load, s * 1000 + 50))
+  if (USE_MOCK) fireTimers = MOCK_FIRE_AT.map((s) => setTimeout(load, s * 1000 + 50))
   setGas('ch4')
 })
+// 卸载（退出、回登录页）后不再取数：不然到点的定时器还会问一次登录状态、拿到 401 又报一次"被退回"（第十轮 6-5）
 onBeforeUnmount(() => {
+  lost = true
   clearInterval(timer)
+  fireTimers.forEach(clearTimeout)
   clearInterval(gasTimer)
   stopSpeak()
 })

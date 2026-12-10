@@ -99,6 +99,9 @@
                 <fail message="找不到 web/dist/index.html：先在 code/aqjk/web 里 npm run build（或直接用 server/build.sh）">
                   <condition><not><available file="${web.dist}/index.html"/></not></condition>
                 </fail>
+                <!-- 先清掉上次拷进来的页面：不清的话旧的打包文件会一直留在 jar 里（12-10 查出来：A1a 拆包前的公开入口
+                     index-*.js 里有首页和演示数据，还在公开的 assets/ 下，不登录就能下载） -->
+                <delete dir="${project.build.outputDirectory}/static"/>
               </target>
             </configuration>
           </execution>
