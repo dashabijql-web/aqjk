@@ -25,7 +25,7 @@
       </section>
 
       <!-- 真的表单（不是只用 JS 提交）：浏览器的"记住密码"才认得出来（web.dev 登录表单做法） -->
-      <form ref="cardEl" class="card" method="post" action="login" novalidate @submit.prevent="submit">
+      <form v-if="mode === 'login'" ref="cardEl" class="card" method="post" action="api/auth/login" novalidate @submit.prevent="submit">
         <i class="corner tl" /><i class="corner tr" /><i class="corner bl" /><i class="corner br" />
         <i class="scan" />
         <WingTitle title="账号登录" sub="集团内网专用" />
@@ -35,7 +35,7 @@
           <span class="box" :class="{ bad: bad === 'user' || bad === 'both' }">
             <svg viewBox="0 0 24 24" class="ico"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8" /></svg>
             <input id="username" ref="userEl" v-model="username" name="username" autocomplete="username" placeholder="请输入账号" spellcheck="false" autocapitalize="off"
-              @input="bad = ''" @keydown="caps" @keyup="caps" />
+              @input="bad = ''; err = ''" @keydown="caps" @keyup="caps" />
           </span>
         </label>
 
@@ -44,7 +44,7 @@
           <span class="box" :class="{ bad: bad === 'pass' || bad === 'both' }">
             <svg viewBox="0 0 24 24" class="ico"><rect x="4.5" y="10.5" width="15" height="10" rx="1.5" /><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" /></svg>
             <input id="current-password" ref="passEl" v-model="password" :type="showPass ? 'text' : 'password'" name="password" autocomplete="current-password" placeholder="请输入密码"
-              @input="bad = ''" @keydown="caps" @keyup="caps" @pointerdown="caps" @blur="capsOn = false" />
+              @input="bad = ''; err = ''" @keydown="caps" @keyup="caps" @pointerdown="caps" @blur="capsOn = false" />
             <!-- 大写锁定：密码框里眼睛左边一个小徽标（不占提示行，和报错不会互相盖住） -->
             <Transition name="caps"><span v-if="capsOn" class="capsb" title="大写锁定已打开">CAPS</span></Transition>
             <button type="button" class="eye" :class="{ on: showPass }" :title="showPass ? '隐藏密码' : '显示密码'" :aria-label="showPass ? '隐藏密码' : '显示密码'" @click="showPass = !showPass">
@@ -70,6 +70,46 @@
         <p class="help">没有账号或忘了密码，请联系系统管理员</p>
       </form>
 
+      <!-- 改密码（个人账号密码到期、被管理员重置后，登录时回 PWD_EXPIRED 就切到这一屏；通用账号不会到这里） -->
+      <form v-else ref="cardEl" class="card change" novalidate @submit.prevent="submitChange">
+        <i class="corner tl" /><i class="corner tr" /><i class="corner bl" /><i class="corner br" />
+        <i class="scan" />
+        <WingTitle title="修改密码" :sub="username.trim()" />
+        <!-- 给浏览器的密码管理器认账号用，不显示 -->
+        <input class="hide" name="username" autocomplete="username" :value="username.trim()" readonly tabindex="-1" aria-hidden="true" />
+
+        <label class="field" for="new-password">
+          <span class="lab">新密码</span>
+          <span class="box" :class="{ bad: bad === 'new' }">
+            <svg viewBox="0 0 24 24" class="ico"><rect x="4.5" y="10.5" width="15" height="10" rx="1.5" /><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" /></svg>
+            <input id="new-password" ref="newEl" v-model="newPass" :type="showPass ? 'text' : 'password'" name="new-password" autocomplete="new-password" placeholder="请输入新密码"
+              @input="bad = ''; err = ''" @keydown="caps" @keyup="caps" @blur="capsOn = false" />
+            <Transition name="caps"><span v-if="capsOn" class="capsb" title="大写锁定已打开">CAPS</span></Transition>
+            <button type="button" class="eye" :class="{ on: showPass }" :title="showPass ? '隐藏密码' : '显示密码'" :aria-label="showPass ? '隐藏密码' : '显示密码'" @click="showPass = !showPass">
+              <svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /><path v-if="!showPass" d="M4 4l16 16" /></svg>
+            </button>
+          </span>
+        </label>
+
+        <label class="field" for="new-password2">
+          <span class="lab">再输一次</span>
+          <span class="box" :class="{ bad: bad === 'new2' }">
+            <svg viewBox="0 0 24 24" class="ico"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+            <input id="new-password2" ref="new2El" v-model="newPass2" :type="showPass ? 'text' : 'password'" autocomplete="new-password" placeholder="再输一次新密码"
+              @input="bad = ''; err = ''" @keydown="caps" @keyup="caps" @blur="capsOn = false" />
+          </span>
+        </label>
+        <p class="rule">10～64 位；大写、小写、数字、符号至少 3 类<br>不能含账号名，不能和最近 3 次一样</p>
+
+        <p class="msg multi" :class="msg.kind" role="alert">{{ msg.text }}</p>
+
+        <button class="go" :class="{ locked }" type="submit" :disabled="busy || locked">
+          <span v-if="locked">已锁定 <b class="num">({{ lockLeft }})</b></span>
+          <span v-else>{{ busy ? '正在修改' : '确认修改' }}</span>
+        </button>
+        <p class="help"><a href="#" @click.prevent="toLogin()">返回登录</a></p>
+      </form>
+
       <footer class="foot">徐矿集团安全监控联网平台　·　仅限集团内网使用　·　建议使用 Edge 浏览器</footer>
     </div>
   </div>
@@ -82,24 +122,37 @@ import TopBar from '../components/a/TopBar.vue'
 import WingTitle from '../components/a/WingTitle.vue'
 import { MINES } from '../config/mines'
 import { LITE } from '../config/lite'
+import * as auth from '../api/auth'
 
-// fit：App 算好的整屏缩放（s 倍数，x、y 居中留的边）
-const props = defineProps({ fit: { type: Object, default: () => ({ s: 1, x: 0, y: 0 }) } })
-// login：账号密码对了（App 这时开始取首屏数据）；done：退场动画放完，切到首页
+const props = defineProps({
+  fit: { type: Object, default: () => ({ s: 1, x: 0, y: 0 }) }, // App 算好的整屏缩放（s 倍数，x、y 居中留的边）
+  demo: Boolean, // 本机没起后端时看样子（见下面 DEMO）
+  reason: { type: String, default: '' }, // 被退回登录页的原因码（SESSION_EXPIRED / KICKED_OUT / ACCOUNT_CHANGED）
+  offline: Boolean, // 连不上服务器（App 10 秒后再试）
+})
+// login(me)：账号密码对了（App 记下账号、预先拉首页那一包）；done：退场动画放完，切到首页
 const emit = defineEmits(['login', 'done'])
 
 const q = new URLSearchParams(location.search)
 const STILL = q.has('still')
-// 样稿阶段还没有后端，用网址参数看几种状态（截图、评审用）：
+// 本机开发没起后端时（App 传 demo），用网址参数看几种状态（截图、评审用）：
 //   ?login=err   刚输错一次的样子；之后每点一次登录都算输错，再错 4 次锁定
 //   ?login=lock  这个账号已锁定，按钮上倒计时；账号改成别的就能点
 //   ?login=caps  大写锁定
-//   &reason=expired / kicked  从首页被退回登录页时的提示（A1a：会话超时 / 在别处登录被挤掉）
+//   ?login=pwd   密码到期、改密码那一屏
+//   &reason=expired / kicked  从首页被退回登录页时的提示
 //   不带这些：随便输个账号密码就当登录成功
-const DEMO = q.get('login') || ''
-const REASON = { expired: '登录已超时，请重新登录', kicked: '账号已在其他位置登录，请重新登录' }[q.get('reason')] || ''
+// 有后端时这些参数都不管用，一律真提交
+const DEMO = props.demo ? q.get('login') || '' : ''
 const MAX_TRIES = 5
 const LOCK_MIN = 15
+// 后端原因码 → 登录框上的话（提示行一行放得下的长度）
+const CODE_TEXT = {
+  DISABLED: '账号已停用，请联系系统管理员',
+  EXPIRED: '账号已到期，请联系系统管理员',
+  CLI_ONLY: '管理员、审计员账号请在服务器本机操作',
+  NOT_ALLOWED: '通用账号不能自己改密码，请联系管理员',
+}
 
 // ---- 两层的位置：背景层和首页一样等比缩放；前景层占满窗口，窗口比 1920×1080 小时不缩（按真实像素），比它大时跟着放大 ----
 const W = 1920, H = 1080
@@ -118,7 +171,7 @@ const MAP_CENTER = ['42%', '54%']
 const decorMines = MINES.map((m) => ({ code: m.code, name: m.name, status: 'normal', sensors: 1 }))
 const mapReady = ref(false)
 
-const username = ref(DEMO === 'err' || DEMO === 'lock' ? 'xkjt' : '')
+const username = ref(DEMO === 'err' || DEMO === 'lock' || DEMO === 'pwd' ? 'xkjt' : '')
 const password = ref(DEMO === 'caps' ? '12345678' : '')
 const remember = ref(false)
 const showPass = ref(false)
@@ -128,10 +181,20 @@ const leaving = ref(false)
 const err = ref(DEMO === 'err' ? `账号或密码不对，还可以再试 ${MAX_TRIES - 1} 次` : '')
 const bad = ref(DEMO === 'err' ? 'both' : '') // 哪个框标红：user / pass / both；一输入就清掉
 const triesLeft = ref(DEMO === 'err' ? MAX_TRIES - 1 : MAX_TRIES) // 样稿用：还能输错几次（A1a 以服务端返回的为准）
-const reason = ref(REASON)
+const reason = ref(auth.REASON_TEXT[props.reason] || '')
+const ok = ref('') // 绿色提示（改完密码）
 const userEl = ref(null)
 const passEl = ref(null)
 const cardEl = ref(null)
+
+// 改密码那一屏（个人账号到期 / 被重置）：旧密码就是刚才登录框里输对的那个
+const mode = ref(DEMO === 'pwd' ? 'change' : 'login')
+const oldPass = ref('')
+const newPass = ref('')
+const newPass2 = ref('')
+const newEl = ref(null)
+const new2El = ref(null)
+if (DEMO === 'pwd') err.value = '密码已用满 90 天，请先改密码'
 
 // ---- 锁定：按服务端给的解封时间倒计时（样稿就是从现在起 15 分钟）；账号改成别的就不算锁定 ----
 const lock = ref(DEMO === 'lock' ? { user: 'xkjt', until: Date.now() + LOCK_MIN * 60000 } : null)
@@ -155,11 +218,13 @@ const lockLeft = computed(() => {
   return `${p2(Math.floor(sec / 60))}:${p2(sec % 60)}`
 })
 
-// 提示行：锁定 > 输错 > 被退回来的原因（橙色）
+// 提示行：锁定 > 输错 > 连不上服务器 > 被退回来的原因（橙色）> 改好密码（绿色）
 const msg = computed(() =>
-  locked.value ? { kind: 'lock', text: `连续输错 ${MAX_TRIES} 次，这个账号已锁定 ${LOCK_MIN} 分钟` }
+  locked.value ? { kind: 'lock', text: '输错次数太多，这个账号暂时锁定' }
   : err.value ? { kind: 'bad', text: err.value }
+  : props.offline ? { kind: 'warn', text: '连不上服务器，稍后自动重试' }
   : reason.value ? { kind: 'warn', text: reason.value }
+  : ok.value ? { kind: 'ok', text: ok.value }
   : { kind: '', text: '' })
 
 function caps(e) {
@@ -182,44 +247,142 @@ function need(text, which, el) {
   el.value?.focus()
 }
 
+function lockFor(seconds) {
+  lock.value = { user: username.value.trim(), until: Date.now() + seconds * 1000 }
+  now.value = Date.now()
+  startTick()
+}
+
+// 登录成功：不整页刷新（第八轮评审）。登录框往右退、地图滑到首页的位置并暗下去，450 毫秒后切到首页；
+// App 同时预先拉首页那一包。声音在点"登录"（或按回车）的那一下已经解锁了（utils/sound 的 initAudio），进首页不用再点
+function leave(me) {
+  emit('login', me)
+  leaving.value = true
+  setTimeout(() => emit('done'), STILL ? 0 : 450)
+}
+
 async function submit() {
   if (busy.value || locked.value || leaving.value) return
   reason.value = ''
+  ok.value = ''
   if (!username.value.trim()) return need('请输入账号', 'user', userEl)
   if (!password.value) return need('请输入密码', 'pass', passEl)
   err.value = ''
   bad.value = ''
   busy.value = true
-  // 样稿：还没有后端，等 0.6 秒当作登录结果（A1a 换成真的提交；剩几次、解封时间以服务端返回的为准）
-  await new Promise((r) => setTimeout(r, 600))
-  busy.value = false
-  if (DEMO === 'err') {
-    // 输错：两个框都标红、卡片抖一下、清空密码、光标回到密码框
-    password.value = ''
-    triesLeft.value -= 1
-    shake()
-    if (triesLeft.value <= 0) {
-      lock.value = { user: username.value.trim(), until: Date.now() + LOCK_MIN * 60000 }
-      now.value = Date.now()
-      triesLeft.value = MAX_TRIES
-      startTick()
-      return
-    }
-    err.value = `账号或密码不对，还可以再试 ${triesLeft.value} 次`
-    bad.value = 'both'
-    nextTick(() => passEl.value?.focus())
+  if (DEMO) return demoSubmit()
+  if (props.demo) {
+    // 没后端、不带演示参数：随便输就当登录成功
+    await new Promise((r) => setTimeout(r, 600))
+    busy.value = false
+    return leave(null)
+  }
+  let r
+  try {
+    r = await auth.login(username.value.trim(), password.value, remember.value)
+  } catch {
+    busy.value = false
+    err.value = '连不上服务器，请稍后再试'
     return
   }
-  // 登录成功：不整页刷新（第八轮评审）。登录框往右退、地图滑到首页的位置并暗下去，450 毫秒后切到首页；
-  // App 同时开始取首屏数据。声音在点"登录"（或按回车）的那一下已经解锁了（utils/sound 的 initAudio），进首页不用再点
-  emit('login')
-  leaving.value = true
-  setTimeout(() => emit('done'), STILL ? 0 : 450)
+  busy.value = false
+  if (r.ok) return leave(r.me)
+  if (r.code === 'BAD_CREDENTIALS') {
+    // 输错：两个框都标红、卡片抖一下、清空密码、光标回到密码框；剩几次以服务端为准
+    password.value = ''
+    shake()
+    err.value = r.left > 0 ? `账号或密码不对，还可以再试 ${r.left} 次` : '账号或密码不对'
+    bad.value = 'both'
+    nextTick(() => passEl.value?.focus())
+  } else if (r.code === 'LOCKED') {
+    password.value = ''
+    shake()
+    lockFor(r.retryAfter || LOCK_MIN * 60)
+  } else if (r.code === 'PWD_EXPIRED') {
+    // 密码对了但该改了：切到改密码那一屏，刚输对的密码当旧密码
+    oldPass.value = password.value
+    password.value = ''
+    err.value = r.message || '密码已到期，请先改密码'
+    mode.value = 'change'
+    nextTick(() => newEl.value?.focus())
+  } else {
+    password.value = ''
+    err.value = CODE_TEXT[r.code] || r.message || '登录没成功，请稍后再试'
+  }
+}
+
+// 本机没后端时 ?login=err：每点一次都算输错，5 次锁定
+async function demoSubmit() {
+  await new Promise((r) => setTimeout(r, 600))
+  busy.value = false
+  if (DEMO !== 'err') return leave(null)
+  password.value = ''
+  triesLeft.value -= 1
+  shake()
+  if (triesLeft.value <= 0) {
+    triesLeft.value = MAX_TRIES
+    return lockFor(LOCK_MIN * 60)
+  }
+  err.value = `账号或密码不对，还可以再试 ${triesLeft.value} 次`
+  bad.value = 'both'
+  nextTick(() => passEl.value?.focus())
+}
+
+async function submitChange() {
+  if (busy.value || locked.value) return
+  ok.value = ''
+  if (!newPass.value) return need('请输入新密码', 'new', newEl)
+  if (newPass.value !== newPass2.value) {
+    newPass2.value = ''
+    return need('两次输入的新密码不一样', 'new2', new2El)
+  }
+  err.value = ''
+  bad.value = ''
+  busy.value = true
+  if (props.demo) {
+    await new Promise((r) => setTimeout(r, 600))
+    busy.value = false
+    return toLogin('密码改好了，请用新密码登录')
+  }
+  let r
+  try {
+    r = await auth.changePassword(username.value.trim(), oldPass.value, newPass.value)
+  } catch {
+    busy.value = false
+    err.value = '连不上服务器，请稍后再试'
+    return
+  }
+  busy.value = false
+  if (r.ok) return toLogin('密码改好了，请用新密码登录')
+  if (r.code === 'WEAK_PASSWORD') {
+    err.value = '新密码' + (r.problems?.length ? r.problems.join('；') : '不合要求')
+    bad.value = 'new'
+    shake()
+    nextTick(() => newEl.value?.focus())
+  } else if (r.code === 'LOCKED') {
+    lockFor(r.retryAfter || LOCK_MIN * 60)
+  } else if (r.code === 'BAD_CREDENTIALS') {
+    toLogin()
+    err.value = '旧密码不对，请重新登录'
+  } else {
+    err.value = CODE_TEXT[r.code] || r.message || '没改成，请稍后再试'
+  }
+}
+
+// 回到登录那一屏（改好密码、或点"返回登录"）
+function toLogin(okText = '') {
+  mode.value = 'login'
+  oldPass.value = newPass.value = newPass2.value = password.value = ''
+  err.value = ''
+  bad.value = ''
+  ok.value = okText
+  nextTick(() => passEl.value?.focus())
 }
 
 onMounted(() => {
   if (lock.value) startTick()
   if (DEMO === 'err') passEl.value?.focus()
+  else if (DEMO === 'pwd') newEl.value?.focus()
   else if (!DEMO) userEl.value?.focus()
 })
 onBeforeUnmount(() => clearInterval(tick))
@@ -337,6 +500,14 @@ input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:foc
 .msg.bad::before, .msg.lock::before { content: '◆ '; color: #ff4d64; font-size: 10px; vertical-align: 2px; }
 .msg.warn { color: #ffb066; }
 .msg.warn::before { content: '◆ '; color: #ff9a3d; font-size: 10px; vertical-align: 2px; }
+.msg.ok { color: #7fe8c0; }
+.msg.ok::before { content: '◆ '; color: #3ee8a0; font-size: 10px; vertical-align: 2px; }
+/* 改密码那一屏：新密码不合要求时原因可能两三条，提示行可以折行 */
+.msg.multi { height: auto; min-height: 22px; white-space: normal; }
+.rule { margin: 10px 0 0; font-size: 13px; line-height: 19px; color: #89a8cb; }
+.hide { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.help a { color: #9fd8ff; text-decoration: none; }
+.help a:hover { color: #dff8ff; text-decoration: underline; }
 
 .go {
   position: relative;

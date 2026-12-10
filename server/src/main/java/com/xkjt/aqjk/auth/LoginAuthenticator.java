@@ -60,7 +60,7 @@ public class LoginAuthenticator implements AuthenticationProvider {
         else if (!a.role().webLogin()) { code = "CLI_ONLY"; reject = "管理员、审计员账号暂时只能在服务器本机用命令行操作"; }
         else if (a.passwordExpired(now, props.passwordMaxAgeDays())) {
             code = "PWD_EXPIRED";
-            reject = a.mustChangePwd() ? "密码是管理员重置的，请先改密码" : "密码已用满 " + props.passwordMaxAgeDays() + " 天，请先改密码";
+            reject = a.mustChangePwd() ? "初始密码要先改成自己的" : "密码已用满 " + props.passwordMaxAgeDays() + " 天，请先改密码";
         }
         if (reject != null) {
             guard.onSuccess(username, ip, now); // 密码是对的，不算输错

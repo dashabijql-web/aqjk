@@ -10,6 +10,18 @@
       <template v-if="!bare">
       <span v-if="mock" class="demo">演示数据</span>
       <span class="upd"><i class="dot" />数据更新 <b class="num">{{ updateTime ? updateTime.slice(11) : '--:--:--' }}</b> · 每 {{ refreshSeconds }} 秒刷新</span>
+      <!-- 账号（A1a）：放左边——右边日期、时钟、声音提示已经快挤到标题了。点开看账号、退出登录 -->
+      <span v-if="user" ref="acctEl" class="acct">
+        <button class="who" :class="{ open: menu }" :title="'当前账号：' + user.username" @click="menu = !menu">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.6" /><path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7" /></svg>{{ user.displayName }}<i class="caret" />
+        </button>
+        <Transition name="menu">
+          <span v-if="menu" class="menu" role="menu">
+            <span class="mrow"><b>{{ user.username }}</b>　{{ user.roleLabel }} · {{ user.scope === 'ALL' ? '全部矿井' : user.mines.length + ' 座矿井' }}</span>
+            <button class="out" role="menuitem" @click="menu = false; $emit('logout')">退出登录</button>
+          </span>
+        </Transition>
+      </span>
       </template>
     </div>
 
@@ -33,7 +45,7 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { useNow } from '../../composables/useNow'
 import { voiceName } from '../../utils/sound'
 
@@ -43,8 +55,25 @@ defineProps({
   snoozeLeft: { type: Number, default: 0 }, // 都静音着时还剩多久（毫秒）
   audioReady: { type: Boolean, default: true },
   voiceReady: { type: Boolean, default: true }, // 这台电脑有没有中文语音（没有就只响提示音）
+  user: { type: Object, default: null }, // 登录的账号（/api/auth/me 的 user）；没有就不显示
 })
-defineEmits(['toggle-sound', 'snooze'])
+defineEmits(['toggle-sound', 'snooze', 'logout'])
+
+// 账号菜单：点外面、按 Esc 收起
+const menu = ref(false)
+const acctEl = ref(null)
+const close = (e) => {
+  if (e.type === 'keydown' ? e.key === 'Escape' : !acctEl.value?.contains(e.target)) menu.value = false
+}
+watch(menu, (open) => {
+  const act = open ? 'addEventListener' : 'removeEventListener'
+  window[act]('pointerdown', close, true)
+  window[act]('keydown', close, true)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('pointerdown', close, true)
+  window.removeEventListener('keydown', close, true)
+})
 
 const now = useNow()
 const p = (n) => String(n).padStart(2, '0')
@@ -156,4 +185,32 @@ h1 {
 .mute { padding: 2px 8px; font-size: 13px; font-family: inherit; color: #ffd6dc; background: rgba(255, 61, 87, 0.24); border: 1px solid rgba(255, 107, 127, 0.75); border-radius: 2px; cursor: pointer; }
 .mute:hover { background: rgba(255, 61, 87, 0.36); color: #fff; }
 .muted { font-size: 13px; color: #c9a0a8; }
+
+/* 账号：和"数据更新"同一档的小字，不抢眼；点开是一张和浮框同风格的小卡 */
+.acct { position: relative; margin-left: 4px; }
+.who {
+  display: flex; align-items: center; gap: 6px; padding: 2px 8px 2px 6px;
+  font: inherit; font-size: 13px; color: #8fb0d2; background: transparent; border: 1px solid transparent; border-radius: 2px; cursor: pointer;
+  transition: color 0.2s, border-color 0.2s, background 0.2s;
+}
+.who svg { width: 15px; height: 15px; fill: none; stroke: #4fd8ff; stroke-width: 1.6; }
+.who:hover, .who.open { color: #dff8ff; border-color: rgba(79, 216, 255, 0.35); background: rgba(10, 40, 80, 0.35); }
+.caret { width: 0; height: 0; margin-left: 2px; border: 4px solid transparent; border-top-color: currentColor; transform: translateY(2px); opacity: 0.7; }
+.who.open .caret { transform: translateY(-2px) rotate(180deg); }
+.menu {
+  position: absolute; left: 0; top: calc(100% + 8px); z-index: 30; display: flex; flex-direction: column; gap: 8px; min-width: 230px; padding: 12px 14px;
+  background: rgba(4, 16, 36, 0.94); border: 1px solid rgba(79, 216, 255, 0.35);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5), 0 0 18px rgba(34, 180, 255, 0.12); white-space: nowrap;
+}
+.menu::before { content: ''; position: absolute; left: 0; right: 0; top: -1px; height: 1px; background: linear-gradient(90deg, rgba(120, 220, 255, 0), rgba(200, 245, 255, 0.9) 50%, rgba(120, 220, 255, 0)); }
+.mrow { font-size: 13px; color: #a9c2dc; }
+.mrow b { color: #eaf6ff; font-weight: 500; }
+.mrow.dim { color: #7b9abb; }
+.out {
+  margin-top: 2px; height: 32px; font: inherit; font-size: 14px; letter-spacing: 2px; color: #ffd6dc; cursor: pointer;
+  background: rgba(255, 61, 87, 0.14); border: 1px solid rgba(255, 107, 127, 0.55); border-radius: 2px;
+}
+.out:hover { background: rgba(255, 61, 87, 0.28); color: #fff; }
+.menu-enter-active, .menu-leave-active { transition: opacity 0.15s, transform 0.15s; }
+.menu-enter-from, .menu-leave-to { opacity: 0; transform: translateY(-4px); }
 </style>

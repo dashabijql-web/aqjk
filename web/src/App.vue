@@ -1,74 +1,25 @@
 <template>
   <div class="viewport">
-    <!-- 登录页样稿（2026-12-09）：?login 打开；A1a 接后端后改成没登录时显示它。
-         它不放在下面的 .screen 里：地图背景自己按 1920×1080 等比缩放，登录框和文字按真实像素画，
+    <!-- 登录页（A1a 接后端）：没登录时显示。它不放在下面的 .screen 里：地图背景自己按 1920×1080 等比缩放，登录框和文字按真实像素画，
          1366×768 下字不会被缩到 9 像素（第八轮评审）。登录成功不刷新页面，直接切到首页（声音不用再点一下才解锁） -->
-    <LoginView v-if="showLogin" :fit="fitBox" @login="startData" @done="enterHome" />
-    <div v-else class="screen" :style="screenStyle">
-      <!-- 方案甲（2026-12-07 用户选定，默认）；旧布局加 ?layout=old 还能看，甲上线确认后删掉 -->
-      <LayoutA v-if="LAYOUT !== 'old'" :data="data" :mock="USE_MOCK" :sound="sound" :refresh-seconds="REFRESH / 1000" :from-login="fromLogin" @toggle-sound="sound = !sound" />
-      <template v-else>
-      <div class="bg" />
-      <ScreenHeader :mock="USE_MOCK" :sound="sound" :refresh-seconds="REFRESH / 1000" @toggle-sound="sound = !sound" />
-
-      <main class="body" v-if="data">
-        <section class="col side">
-          <Panel title="片区联网概况" class="h300"><RegionSummary :regions="data.regions" /></Panel>
-          <Panel title="各矿关键气体最高值" class="h300">
-            <template #extra>
-              <div class="tabs">
-                <span v-for="k in ['ch4', 'co']" :key="k" :class="{ on: gasKind === k }" @click="setGas(k)">{{ GAS[k].name }}</span>
-              </div>
-            </template>
-            <GasTop :mines="data.mines" :kind="gasKind" />
-          </Panel>
-          <Panel title="监测测点构成" class="grow"><SensorMix :mix="data.sensorMix" :total="data.kpi.sensors" /></Panel>
-        </section>
-
-        <section class="col center">
-          <KpiBar :kpi="data.kpi" />
-          <div class="map"><MapView :mines="data.mines" /></div>
-          <Panel title="矿井运行状态" sub="有报警、故障的排在前面" class="h290"><MineCards :mines="data.mines" /></Panel>
-        </section>
-
-        <section class="col side">
-          <Panel title="实时报警" class="h420"><AlarmTicker :alarms="data.alarms" :today="data.kpi.alarmToday" /></Panel>
-          <Panel title="近 24 小时报警趋势" class="h250"><AlarmTrend :trend="data.trend24h" /></Panel>
-          <Panel title="近 30 天报警分析" class="grow"><AlarmAnalysis :stat="data.alarm30d" /></Panel>
-        </section>
-      </main>
-      </template>
-
-      <div class="error" v-if="error">数据获取失败：{{ error }}，{{ REFRESH / 1000 }} 秒后重试</div>
+    <LoginView v-if="phase === 'login'" :key="loginKey" :fit="fitBox" :demo="demoLogin" :reason="reason" :offline="offline"
+      @login="onLogin" @done="enterHome" />
+    <div v-else-if="phase === 'home'" class="screen" :style="screenStyle">
+      <!-- 首页和演示数据在单独一包（assets/app/），登录后才向后端要 -->
+      <Home :from-login="fromLogin" :user="user" :auth="authOn" @lost="onLost" @logout="doLogout" />
     </div>
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, computed, provide, onMounted, onBeforeUnmount, watch } from 'vue'
-import { fetchScreen, USE_MOCK } from './api'
-import { MOCK_FIRE_AT } from './mock/screen'
-import { GAS } from './config/dict'
-import { beep, initAudio, stopSpeak } from './utils/sound'
-import ScreenHeader from './components/ScreenHeader.vue'
-import Panel from './components/Panel.vue'
-import KpiBar from './components/KpiBar.vue'
-import MapView from './components/MapView.vue'
-import MineCards from './components/MineCards.vue'
-import RegionSummary from './components/RegionSummary.vue'
-import GasTop from './components/GasTop.vue'
-import SensorMix from './components/SensorMix.vue'
-import AlarmTicker from './components/AlarmTicker.vue'
-import AlarmTrend from './components/AlarmTrend.vue'
-import AlarmAnalysis from './components/AlarmAnalysis.vue'
-import LayoutA from './layouts/LayoutA.vue'
+import { ref, reactive, computed, provide, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
+import * as auth from './api/auth'
+import { initAudio, stopSpeak } from './utils/sound'
 import LoginView from './views/LoginView.vue'
 
-// 布局：默认方案甲；网址里加 ?layout=old 看旧布局（甲上线确认后删掉旧布局）
-const LAYOUT = new URLSearchParams(location.search).get('layout') || 'a'
-const LOGIN = new URLSearchParams(location.search).has('login')
-
-const REFRESH = 10000 // 协议规定实时数据最多 20 秒传一次，10 秒刷新足够
+const Q = new URLSearchParams(location.search)
+const loadHome = () => import('./Home.vue')
+const Home = defineAsyncComponent(loadHome)
 
 // ---- 按 1920×1080 设计，整体等比缩放到当前窗口 ----
 const W = 1920, H = 1080
@@ -85,74 +36,138 @@ provide('screenScale', scale)
 const screenStyle = computed(() => ({ transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale.value})` }))
 const fitBox = computed(() => ({ s: scale.value, x: offset.x, y: offset.y }))
 
-// ---- 登录页（样稿）→ 首页：不整页刷新 ----
-const showLogin = ref(LOGIN)
+// ---- 登录状态 ----
+// boot：开页正在问后端"登录没有"（一般几十毫秒，这时只有底色）；login：登录页；home：首页
+const phase = ref('boot')
+const user = ref(null) // 登录的账号（/api/auth/me 的 user）
+const authOn = ref(false) // 有后端、要登录（本机开发只开了 vite 时是 false）
+const demoLogin = ref(false) // 本机没后端时 ?login 看登录页样子（?login=err / lock / caps、&reason=expired / kicked）
+const reason = ref('') // 被退回登录页的原因码（SESSION_EXPIRED / KICKED_OUT / ACCOUNT_CHANGED）
+const offline = ref(false) // 连不上服务器
+const loginKey = ref(0) // 每次回登录页都重新挂一个（入场动画、表单状态从头来）
 const fromLogin = ref(false) // 从登录页切过来的：首页顶栏标题已经亮着，不再重放入场
-function enterHome() {
-  fromLogin.value = true
-  showLogin.value = false
-}
+let cfg = { touchSeconds: 300 }
+let retry
 
-// ---- 数据 ----
-const data = ref(null)
-const error = ref('')
-let timer
-async function load() {
+async function boot() {
+  clearTimeout(retry)
   try {
-    data.value = await fetchScreen()
-    error.value = ''
+    const m = await auth.me()
+    authOn.value = true
+    offline.value = false
+    cfg = m
+    if (m.authenticated) {
+      user.value = m.user
+      phase.value = 'home'
+      startActivity()
+    } else if (phase.value === 'home') {
+      backToLogin('UNAUTHORIZED')
+    } else {
+      phase.value = 'login'
+    }
   } catch (e) {
-    error.value = e.message
+    if (!(e instanceof auth.Offline)) throw e
+    if (import.meta.env.DEV && phase.value === 'boot') {
+      // 本机开发只开了 vite、没起后端：照旧直接进首页看演示数据；?login 看登录页样子（截图、评审用）
+      authOn.value = false
+      if (Q.has('login')) {
+        demoLogin.value = true
+        reason.value = { expired: 'SESSION_EXPIRED', kicked: 'KICKED_OUT' }[Q.get('reason')] || ''
+        phase.value = 'login'
+      } else {
+        phase.value = 'home'
+      }
+      return
+    }
+    // 正式环境页面就是后端给的，连不上 = 服务在重启或网断了：登录页上提示，10 秒后再问
+    offline.value = true
+    if (phase.value === 'boot') phase.value = 'login'
+    retry = setTimeout(boot, 10000)
   }
 }
 
-// ---- 声音总开关（2026-12-09 用户：默认开）：记住上次的选择；浏览器拦着不让出声时，第一次点页面就解锁（顶栏有提示） ----
-// 方案甲只给甲烷、CO 超限响（composables/useAlarmSound）；下面的 beep 只管旧布局
-// 演示数据和真实数据分开记（第七轮评审：演示时嫌吵关了，上真数据后不能跟着一直关着）
-const SOUND_KEY = USE_MOCK ? 'aqjk-sound-demo' : 'aqjk-sound'
-const sound = ref(localStorage.getItem(SOUND_KEY) !== 'off')
-watch(sound, (on) => {
-  localStorage.setItem(SOUND_KEY, on ? 'on' : 'off')
-  if (!on) stopSpeak()
-})
+// 账号密码对了（登录框开始退场）：记下账号、预先拉首页那一包，450 毫秒后 done 再切过去
+function onLogin(me) {
+  if (me) {
+    cfg = me
+    user.value = me.user
+    startActivity()
+    channel?.postMessage({ type: 'login' })
+  }
+  reason.value = ''
+  loadHome()
+}
+function enterHome() {
+  fromLogin.value = true
+  phase.value = 'home'
+}
+
+// 会话没了（超时、被挤掉、账号变了）：停声音、回登录页并写原因；同一浏览器开着的别的标签页一起退（第八轮第 4 题）
+function backToLogin(code) {
+  stopActivity()
+  stopSpeak()
+  user.value = null
+  fromLogin.value = false
+  reason.value = code || ''
+  loginKey.value++
+  phase.value = 'login'
+}
+function onLost(code) {
+  backToLogin(code)
+  channel?.postMessage({ type: 'lost', code })
+}
+async function doLogout() {
+  backToLogin('')
+  await auth.logout()
+  channel?.postMessage({ type: 'logout' })
+}
+
+const channel = 'BroadcastChannel' in window ? new BroadcastChannel('aqjk-auth') : null
+if (channel) {
+  channel.onmessage = (e) => {
+    const m = e.data || {}
+    if (!authOn.value) return
+    if ((m.type === 'lost' || m.type === 'logout') && phase.value === 'home') backToLogin(m.type === 'lost' ? m.code : '')
+    // 别的标签页登录了：同一浏览器共用一个会话 Cookie。这里停在登录页的话，问一下后端直接进首页；
+    // 在首页的话也重新问一下"我是谁"（别的标签页可能换了账号，顶栏要跟着换）
+    if (m.type === 'login' && phase.value !== 'boot') boot()
+  }
+}
+
+// ---- 报"在用"：动了鼠标键盘，最多每 5 分钟告诉后端一次（30 分钟都没报就退出；10 秒一次的取数不算在用） ----
+const ACT_EVENTS = ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchstart']
+let lastTouch = 0
+let touching = false
+function onActivity() {
+  const now = Date.now()
+  if (touching || now - lastTouch < (cfg.touchSeconds || 300) * 1000) return
+  lastTouch = now
+  touching = true
+  auth.touch()
+    .then((code) => code && phase.value === 'home' && onLost(code))
+    .catch(() => {}) // 网断了：下次动的时候再报
+    .finally(() => (touching = false))
+}
+function startActivity() {
+  lastTouch = Date.now() // 刚登录 / 刚开页，后端已经算过一次"在用"
+  ACT_EVENTS.forEach((ev) => window.addEventListener(ev, onActivity, { capture: true, passive: true }))
+}
+function stopActivity() {
+  ACT_EVENTS.forEach((ev) => window.removeEventListener(ev, onActivity, { capture: true }))
+}
+
+// 声音：页面一打开就挂"第一次点击 / 按键就解锁"——点登录本身就解锁了，进首页不用再点
 initAudio()
-const seen = new Set()
-watch(data, (d) => {
-  if (!d || LAYOUT !== 'old') return
-  const fresh = d.alarms.filter((a) => a.ongoing && a.level === 'alarm' && !seen.has(a.id))
-  fresh.forEach((a) => seen.add(a.id))
-  if (fresh.length && sound.value && seen.size > fresh.length) beep()
-})
-
-// ---- 气体图在甲烷和 CO 之间自动轮换 ----
-const gasKind = ref('ch4')
-let gasTimer
-function setGas(k) {
-  gasKind.value = k
-  clearInterval(gasTimer)
-  gasTimer = setInterval(() => (gasKind.value = gasKind.value === 'ch4' ? 'co' : 'ch4'), 12000)
-}
-
-// 开始取数：直接打开首页时页面一挂载就取；从登录页进来时，点登录成功那一刻就取（登录框退场的同时把首屏数据取回来）
-let started = false
-function startData() {
-  if (started) return
-  started = true
-  load()
-  timer = setInterval(load, REFRESH)
-  // 演示数据 ?fire=8：到点多取一次数，报警时刻不用等 10 秒一次的刷新（见 mock/screen.js）
-  if (USE_MOCK) MOCK_FIRE_AT.forEach((s) => setTimeout(load, s * 1000 + 50))
-  setGas('ch4')
-}
 
 onMounted(() => {
   window.addEventListener('resize', fit)
-  if (!showLogin.value) startData() // 登录页不取数据（登录前不露数据）
+  boot()
 })
 onBeforeUnmount(() => {
-  clearInterval(timer)
-  clearInterval(gasTimer)
   window.removeEventListener('resize', fit)
+  stopActivity()
+  clearTimeout(retry)
+  channel?.close()
 })
 </script>
 
@@ -168,53 +183,5 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-}
-.bg {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background:
-    radial-gradient(ellipse 60% 50% at 50% 42%, rgba(24, 92, 180, 0.32), transparent 70%),
-    radial-gradient(ellipse 30% 40% at 0% 100%, rgba(34, 228, 255, 0.08), transparent 70%),
-    radial-gradient(ellipse 30% 40% at 100% 100%, rgba(34, 228, 255, 0.08), transparent 70%),
-    linear-gradient(rgba(60, 140, 240, 0.05) 1px, transparent 1px) 0 0 / 48px 48px,
-    linear-gradient(90deg, rgba(60, 140, 240, 0.05) 1px, transparent 1px) 0 0 / 48px 48px,
-    linear-gradient(180deg, #031030 0%, #020a1c 60%, #01060f 100%);
-}
-.body {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: 450px minmax(0, 1fr) 450px;
-  gap: 14px;
-  padding: 6px 16px 16px;
-}
-.col { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
-.h300 { height: 300px; flex: none; }
-.h420 { height: 420px; flex: none; }
-.h250 { height: 250px; flex: none; }
-.h290 { height: 290px; flex: none; }
-.grow { flex: 1; min-height: 0; }
-.map { flex: 1; min-height: 0; }
-
-.tabs { display: flex; gap: 2px; }
-.tabs span {
-  padding: 2px 10px;
-  font-size: 13px;
-  color: var(--text-dim);
-  border: 1px solid var(--line);
-  cursor: pointer;
-}
-.tabs span.on { color: #021022; background: var(--cyan); border-color: var(--cyan); box-shadow: 0 0 8px rgba(34, 228, 255, 0.6); }
-
-.error {
-  position: absolute;
-  left: 50%;
-  top: 100px;
-  transform: translateX(-50%);
-  padding: 6px 16px;
-  color: #fff;
-  background: rgba(255, 61, 87, 0.85);
-  font-size: 15px;
 }
 </style>

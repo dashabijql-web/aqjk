@@ -10,7 +10,7 @@
     <div id="map-tip-layer" class="tip-layer" />
 
     <TopBar :mock="mock" :sound="sound" :fx="fx" :update-time="data?.updateTime" :refresh-seconds="refreshSeconds"
-      :ringing="snd.ringing.value.length" :snooze-left="snd.snoozeLeft.value" :audio-ready="audioReady && !speechBlocked" :voice-ready="voiceReady" @toggle-sound="$emit('toggle-sound')" @snooze="snd.snooze" />
+      :ringing="snd.ringing.value.length" :snooze-left="snd.snoozeLeft.value" :audio-ready="audioReady && !speechBlocked" :voice-ready="voiceReady" :user="user" @toggle-sound="$emit('toggle-sound')" @snooze="snd.snooze" @logout="$emit('logout')" />
 
     <template v-if="data">
       <KpiRow class="kpi" :kpi="data.kpi" :regions="data.regions" @open-alarms="(tab) => popPin('kpi', null, tab)" />
@@ -106,8 +106,9 @@ const props = defineProps({
   sound: Boolean,
   refreshSeconds: { type: Number, default: 10 },
   fromLogin: Boolean, // 从登录页切过来（不刷新页面）：登录页的顶栏和这里同一个位置、同一个样子，顶光、光轴、标题不再重放入场
+  user: { type: Object, default: null }, // 登录的账号（顶栏左边显示、点开能退出）
 })
-defineEmits(['toggle-sound'])
+defineEmits(['toggle-sound', 'logout'])
 
 const liveSub = computed(() => {
   const k = props.data?.kpi

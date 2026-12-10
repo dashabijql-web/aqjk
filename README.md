@@ -19,6 +19,11 @@
   - Maven 依赖走阿里云镜像：`pom.xml` 里用 id `central` 声明，只对本项目生效，不动 `~/.m2`
   - 配置：`src/main/resources/application.yml` 是默认值（11 个矿、现场特例规则 `aqjk.rules`，不含账号密码）。三个库的连接：128.4 上写在服务目录 `config/application.yml`（样子见 `server/config-example/`，不进仓库）；Mac 上用 dev 配置（`--spring.profiles.active=dev`，在 `server` 目录里运行）从项目根目录的交接 md 读。缺了哪个库、矿配错了库，启动时直接报错说清楚
   - 前端 `npm run dev` 时 `/api` 转给本机 18080
+  - **登录（A1a，2026-12-10）**：Spring Security 7.2，设计照 `docs/布局评审-Gemini-第八轮.md` 末尾"用户的决定"，做法和数值见计划 A1a 下面 1～8 步。代码在 `server/src/main/java/com/xkjt/aqjk/auth/`（`SecurityConfig` 是总入口），本机 SQLite 在 `local/`（文件 `data/aqjk.db`，相对服务目录，不进仓库）
+    - 不用登录的只有：登录页本身（`index.html`、`assets/` 下的入口、`fonts/`、`geo/`）、`/api/health`、`/api/auth/me`、`/api/auth/password`。首页和演示数据在 `assets/app/`、语音包 `voice/`、其余 `/api/**` 都要登录，没登录回 401 + 原因码
+    - 新写 `/api/**` 接口必须标 `@RequireMineScope`（业务数据，方法里用 `MineAccessGuard` 按账号的矿取数）/ `@SessionEndpoint` / `@AdminOnly` / `@AuditorOnly` / `@PublicEndpoint` 之一，漏了服务起不来；10 秒一次的轮询接口要加进 `SessionGuardFilter.POLLING`（不算"在用"）
+    - 账号用命令行管（在服务目录里运行，服务开着也行）：`java -jar aqjk.jar init-accounts`（第一次部署建 sysadmin、sec_auditor、xkjt，密码只显示一次）、`user list`、`user create 账号 --role=VIEWER|OPERATOR --all|--region=xj|--mines=矿名`、`user scope|passwd|unlock|disable|enable|kick 账号`、`audit [条数]`；`help` 看全部。ssh 远程跑中文乱码加 `--utf8`
+    - 本机测试：`cd server && java -jar target/aqjk.jar --spring.profiles.active=dev`（测空闲超时可加 `--aqjk.auth.idle-timeout=3m`），先用上面的命令行在 `server/data/` 里建本机账号
 - `tools/Q.java` 只读查库小工具（Oracle 11.2，Python 驱动连不上，用 JDBC）：
   `java -cp ~/.m2/repository/com/oracle/ojdbc/ojdbc8/19.3.0.0/ojdbc8-19.3.0.0.jar tools/Q.java <xj|sg|tg> "select ..."`
   账号从项目根目录的交接 md 里读，连接设为只读。
@@ -44,7 +49,8 @@ npm run dev        # 打开 http://localhost:5180
                    # 截图用：再加 &still=1（数字不滚动、不自动巡视、边界流光停在固定位置）、&focus=新安（巡视卡先看哪个矿）、
                    #   &tip=新安（地图悬停提示一直弹着这个矿）、&popover=all（一打开就钉住全集团报警浮框）/ &popover=郭家河（钉住这个矿的，开在巡视卡旁）
                    # 笔记本调试嫌烫：加 ?lite=1 低功耗模式（3D 1 倍像素、无辉光、30 帧；2D 地图不扩散不走光点），大屏上别加
-                   # 登录页样稿（A1a 接后端前）：?login（随便输账号密码就进首页，不刷新页面）；?login=err 输错（之后每次都算错，再错 4 次锁定）、
-                   #   ?login=lock 已锁定（按钮倒计时，换个账号就能点）、?login=caps 大写锁定、&reason=expired / kicked 被退回登录页的提示
-npm run build      # 产物在 web/dist，可直接放到 Tomcat/Nginx 下
+                   # 登录：本机后端（18080）开着时，页面先问 /api/auth/me，没登录就是登录页、一律真提交；
+                   #   后端没开时照旧直接进首页（演示数据），加 ?login 看登录页样子：随便输就进首页；?login=err 输错（之后每次都算错，再错 4 次锁定）、
+                   #   ?login=lock 已锁定（按钮倒计时，换个账号就能点）、?login=caps 大写锁定、?login=pwd 密码到期改密码那一屏、&reason=expired / kicked 被退回登录页的提示
+npm run build      # 产物在 web/dist（入口是登录页，首页和演示数据分在 assets/app/，打包时检查入口里不许混进演示数据）；由后端 jar 提供
 ```

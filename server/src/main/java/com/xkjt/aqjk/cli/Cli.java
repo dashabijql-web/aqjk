@@ -69,6 +69,9 @@ public final class Cli {
     }
 
     public static int run(String[] argv) {
+        // 命令行不起 Spring，日志用 logback 默认设置（INFO 全打到终端）：只留 WARN 以上，免得连接池的日志混在输出里
+        if (org.slf4j.LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME) instanceof ch.qos.logback.classic.Logger root)
+            root.setLevel(ch.qos.logback.classic.Level.WARN);
         return new Cli().exec(argv);
     }
 
