@@ -1,29 +1,50 @@
 #!/bin/bash
-# 打包前端并部署到 10.208.128.4 的 Tomcat（webapps\aqjk）。不重启 Tomcat，不动 xjlw 等其他应用。
-# 用法：bash code/aqjk/deploy.sh      前提：`ssh 128` 能免密登录（2026-12-07 开通）
-set -e
-cd "$(dirname "$0")/web"
-npx vite build
-REMOTE='D:/apache-tomcat-9.0.12-windows-x64/apache-tomcat-9.0.12/webapps'
-STAGE='D:/apache-tomcat-9.0.12-windows-x64/apache-tomcat-9.0.12/aqjk-upload' # 在 webapps 外面，Tomcat 不会去部署它
-# 12-09 起带离线语音包（3 千多个小文件）：scp 一个个拷 9 分钟才拷一半，改成打成一个 zip 传过去、在服务器上用 .NET 解压到临时目录，
-# 再删旧的、改名换上，页面只空窗几秒。zip 用 Python 打（文件名有中文时会标 UTF-8，.NET 4.5 解出来不乱码）
-ZIP="$(mktemp -d)/aqjk-dist.zip"
-python3 -c "import os,sys,zipfile
-z=zipfile.ZipFile(sys.argv[1],'w',zipfile.ZIP_DEFLATED)
-for d,_,fs in os.walk('dist'):
-    for f in fs: p=os.path.join(d,f); z.write(p,os.path.relpath(p,'dist'))
-z.close()" "$ZIP"
+# 部署到 10.208.128.4。**部署前先问用户**（领导可能正在看）。前提：`ssh 128` 能免密登录。
+#
+# 2026-12-10 A1b 起：新平台是独立的 jar 服务（WinSW 服务 aqjk-api，目录 D:\aqjk-api，端口 18080），页面也在 jar 里。
+# 这个脚本做的事：
+#   1. bash server/build.sh（打前端、跑后端测试、出 server/target/aqjk.jar）
+#   2. 传到 D:/aqjk-api/aqjk.jar.new，核对校验值
+#   3. 停服务 → 旧 jar 改名 aqjk.jar.prev → 换上新的 → 起服务 → 等 /api/health 回 UP（看里面的版本时间是不是这次打包的）
+# 重启后内存里的会话没了：勾了记住我的电脑下一次轮询自动续上，没勾的回登录页（要重新输密码）。
+# 回滚：ssh 128 后  D:\aqjk-api\aqjk-api.exe stop ; 把 aqjk.jar.prev 改回 aqjk.jar ; D:\aqjk-api\aqjk-api.exe start
+#
+# **不再动 Tomcat**：Tomcat 的 webapps\aqjk 只剩一个跳转页（server/tomcat-redirect/index.html），
+# 别再往里放前端——那份不用登录就能看（12-10 前的做法，旧前端备份在 128.4 的 D:\aqjk-backup-tomcat-20261210）。
+set -euo pipefail
+cd "$(dirname "$0")"
+export NO_PROXY='*' no_proxy='*'
+
+bash server/build.sh
+JAR=server/target/aqjk.jar
+SHA=$(shasum -a 256 "$JAR" | cut -c1-16 | tr a-f A-F)
+BUILT=$(unzip -p "$JAR" META-INF/build-info.properties | sed -n 's/^build.time=//p' | tr -d '\\')
+echo "这次打包：$BUILT，sha256 前 16 位 $SHA"
+
 t0=$(date +%s)
-scp -q "$ZIP" "128:$STAGE.zip"
-ssh -o BatchMode=yes 128 "if (Test-Path '$STAGE') { Remove-Item '$STAGE' -Recurse -Force }; Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory('$STAGE.zip', '$STAGE'); Remove-Item '$STAGE.zip'"
-echo "传完、解压完 $(find dist -type f | wc -l | tr -d ' ') 个文件，用了 $(( $(date +%s) - t0 )) 秒"
-ssh -o BatchMode=yes 128 "if (Test-Path '$REMOTE/aqjk') { Remove-Item '$REMOTE/aqjk' -Recurse -Force }; Move-Item '$STAGE' '$REMOTE/aqjk'"
-# Tomcat 发现新目录后要几秒才重新加载（12-09 一次超过 3 秒，先返回了 404）：每秒查一次，最多 30 秒
-for i in $(seq 1 30); do
-  code=$(NO_PROXY='*' no_proxy='*' curl -s -m 5 -o /dev/null -w "%{http_code}" http://10.208.128.4:8080/aqjk/)
-  [ "$code" = 200 ] && break
+scp -q "$JAR" 128:D:/aqjk-api/aqjk.jar.new
+echo "传完 $(( $(date +%s) - t0 )) 秒"
+
+ssh -o BatchMode=yes 128 "
+\$ErrorActionPreference = 'Stop'
+Set-Location D:\\aqjk-api
+\$h = (Get-FileHash aqjk.jar.new -Algorithm SHA256).Hash.Substring(0, 16)
+if (\$h -ne '$SHA') { throw \"校验值对不上：\$h\" }
+.\\aqjk-api.exe stop | Out-Null
+for (\$i = 0; \$i -lt 30 -and (Get-Service aqjk-api).Status -ne 'Stopped'; \$i++) { Start-Sleep 1 }
+if (Test-Path aqjk.jar.prev) { Remove-Item aqjk.jar.prev }
+Move-Item aqjk.jar aqjk.jar.prev
+Move-Item aqjk.jar.new aqjk.jar
+.\\aqjk-api.exe start | Out-Null
+'服务已重新启动'
+"
+
+# 等健康检查回 UP（启动约 6 秒）
+for i in $(seq 1 60); do
+  h=$(curl -s -m 3 http://10.208.128.4:18080/api/health || true)
+  case "$h" in *UP*) v=$(echo "$h" | sed -n 's/.*"version":"\([^"]*\)".*/\1/p'); break;; esac
   sleep 1
 done
-echo "http://10.208.128.4:8080/aqjk/ -> ${code}（等了约 ${i} 秒）"
-NO_PROXY='*' no_proxy='*' curl -s -m 10 -o /dev/null -w "旧 xjlw -> %{http_code}\n" http://10.208.128.4:8080/xjlw/layuicms/login.html
+echo "http://10.208.128.4:18080/api/health -> ${h:-没响应}"
+curl -s -m 10 -o /dev/null -w "旧地址（Tomcat 跳转页） -> %{http_code}\n" http://10.208.128.4:8080/aqjk/
+curl -s -m 10 -o /dev/null -w "旧 xjlw -> %{http_code}\n" http://10.208.128.4:8080/xjlw/layuicms/login.html
