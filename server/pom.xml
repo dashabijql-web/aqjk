@@ -23,6 +23,9 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <!-- 前端打包结果；mvn package 前先在 web 目录 npm run build（build.sh 会做） -->
     <web.dist>${project.basedir}/../web/dist</web.dist>
+    <!-- Oracle 驱动用 19.x（A2）：三个库都是 11.2.0.1，23.x 驱动已经不支持 11.2；Boot 4.2 默认管成 23.26，这里盖掉。
+         19.x 官方认证列表写的是 11.2.0.4，11.2.0.1 不在表里，但 tools/Q.java 用 19.3 连三个库一直正常，A2 用 19.33 实测过三个库 -->
+    <oracle-database.version>19.33.0.0</oracle-database.version>
   </properties>
 
   <!-- 依赖一律走阿里云镜像：id 用 central，盖掉 Maven 默认的中央仓库（只对本项目生效，不动 ~/.m2） -->
@@ -54,6 +57,11 @@
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-jdbc</artifactId>
+    </dependency>
+    <!-- A2 三个 Oracle 库（只读）：19.x 驱动，版本见上面 oracle-database.version -->
+    <dependency>
+      <groupId>com.oracle.database.jdbc</groupId>
+      <artifactId>ojdbc8</artifactId>
     </dependency>
     <dependency>
       <groupId>org.xerial</groupId>

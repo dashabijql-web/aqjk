@@ -4,6 +4,8 @@ aqjk:
     xj: { url: "jdbc:oracle:thin:@test-xj:1521:ORCL", username: t, password: t }
     sg: { url: "jdbc:oracle:thin:@test-sg:1521:XJLW", username: t, password: t }
     tg: { url: "jdbc:oracle:thin:@test-tg:1522:ORCL", username: t, password: t }
+  oracle:
+    enabled: false   # 测试不连 Oracle（上面是假连接）；连真库的测试见 oracle/OracleLiveTest（手动跑）
   auth:
     db-file: target/test-data/aqjk-test.db
     status-cache-seconds: 0   # 测试里改了账号马上生效（正式 10 秒）

@@ -86,6 +86,11 @@ aqjk:
     # 测点多久没数据算不在线（郭家河分批上传，有的晚到 10～18 分钟，所以用 30 分钟）
     online-window-minutes: 30
 
+  # 三个 Oracle 库的取数（A2）：只读、限时、限流。默认值见 oracle/OracleProperties.java（改版计划 A2 定的），一般不用写。
+  # 例：某个库慢，要把实时表的限时放宽到 5 秒，就在 config/application.yml 里写 aqjk.oracle.realtime-timeout: 5s
+  oracle:
+    enabled: true
+
   # 登录（A1a）。数值是第八轮评审定的，一般不改；全部可写的项和含义见 auth/AuthProperties.java
   auth:
     db-file: data/aqjk.db          # 本机 SQLite：账号、记住我令牌、登录记录、审计（相对服务目录）

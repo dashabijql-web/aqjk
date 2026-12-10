@@ -23,7 +23,8 @@ public class AccountStatusCache {
     /** 账号没了返回 null。 */
     public UserRepo.Status get(long id, long now) {
         Cached c = cache.get(id);
-        if (c == null || now - c.at() > cacheMs) {
+        // >=：缓存 0 秒（测试）时每次都查库；用 > 的话同一毫秒里的第二个请求还拿旧状态（12-10 测试偶发失败查出）
+        if (c == null || now - c.at() >= cacheMs) {
             c = new Cached(users.status(id), now);
             cache.put(id, c);
         }
