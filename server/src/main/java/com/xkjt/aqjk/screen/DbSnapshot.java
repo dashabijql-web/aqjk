@@ -9,7 +9,7 @@ import java.util.Map;
  * A5 拿这些时间判断"数据滞后 X 分钟""连接中断"，<b>不能把没取到当成 0</b>。
  *
  * @param version     第几份快照（每换一次加 1；A4 投影结果的缓存键要带上它）
- * @param now         算这份快照时库的时钟（实时一轮取的 sysdate；实时一次都没成功过时用本机时钟）
+ * @param now         算这份快照时库的时钟（本机时钟 + 最近一次实时一轮量到的和 sysdate 的差；一次都没量到时用本机时钟）
  * @param realtime    实时表、各矿最后上传：最后成功时间、最近一次错误
  * @param alarms      报警（全量 + 增量）
  * @param stats       5 分钟统计（曲线）

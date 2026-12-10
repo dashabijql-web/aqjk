@@ -10,7 +10,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *
  * @param enabled          false 时不采集（库没连时本来也不采）
  * @param realtimeInterval 实时一轮（库时钟、各矿最后上传、实时表、报警增量）隔多久，上一轮跑完开始算
- * @param alarmLookback    报警增量每次往回多看多久（解析程序写 UPDATETIME 到提交之间有时差，重叠取、按 ID 合并）
+ * @param alarmLookback    报警增量每次往回多看多久（重叠取、按 ID 合并）。新疆库的 UPDATETIME 像是矿上文件里的时间（比库的时钟还快 70 秒），
+ *                         矿的时钟慢多少就要回看多少；30 分钟内改过的行最多一百多行，每 10 秒取一次也不重
  * @param alarmWindowDays  报警在内存里留几天（没结束的不管多久都留）
  * @param alarmReconcile   报警全量对账隔多久（补上增量漏掉的、库里删掉的）
  * @param statsInterval    5 分钟统计隔多久取一次
@@ -23,7 +24,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 public record CollectProperties(
         @DefaultValue("true") boolean enabled,
         @DefaultValue("10s") Duration realtimeInterval,
-        @DefaultValue("5m") Duration alarmLookback,
+        @DefaultValue("30m") Duration alarmLookback,
         @DefaultValue("35") int alarmWindowDays,
         @DefaultValue("30m") Duration alarmReconcile,
         @DefaultValue("5m") Duration statsInterval,
@@ -40,7 +41,7 @@ public record CollectProperties(
 
     /** 默认值（测试用）。 */
     public static CollectProperties defaults() {
-        return new CollectProperties(true, Duration.ofSeconds(10), Duration.ofMinutes(5), 35, Duration.ofMinutes(30),
+        return new CollectProperties(true, Duration.ofSeconds(10), Duration.ofMinutes(30), 35, Duration.ofMinutes(30),
                 Duration.ofMinutes(5), Duration.ofMinutes(60), Duration.ofHours(2), 24, 49);
     }
 }

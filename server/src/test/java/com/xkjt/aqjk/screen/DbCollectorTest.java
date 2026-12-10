@@ -122,27 +122,27 @@ class DbCollectorTest {
     }
 
     @Test
-    void 第一轮先全量再实时_增量从全量那一刻往回5分钟() {
+    void 第一轮先全量再实时_增量从全量那一刻往回30分钟() {
         normalData();
         src.full.add(alarm("1", SMOKE, "004", "2026-12-10 20:51:04", "2026-12-10 20:52:52", "x"));
         c.realtimeCycle();
-        assertThat(src.calls).containsExactly("full from=2026-11-05 00:00:00", "realtime since=2026-12-10 21:35:30");
+        assertThat(src.calls).containsExactly("full from=2026-11-05 00:00:00", "realtime since=2026-12-10 21:10:30");
         DbSnapshot s = snap.get();
         assertThat(s.realtime().loaded()).isTrue();
         assertThat(s.alarms().loaded()).isTrue();
         assertThat(s.now()).isEqualTo(t("2026-12-10 21:40:30")); // 库的时钟
         assertThat(s.mines().get(GJH).events()).hasSize(1);
 
-        // 第二轮：报警开始了；增量起点 = 上一轮库的时钟 − 5 分钟
+        // 第二轮：报警开始了；增量起点 = 上一轮库的时钟 − 30 分钟
         clock.plus(Duration.ofSeconds(10));
         src.sensors.set(0, sensor(GJH, "1008", "0320408D", "烟雾", null, "004", 128, t("2026-12-10 21:40:35"), null));
         src.changes.add(alarm("2", SMOKE, "004", "2026-12-10 21:40:20", null, "2026-12-10 21:40:21"));
         c.realtimeCycle();
-        assertThat(src.calls.get(2)).isEqualTo("realtime since=2026-12-10 21:35:30");
+        assertThat(src.calls.get(2)).isEqualTo("realtime since=2026-12-10 21:10:30");
         assertThat(snap.get().mines().get(GJH).ongoing()).hasSize(1);
         clock.plus(Duration.ofSeconds(10));
         c.realtimeCycle();
-        assertThat(src.calls.get(3)).isEqualTo("realtime since=2026-12-10 21:35:40");
+        assertThat(src.calls.get(3)).isEqualTo("realtime since=2026-12-10 21:10:40");
     }
 
     @Test

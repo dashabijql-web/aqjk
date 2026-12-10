@@ -27,7 +27,7 @@ import com.xkjt.aqjk.screen.Rows.Stat;
  * 所以下面的状态不加锁；对外只发不可变的 {@link DbSnapshot}。
  *
  * <ul>
- * <li>实时一轮（每 10 秒）：库的时钟、各矿最后上传、实时表、报警增量（UPDATETIME ≥ 上次的库时钟 − 5 分钟，按 ID 合并），同一个只读事务</li>
+ * <li>实时一轮（每 10 秒）：库的时钟、各矿最后上传、实时表、报警增量（UPDATETIME ≥ 上次的库时钟 − 30 分钟，按 ID 合并），同一个只读事务</li>
  * <li>报警全量（启动、每 30 分钟对账、增量连不上之后）：近 35 天开始的 + 所有没结束的，整个换掉</li>
  * <li>5 分钟统计（每 5 分钟）：启动时一段一段补齐 24 小时，之后每次回看 60 分钟</li>
  * </ul>
@@ -181,14 +181,19 @@ final class DbCollector {
         }
         if (to.isBefore(end)) {
             LocalDateTime f = to;
-            next.execute(() -> {
-                try {
-                    backfill(f, end);
-                } catch (RuntimeException e) {
-                    backfilling = false;
-                    log.error("{} 补 24 小时统计出错", name, e);
-                }
-            });
+            try {
+                next.execute(() -> {
+                    try {
+                        backfill(f, end);
+                    } catch (RuntimeException e) {
+                        backfilling = false;
+                        log.error("{} 补 24 小时统计出错", name, e);
+                    }
+                });
+            } catch (RuntimeException e) { // 服务正在关、采集线程不收任务了：别让"正在补"一直挂着
+                backfilling = false;
+                log.warn("{} 补 24 小时统计没排上：{}", name, e.toString());
+            }
             return;
         }
         stats.markLoaded();
