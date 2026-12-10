@@ -133,24 +133,30 @@ const wantPack = localStorage.getItem('aqjk-voice') !== 'local'
 // 语音包：放在页面旁边的 voice/<版本>/，文件名是这段字的哈希（clipId）；换了声音或重新生成就换版本目录，免得浏览器用旧缓存
 const PACK = 'voice/v1/'
 let packInfo = null // voice/v1/index.json：{ voice, count, ... }；取不到 = 没有语音包
-// 开页时取一次；没取到（网络抖了一下），念的时候再取，最多每分钟一次
+// 进首页时取一次（App 调 loadVoicePack）；没取到（网络抖了一下），念的时候再取，最多每分钟一次。
+// 不在页面一打开就取：语音包念的是真实测点位置，要登录才给（A1a），登录页上取会被拒（401），
+// 原来一拒就当"没有语音包"、一分钟内不再取，登录后头一分钟的报警会退回本机语音（12-10 自查发现）
 let packTriedAt = 0
 function loadPackInfo() {
   if (!wantPack || packInfo || Date.now() - packTriedAt < 60000) return Promise.resolve()
   packTriedAt = Date.now()
-  return fetch(PACK + 'index.json')
+  return fetch(PACK + 'index.json', { credentials: 'same-origin' })
     .then((r) => (r.ok ? r.json() : null))
     .then((j) => { packInfo = j?.count ? j : null; syncVoiceReady() })
     .catch(() => {})
 }
-loadPackInfo()
+/** 进首页（已登录，或本机开发没后端）时调：马上取语音包目录，不受"一分钟只试一次"限制 */
+export function loadVoicePack() {
+  packTriedAt = 0
+  return loadPackInfo()
+}
 // 取到的录音原样留着（每段约 10KB），再用时不用再下；解码每次现做（很快），省内存
 const clipCache = new Map()
 function fetchClip(key) {
   if (!key) return Promise.reject(new Error('语音包里没有这一句'))
   let p = clipCache.get(key)
   if (!p) {
-    p = fetch(PACK + clipId(key) + '.ogg')
+    p = fetch(PACK + clipId(key) + '.ogg', { credentials: 'same-origin' })
       .then((r) => {
         if (!r.ok) throw new Error(`${r.status} ${key}`)
         return r.arrayBuffer()

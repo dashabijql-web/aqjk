@@ -14,12 +14,20 @@
 <script setup>
 import { ref, reactive, computed, provide, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import * as auth from './api/auth'
-import { initAudio, stopSpeak } from './utils/sound'
+import { initAudio, stopSpeak, loadVoicePack } from './utils/sound'
 import LoginView from './views/LoginView.vue'
 
 const Q = new URLSearchParams(location.search)
 const loadHome = () => import('./Home.vue')
-const Home = defineAsyncComponent(loadHome)
+// 首页那一包要登录才给：万一下载时会话刚好没了（401）或网络抖了，重试两次，还不行就重新问登录状态（没登录就回登录页），不留空白屏
+const Home = defineAsyncComponent({
+  loader: loadHome,
+  onError(err, retry, fail, attempts) {
+    if (attempts <= 2) return setTimeout(retry, 1000)
+    fail()
+    boot()
+  },
+})
 
 // ---- 按 1920×1080 设计，整体等比缩放到当前窗口 ----
 const W = 1920, H = 1080
@@ -60,6 +68,7 @@ async function boot() {
       user.value = m.user
       phase.value = 'home'
       startActivity()
+      loadVoicePack()
     } else if (phase.value === 'home') {
       backToLogin('UNAUTHORIZED')
     } else {
@@ -76,6 +85,7 @@ async function boot() {
         phase.value = 'login'
       } else {
         phase.value = 'home'
+        loadVoicePack()
       }
       return
     }
@@ -96,6 +106,7 @@ function onLogin(me) {
   }
   reason.value = ''
   loadHome()
+  loadVoicePack() // 登录了才给语音包：现在取（演示模式没后端时也取，开发服务器直接给）
 }
 function enterHome() {
   fromLogin.value = true
