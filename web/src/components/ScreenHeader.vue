@@ -64,7 +64,7 @@ import { computed } from 'vue'
 import { useNow } from '../composables/useNow'
 
 defineProps({
-  title: { type: String, default: '徐矿集团安全监控联网平台' },
+  title: { type: String, default: '徐矿集团安全监控智能管理平台' },
   mock: Boolean,
   sound: Boolean,
   refreshSeconds: { type: Number, default: 10 },

@@ -14,7 +14,7 @@
          窗口窄于 1800 或矮于 900 时用末尾 @media 里收紧的尺寸 -->
     <div class="front" :style="frontStyle">
       <section class="brand">
-        <div class="kicker"><i class="mark" />集团安全监控 · 统一联网平台</div>
+        <div class="kicker"><i class="mark" />集团安全监控 · 智能管理平台</div>
         <h2>全域感知<span class="dot">·</span>实时预警</h2>
         <div class="facts">
           <span><b class="num">11</b>座矿井</span><i class="sep" />
@@ -110,7 +110,7 @@
         <p class="help"><a href="#" @click.prevent="toLogin()">返回登录</a></p>
       </form>
 
-      <footer class="foot">徐矿集团安全监控联网平台　·　仅限集团内网使用　·　建议使用 Edge 浏览器</footer>
+      <footer class="foot">徐矿集团安全监控智能管理平台　·　仅限集团内网使用　·　建议使用 Edge 浏览器</footer>
     </div>
   </div>
 </template>

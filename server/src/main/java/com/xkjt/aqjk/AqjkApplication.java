@@ -9,7 +9,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 import com.xkjt.aqjk.cli.Cli;
 
 /**
- * 安全监控联网平台后端：给首页等页面提供接口，页面本身也由这里提供（打包时 web/dist 进 jar 的 static/）。
+ * 徐矿集团安全监控智能管理平台后端：给首页等页面提供接口，页面本身也由这里提供（打包时 web/dist 进 jar 的 static/）。
  * 第一个参数是 init-accounts、user、audit、help 时不起服务，当账号管理命令用（见 {@link Cli}）。
  * 数据库连接都自己建（本机 SQLite 见 LocalDb，A2 的三库 Oracle 连接池），不要 Spring Boot 按 spring.datasource 自动建一个。
  */

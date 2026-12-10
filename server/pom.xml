@@ -3,7 +3,7 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
 
-  <!-- 安全监控联网平台后端：接口 + 页面（web/dist 打进 jar），独立部署在 128.4（WinSW 服务 aqjk-api，端口 18080）。
+  <!-- 徐矿集团安全监控智能管理平台后端：接口 + 页面（web/dist 打进 jar），独立部署在 128.4（WinSW 服务 aqjk-api，端口 18080）。
        版本选择见 docs/改版计划.md 第二阶段"技术栈和部署"和 A0。 -->
   <parent>
     <groupId>org.springframework.boot</groupId>

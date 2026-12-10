@@ -43,7 +43,7 @@ class AqjkApplicationTests {
                 .andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", Matchers.containsString("no-cache")))
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
-        assertThat(html).contains("徐矿集团安全监控联网平台");
+        assertThat(html).contains("徐矿集团安全监控智能管理平台");
     }
 
     @Test

@@ -26,7 +26,7 @@
     </div>
 
     <div class="title">
-      <h1>徐矿集团安全监控联网平台</h1>
+      <h1>徐矿集团安全监控智能管理平台</h1>
     </div>
 
     <div class="side right">
