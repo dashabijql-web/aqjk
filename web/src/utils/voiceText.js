@@ -5,7 +5,11 @@ import { GAS_SENSOR } from '../config/dict.js'
 
 export const isCh4 = (a) => GAS_SENSOR[a.sensorType] === 'ch4'
 export const num = (v) => (v == null || v === '' || isNaN(Number(v)) ? null : Number(v))
-export const mineSpoken = (name) => (name.endsWith('矿') ? name : `${name}矿`) // 光说"新安""哈密"容易听成地名
+// 矿名后面加"矿"：光说"新安""玉华"容易听成地名。
+// 12-10 用户把"哈密""赛尔红山"改名为"哈密能源""红山能源"；语音包是 12-09 按旧名生成的，重新生成之前先念旧名（才拼得上语音包）。
+// 重新生成语音包时删掉 SPOKEN 这两项：新名不会听成地名，也不用再加"矿"（那时把 mineSpoken 改成以"能源"结尾的不加）
+const SPOKEN = { 哈密能源: '哈密矿', 红山能源: '赛尔红山矿' }
+export const mineSpoken = (name) => SPOKEN[name] || (name.endsWith('矿') ? name : `${name}矿`)
 const gasWord = (ch4) => (ch4 ? '甲烷' : '一氧化碳')
 
 // 念给人听的地址（第七轮评审拿真实测点名试出来的坑）：

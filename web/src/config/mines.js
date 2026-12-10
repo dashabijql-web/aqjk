@@ -16,13 +16,14 @@ export const REGIONS = {
 // callout：标签挪开多少像素（相对默认位置），用细引线连回点位。徐州一带点挤、飞线又都汇在这里，标签放到东边海面上
 export const HQ = { name: '集团调度中心', lon: 117.18, lat: 34.26, located: true, callout: [34, 30] }
 
+// 12-10 用户改名：哈密 → 哈密能源、赛尔红山 → 红山能源（全名没变）；语音包按旧名生成，念法见 utils/voiceText.js 的 SPOKEN
 export const MINES = [
   // 新疆片区（新疆库）
-  { code: '652201028630', name: '哈密', fullName: '徐矿集团哈密能源有限公司', region: 'xj', db: 'xj', lon: 93.4, lat: 42.6, label: 'right', located: true },
+  { code: '652201028630', name: '哈密能源', fullName: '徐矿集团哈密能源有限公司', region: 'xj', db: 'xj', lon: 93.4, lat: 42.6, label: 'right', located: true },
   { code: '652923021494', name: '天山俄矿', fullName: '俄霍布拉克煤矿', region: 'xj', db: 'xj', lon: 83.6, lat: 42.4, label: 'right', located: true },
   { code: '652923021507', name: '夏阔坦', fullName: '榆树田煤矿', region: 'xj', db: 'xj', lon: 82.0, lat: 41.4, label: 'bottom', located: true },
   { code: '654226009814', name: '赛尔六矿', fullName: '赛尔能源六矿', region: 'xj', db: 'xj', lon: 85.0, lat: 46.9, label: 'top', located: true }, // 标签不能朝左：会伸进左翼（左侧暗幕 12-07 收窄后露出来了）
-  { code: '654226019550', name: '赛尔红山', fullName: '赛尔能源红山煤矿', region: 'xj', db: 'xj', lon: 86.8, lat: 46.0, label: 'right', located: true },
+  { code: '654226019550', name: '红山能源', fullName: '赛尔能源红山煤矿', region: 'xj', db: 'xj', lon: 86.8, lat: 46.0, label: 'right', located: true },
   // 陕甘片区（陕甘库）
   { code: '610301006605', name: '郭家河', fullName: '陕西郭家河煤业有限责任公司', region: 'sg', db: 'sg', lon: 107.7, lat: 34.6, label: 'bottom', located: true },
   { code: '620823009201', name: '新安', fullName: '新安煤矿', region: 'sg', db: 'sg', lon: 105.9, lat: 35.5, label: 'left', located: true },

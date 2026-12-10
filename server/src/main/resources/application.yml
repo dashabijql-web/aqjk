@@ -47,11 +47,11 @@ aqjk:
   # 展示的 11 个矿（和 web/src/config/mines.js 一致；地图位置只在前端）。
   # region = 页面上归哪个片区；db = 数据在哪个库。两者不一定相同：张双楼数据在陕甘库，但归徐州片区。
   mines:
-    - { code: "652201028630", name: 哈密,     region: xj, db: xj }
+    - { code: "652201028630", name: 哈密能源, region: xj, db: xj }
     - { code: "652923021494", name: 天山俄矿, region: xj, db: xj }
     - { code: "652923021507", name: 夏阔坦,   region: xj, db: xj }
     - { code: "654226009814", name: 赛尔六矿, region: xj, db: xj }
-    - { code: "654226019550", name: 赛尔红山, region: xj, db: xj }
+    - { code: "654226019550", name: 红山能源, region: xj, db: xj }
     - { code: "610301006605", name: 郭家河,   region: sg, db: sg }
     - { code: "620823009201", name: 新安,     region: sg, db: sg }
     - { code: "620823009202", name: 百贯沟,   region: sg, db: sg }
