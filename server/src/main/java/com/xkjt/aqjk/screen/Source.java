@@ -38,6 +38,10 @@ interface Source {
     /** @param windowStart 内存里留多少天的报警（没结束的不管多久都要） */
     AlarmLoad alarmsFull(LocalDateTime windowStart);
 
-    /** 5 分钟统计里开始时间在 [from, to) 的行（这个库里展示的矿的全部模拟量测点，调用方自己挑甲烷、CO）。 */
-    List<Stat> stats(LocalDateTime from, LocalDateTime to);
+    /**
+     * 5 分钟统计里开始时间在 [from, to) 的行（这个库里展示的矿）。
+     *
+     * @param gasOnly true = 只要甲烷、CO 测点（启动时补 24 小时曲线，量小）；false = 全部模拟量（每 5 分钟的增量，统计判报警要用）
+     */
+    List<Stat> stats(LocalDateTime from, LocalDateTime to, boolean gasOnly);
 }

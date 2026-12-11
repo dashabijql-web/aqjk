@@ -33,9 +33,13 @@ final class OracleSource implements Source {
 
     static final String NOW_SQL = "select to_char(sysdate, 'yyyy-mm-dd hh24:mi:ss') from dual";
 
-    /** 有效测点：要用的列。陕甘、托管全表扫（500 块以内），新疆走 IDX_SENSOR_INFO_FILTER。 */
+    /**
+     * 有效测点：要用的列。陕甘、托管全表扫（500 块以内），新疆走 IDX_SENSOR_INFO_FILTER。
+     * 报警下限、解除值、断电值、值类型是实时值判报警用的（12-11 加，三个库看过执行计划，和加之前一样）。
+     */
     static final String SENSORS_SQL = "select SENSOR_CODE, MINE_CODE, STATION_CODE, SENSOR_TYPE, SENSOR_ADDRESS, ALARM_MAX, SENSOR_VALUE_UNIT,"
-            + " SENSOR_VALUE_NUM, SENSOR_VALUE_OTHER, WARN_STATUS, SENSOR_STATUS10, UPDATETIME_VALUE, ON_DES, OFF_DES from %s"
+            + " SENSOR_VALUE_NUM, SENSOR_VALUE_OTHER, WARN_STATUS, SENSOR_STATUS10, UPDATETIME_VALUE, ON_DES, OFF_DES,"
+            + " ALARM_MIN, DIS_ALARM_MAX, DIS_ALARM_MIN, CUTOFF_MAX, SENSOR_VALUE_TYPE from %s"
             + " where IS_VALID = 'Y' and IS_NEW = 'Y' and MINE_CODE in (%s)";
 
     static final String MINES_SQL = "select MINE_CODE, LAST_TIME_SERVER from %s where MINE_CODE in (%s)";
@@ -56,10 +60,16 @@ final class OracleSource implements Source {
 
     /**
      * 5 分钟统计：按 STARTTIME 索引取一段。统计表的 UPDATETIME 是矿上文件里的时间，看不出晚到的，所以按开始时间回看。
-     * 只要甲烷、CO 测点：统计表没有类型列，测点编码第 17～20 位就是类型（三个库的有效测点全部对得上），在库里先挑掉别的，少传三分之二。
+     * 全部模拟量（统计判报警用，12-11 起）：半小时一个库 4 千～7 千行，三个库看过执行计划（STARTTIME 索引范围扫）。
      */
-    static final String STATS_SQL = "select /*+ INDEX(t (STARTTIME)) */ t.SENSOR_CODE, t.MINE_CODE, t.STARTTIME, t.ENDTIME, t.MAX_VALUE"
-            + " from %s t where t.STARTTIME >= ? and t.STARTTIME < ? and t.MINE_CODE in (%s) and substr(t.SENSOR_CODE, 17, 4) in (%s)";
+    static final String STATS_SQL = "select /*+ INDEX(t (STARTTIME)) */ t.SENSOR_CODE, t.MINE_CODE, t.STARTTIME, t.ENDTIME, t.MAX_VALUE,"
+            + " t.MAXTIME, t.MIN_VALUE, t.MINTIME, t.AVERAGE from %s t where t.STARTTIME >= ? and t.STARTTIME < ? and t.MINE_CODE in (%s)";
+
+    /**
+     * 只要甲烷、CO 测点（启动时补 24 小时曲线用）：统计表没有类型列，测点编码第 17～20 位就是类型（三个库的有效测点全部对得上），
+     * 在库里先挑掉别的，少传三分之二。
+     */
+    static final String GAS_STATS_SQL = STATS_SQL + " and substr(t.SENSOR_CODE, 17, 4) in (%s)";
 
     static final String UPDATETIME_MAX = "2999-12-31 23:59:59";
 
@@ -69,7 +79,7 @@ final class OracleSource implements Source {
     private final int windowDays;
     private final List<String> gasTypes;
 
-    /** @param gasTypes 这个库的矿算甲烷、CO 的传感器类型（5 分钟统计只取这些） */
+    /** @param gasTypes 这个库的矿算甲烷、CO 的传感器类型（补 24 小时曲线时 5 分钟统计只取这些） */
     OracleSource(OracleDb db, List<Mine> mines, int windowDays, List<String> gasTypes) {
         this.db = db;
         this.mineCodes = mines.stream().map(Mine::code).toList();
@@ -129,7 +139,7 @@ final class OracleSource implements Source {
     }
 
     @Override
-    public List<Stat> stats(LocalDateTime from, LocalDateTime to) {
+    public List<Stat> stats(LocalDateTime from, LocalDateTime to, boolean gasOnly) {
         List<TableCatalog.Part> parts = db.tables().split(Family.SENSOR_STATISTIC, from, to);
         // "现在"所在月的统计表看不到算出错（第十一轮 #19：不能悄悄当成"这段没数据"、还标成功）；更早的月份看不到就跳过
         String missing = missingCurrent(parts, to.minusMinutes(5));
@@ -140,11 +150,14 @@ final class OracleSource implements Source {
             List<Stat> out = new ArrayList<>();
             for (TableCatalog.Part part : parts) {
                 if (!part.exists()) continue; // 以前月份的表没有：这段没有数据
-                Object[] p = params(part.from(), part.to(), gasTypes);
-                s.each(STATS_SQL.formatted(part.table().name(), marks, typeMarks), rs -> {
+                String sql = gasOnly ? GAS_STATS_SQL.formatted(part.table().name(), marks, typeMarks)
+                        : STATS_SQL.formatted(part.table().name(), marks);
+                Object[] p = params(part.from(), part.to(), gasOnly ? gasTypes : List.of());
+                s.each(sql, rs -> {
                     LocalDateTime start = DbTime.parse(rs.getString(3));
                     if (start == null) return;
-                    out.add(new Stat(rs.getString(1), rs.getString(2), start, DbTime.parse(rs.getString(4)), num(rs, 5)));
+                    out.add(new Stat(rs.getString(1), rs.getString(2), start, DbTime.parse(rs.getString(4)), num(rs, 5),
+                            DbTime.parse(rs.getString(6)), num(rs, 7), DbTime.parse(rs.getString(8)), num(rs, 9)));
                 }, p);
             }
             return out;
@@ -231,7 +244,8 @@ final class OracleSource implements Source {
         if (rs.wasNull()) status = 0;
         return new Sensor(rs.getString(1), rs.getString(2), trim(rs.getString(3)), trim(rs.getString(4)), trim(rs.getString(5)),
                 parse(rs.getString(6)), trim(rs.getString(7)), num(rs, 8), trim(rs.getString(9)), trim(rs.getString(10)), status,
-                DbTime.parse(rs.getString(12)), trim(rs.getString(13)), trim(rs.getString(14)));
+                DbTime.parse(rs.getString(12)), trim(rs.getString(13)), trim(rs.getString(14)),
+                parse(rs.getString(15)), parse(rs.getString(16)), parse(rs.getString(17)), parse(rs.getString(18)), trim(rs.getString(19)));
     }
 
     private static Double num(ResultSet rs, int i) throws SQLException {

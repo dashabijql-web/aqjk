@@ -18,9 +18,15 @@ public final class Rows {
      * @param valueTime 最后一次实时值的时间（UPDATETIME_VALUE，矿上的时钟）
      * @param onDes     开关量读数是 1 时的文字（ON_DES，如"开""有风""有烟""复电"）。页面不用（按标准 B.2，见 SensorTypes），留着排查
      * @param offDes    读数是 0 时的文字（OFF_DES，如"停""无风""无烟""断电"）
+     * @param alarmMin    报警下限（ALARM_MIN；氧气、风速这类低于它算报警；0、空的当没有，判定时再按类型白名单挑）
+     * @param disAlarmMax 解除上限（DIS_ALARM_MAX：读数回到它以下算报警解除）
+     * @param disAlarmMin 解除下限（DIS_ALARM_MIN）
+     * @param cutoffMax   断电值（CUTOFF_MAX）
+     * @param valueType   测点值类型（SENSOR_VALUE_TYPE：MN 模拟量、KG 开关量…）
      */
     public record Sensor(String code, String mine, String station, String type, String address, Double alarmMax, String unit,
-            Double value, String other, String warn, int status, LocalDateTime valueTime, String onDes, String offDes) {}
+            Double value, String other, String warn, int status, LocalDateTime valueTime, String onDes, String offDes,
+            Double alarmMin, Double disAlarmMax, Double disAlarmMin, Double cutoffMax, String valueType) {}
 
     /**
      * 报警表 SENSOR_ALARM_年 的一行。
@@ -31,6 +37,21 @@ public final class Rows {
     public record Alarm(String id, String sensor, String mine, String address, String unit, String type, LocalDateTime start,
             LocalDateTime end, boolean ended, Double maxValue, String updated) {}
 
-    /** 5 分钟统计 SENSOR_STATISTIC_年月 的一行（只留最大值）。 */
-    public record Stat(String sensor, String mine, LocalDateTime start, LocalDateTime end, Double max) {}
+    /**
+     * 5 分钟统计 SENSOR_STATISTIC_年月 的一行。开始、结束是矿上标的时段（12-11 查过：玉华整体标晚一个 5 分钟、郭家河一半照抄上一段、
+     * 新疆几个测点极值时刻早正好 100 万秒，见计划"实时值判出的报警也算"3.1），判报警时以极值时刻为准。
+     *
+     * @param maxTime 最大值时刻（MAXTIME；读不出来是 null）
+     * @param min     最小值（MIN_VALUE）
+     * @param minTime 最小值时刻（MINTIME）
+     * @param avg     平均值（AVERAGE）
+     */
+    public record Stat(String sensor, String mine, LocalDateTime start, LocalDateTime end, Double max, LocalDateTime maxTime,
+            Double min, LocalDateTime minTime, Double avg) {
+
+        /** 只有最大值的（曲线只用它；测试里造数用） */
+        public Stat(String sensor, String mine, LocalDateTime start, LocalDateTime end, Double max) {
+            this(sensor, mine, start, end, max, null, null, null, null);
+        }
+    }
 }

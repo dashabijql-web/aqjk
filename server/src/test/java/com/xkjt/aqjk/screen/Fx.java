@@ -46,14 +46,14 @@ final class Fx {
     static Sensor sensor(String mine, String type, String tail, String address, Double value, String warn, int status,
             LocalDateTime valueTime, Double alarmMax) {
         return new Sensor(code(mine, type, tail), mine, mine + "-S1", type, address, alarmMax, null, value, null, warn, status,
-                valueTime, null, null);
+                valueTime, null, null, null, null, null, null, "MN");
     }
 
     /** 开关量测点：读数 other（"0" / "1"），这个测点自己的文字 onDes / offDes。 */
     static Sensor switchSensor(String mine, String type, String tail, String address, String other, String warn, int status,
             LocalDateTime valueTime, String onDes, String offDes) {
         return new Sensor(code(mine, type, tail), mine, mine + "-S1", type, address, null, null, null, other, warn, status, valueTime,
-                onDes, offDes);
+                onDes, offDes, null, null, null, null, "KG");
     }
 
     static Alarm alarm(String id, String sensorCode, String type, String start, String end, String updated, Double max) {

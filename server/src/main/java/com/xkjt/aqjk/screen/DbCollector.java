@@ -227,7 +227,7 @@ final class DbCollector {
         }
         Instant t = clock.instant();
         try {
-            List<Stat> rows = src.stats(now.minus(p.statsLookback()), now.plusMinutes(5));
+            List<Stat> rows = src.stats(now.minus(p.statsLookback()), now.plusMinutes(5), false);
             stats.merge(gasOnly(rows));
             stats.prune(trendStart(now).minusMinutes(10));
             pStats = pStats.ok(t);
@@ -246,7 +246,7 @@ final class DbCollector {
         LocalDateTime to = from.plus(p.statsChunk());
         if (to.isAfter(end)) to = end;
         try {
-            stats.merge(gasOnly(src.stats(from, to)));
+            stats.merge(gasOnly(src.stats(from, to, true)));
         } catch (DbException e) {
             backfillRunning = false;
             pStats = pStats.fail(t, e);

@@ -55,9 +55,8 @@ class ScreenLiveTest {
                 for (int i = 0; i < 100 && !db.tables().loaded(); i++) Thread.sleep(100);
                 assertTrue(db.tables().loaded(), db.name() + " 表名单没载入");
                 AtomicReference<DbSnapshot> ref = new AtomicReference<>();
-                DbCollector col = new DbCollector(c.key(), c.name(), mines, new OracleSource(db, mines, cp.alarmWindowDays(),
-                        rules.gasTypes(mines.stream().map(Mine::code).toList())), rules, cp,
-                        Clock.systemDefaultZone(), Runnable::run, ref::set);
+                OracleSource src = new OracleSource(db, mines, cp.alarmWindowDays(), rules.gasTypes(mines.stream().map(Mine::code).toList()));
+                DbCollector col = new DbCollector(c.key(), c.name(), mines, src, rules, cp, Clock.systemDefaultZone(), Runnable::run, ref::set);
                 long t0 = System.nanoTime();
                 col.realtimeCycle(); // 第一轮：全量 + 实时
                 long t1 = System.nanoTime();
@@ -75,8 +74,25 @@ class ScreenLiveTest {
                 System.out.printf("实时 %s｜报警 %s｜统计 %s%n", s.realtime(), s.alarms(), s.stats());
                 assertTrue(s.realtime().loaded() && s.alarms().loaded() && s.stats().loaded(), s.name() + " 有一类没载入");
                 print(s);
+                checkNewColumns(src, s.now());
             }
         }
+    }
+
+    /** 实时值判报警要的新列（12-11 加）：实时表的报警下限、解除值、断电值、值类型，统计的极值时刻、最小值、平均值，三个库都取得到 */
+    private static void checkNewColumns(OracleSource src, LocalDateTime now) {
+        var sensors = src.realtime(null).sensors();
+        long min = sensors.stream().filter(x -> x.alarmMin() != null && x.alarmMin() > 0).count();
+        long dis = sensors.stream().filter(x -> x.disAlarmMax() != null).count();
+        long cut = sensors.stream().filter(x -> x.cutoffMax() != null).count();
+        var types = sensors.stream().collect(Collectors.groupingBy(x -> String.valueOf(x.valueType()), java.util.TreeMap::new, Collectors.counting()));
+        var all = src.stats(now.minusMinutes(30), now.plusMinutes(5), false);
+        var gas = src.stats(now.minusMinutes(30), now.plusMinutes(5), true);
+        long withTimes = all.stream().filter(x -> x.maxTime() != null && x.minTime() != null && x.min() != null && x.avg() != null).count();
+        System.out.printf("新列：测点 %d，报警下限 > 0 的 %d、有解除上限 %d、有断电值 %d、值类型 %s｜统计近 30 分钟 全部 %d 行（极值时刻、最小、平均都有的 %d）、只甲烷 CO %d 行%n",
+                sensors.size(), min, dis, cut, types, all.size(), withTimes, gas.size());
+        assertTrue(!all.isEmpty() && withTimes > all.size() * 0.99, "统计新列取不全");
+        assertTrue(gas.size() < all.size(), "只取甲烷 CO 的应该更少");
     }
 
     private static long ms(long a, long b) {

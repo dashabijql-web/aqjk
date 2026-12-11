@@ -101,8 +101,8 @@ class DbCollectorTest {
         }
 
         @Override
-        public List<Stat> stats(LocalDateTime from, LocalDateTime to) {
-            calls.add("stats " + DbTime.fmt(from) + " ~ " + DbTime.fmt(to));
+        public List<Stat> stats(LocalDateTime from, LocalDateTime to, boolean gasOnly) {
+            calls.add("stats " + DbTime.fmt(from) + " ~ " + DbTime.fmt(to) + (gasOnly ? " 气体" : ""));
             if (failStatsFrom != null && !from.isBefore(failStatsFrom)) throw new DbException("sg", DbException.Kind.TIMEOUT, "超时");
             List<Stat> out = new ArrayList<>();
             for (Stat s : stats) if (!s.start().isBefore(from) && s.start().isBefore(to)) out.add(s);
@@ -287,19 +287,19 @@ class DbCollectorTest {
         assertThat(snap.get().stats().loaded()).isFalse();
         assertThat(snap.get().stats().error()).isEqualTo("超时");
         assertThat(src.calls).hasSize(9); // 21:50、22:50 …… 04:50 八段成功，05:50 那段失败
-        assertThat(src.calls.get(0)).isEqualTo("stats 2026-12-09 21:50:00 ~ 2026-12-09 22:50:00"); // 库的时钟 21:40:30
+        assertThat(src.calls.get(0)).isEqualTo("stats 2026-12-09 21:50:00 ~ 2026-12-09 22:50:00 气体"); // 库的时钟 21:40:30
         src.calls.clear();
         src.failStatsFrom = null;
         c.statsCycle();
-        assertThat(src.calls.get(0)).isEqualTo("stats 2026-12-10 05:50:00 ~ 2026-12-10 06:50:00"); // 从断点接着补
+        assertThat(src.calls.get(0)).isEqualTo("stats 2026-12-10 05:50:00 ~ 2026-12-10 06:50:00 气体"); // 从断点接着补
         assertThat(src.calls).hasSize(16);
-        assertThat(src.calls.get(15)).isEqualTo("stats 2026-12-10 20:50:00 ~ 2026-12-10 21:45:30");
+        assertThat(src.calls.get(15)).isEqualTo("stats 2026-12-10 20:50:00 ~ 2026-12-10 21:45:30 气体");
         DbSnapshot s = snap.get();
         assertThat(s.stats().loaded()).isTrue();
         assertThat(s.mines().get(XINAN).coTrend().get(23)).isEqualTo(61.0);
         assertThat(s.mines().get(XINAN).coTrend().get(0)).isEqualTo(3.0);
 
-        // 之后每 5 分钟只回看 60 分钟
+        // 之后每 5 分钟只回看 60 分钟，取全部模拟量（统计判报警要用；曲线照样只留甲烷、CO）
         src.calls.clear();
         clock.plus(Duration.ofMinutes(5));
         c.statsCycle();
