@@ -17,8 +17,9 @@ import com.xkjt.aqjk.screen.Codes.Level;
 public record AlarmEvent(String key, String mine, String sensor, String sensorType, SensorKind gas, String type,
         LocalDateTime start, LocalDateTime end, boolean ended, String address, String unit, Double maxValue, Double alarmValue) {
 
+    /** 报警档、故障档……（分站电源 4002 的"超限"算故障，见 {@link Codes#FAULT_SENSOR_TYPES}） */
     public Level level() {
-        return Codes.level(type);
+        return Codes.level(type, sensorType);
     }
 
     /** 报警持续到什么时候：结束了是结束时间（读不出来当开始时间），没结束是 now。 */

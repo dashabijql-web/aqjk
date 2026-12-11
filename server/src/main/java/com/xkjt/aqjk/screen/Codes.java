@@ -64,6 +64,25 @@ public final class Codes {
         };
     }
 
+    /**
+     * 这几种测点报"超限、断电、馈电异常"时不算报警、算故障（用户 12-11 定）：
+     * 分站电源 4002 报超限就是"直流供电"（分站断了市电、用电池撑着）——是设备供电的事，不是安全报警。
+     * 12-11 查库：近 30 天只有玉华这么报，结束了的 491 条、中位 2.3 分钟；当天早上 32 个分站一起转直流，一家占了今日报警的一半多。
+     * 算故障：橙色、进"故障"数，不进当前报警、今日报警，不出报警时刻、不响
+     */
+    public static final java.util.Set<String> FAULT_SENSOR_TYPES = java.util.Set.of("4002");
+
+    /** 按报警类型和测点类型分档：FAULT_SENSOR_TYPES 里的测点，报警档的一律算故障 */
+    public static Level level(String type, String sensorType) {
+        Level lv = level(type);
+        return lv == Level.ALARM && sensorType != null && FAULT_SENSOR_TYPES.contains(sensorType) ? Level.FAULT : lv;
+    }
+
+    /** 名字：FAULT_SENSOR_TYPES 里的测点报警档的写"供电异常"（不写"超限"，免得看成报警） */
+    public static String typeName(String type, String sensorType) {
+        return level(type) == Level.ALARM && sensorType != null && FAULT_SENSOR_TYPES.contains(sensorType) ? "供电异常" : typeName(type);
+    }
+
     public static Level level(String type) {
         if (type == null) return Level.OTHER;
         return switch (type) {

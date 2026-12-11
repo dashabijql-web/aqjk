@@ -30,6 +30,16 @@ export const ALARM_TYPES = {
   '010': { name: '超下限预警', level: 'warn' },
 }
 
+// 这几种测点报"超限、断电、馈电异常"时不算报警、算故障（用户 12-11 定；后端 Codes.FAULT_SENSOR_TYPES 一样）：
+// 分站电源 4002 报超限就是"直流供电"，是设备供电的事。名字写"供电异常"。真接口已经按这个给 level、typeName，演示数据照着算
+export const FAULT_SENSOR_TYPES = ['4002']
+export const levelOf = (type, sensorType) => {
+  const lv = ALARM_TYPES[type]?.level || 'other'
+  return lv === 'alarm' && FAULT_SENSOR_TYPES.includes(sensorType) ? 'fault' : lv
+}
+export const typeNameOf = (type, sensorType) =>
+  ALARM_TYPES[type]?.level === 'alarm' && FAULT_SENSOR_TYPES.includes(sensorType) ? '供电异常' : ALARM_TYPES[type]?.name || type
+
 // 井下环境甲烷、CO 的报警（超限 001、断电 002、馈电异常 003）才触发全屏的"报警时刻"和声音（计划第 8 项；断电、馈电异常是 12-10 用户定的）；
 // 其余报警（局扇停、风筒无风、风门开等）只在地图、名册、实时报警里变色。
 // 哪个测点算甲烷 / CO 以后端给的 a.gas 为准（按矿的规则：玉华的 0044 是激光甲烷，别的矿 0044 是氨气；管道里的不算）；

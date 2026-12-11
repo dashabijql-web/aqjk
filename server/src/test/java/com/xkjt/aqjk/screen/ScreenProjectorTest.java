@@ -342,6 +342,29 @@ class ScreenProjectorTest {
         assertThat(v.kpi().faultToday()).isZero(); // 按开始时间算，3 天前开始的不算今天
     }
 
+    @Test
+    void 分站电源直流供电算故障_不算报警_用户12月11日定() {
+        Sensor pw = switchSensor(YUHUA, "4002", "P1", "1411辅助进风巷口", "2", "001", 0, NOW.minusSeconds(20), null, null);
+        List<Alarm> al = List.of(alarm("1", pw.code(), "001", "2026-12-11 00:50:00", null, "x"),
+                alarm("2", code(YUHUA, "4002", "P2"), "001", "2026-12-11 00:10:00", "2026-12-11 00:12:00", "x"));
+        ScreenView v = view(List.of(snap("tg", 1, NOW, List.of(pw), al)), only(YUHUA));
+        MineRow m = v.mines().get(0);
+        assertThat(m.status()).isEqualTo("fault");
+        assertThat(m.alarmNow()).isZero();
+        assertThat(m.faultNow()).isEqualTo(1);
+        assertThat(m.alarmToday()).isZero();
+        assertThat(m.faultToday()).isEqualTo(2);
+        assertThat(v.kpi().alarmNow()).isZero();
+        assertThat(v.trend24h().stream().mapToInt(ScreenView.HourRow::alarm).sum()).isZero();
+        assertThat(v.trend24h().stream().mapToInt(ScreenView.HourRow::fault).sum()).isEqualTo(2);
+        for (AlarmRow r : v.alarms()) {
+            assertThat(r.level()).isEqualTo("fault");
+            assertThat(r.typeName()).isEqualTo("供电异常");
+            assertThat(r.value()).isEqualTo("直流供电");
+        }
+        assertThat(v.alarms()).extracting(AlarmRow::ongoing).containsExactly(true, false);
+    }
+
     // ---------------- 同一个"现在" ----------------
 
     @Test

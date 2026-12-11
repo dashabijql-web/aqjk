@@ -433,7 +433,7 @@ public class ScreenProjector {
     private static AlarmRow row(Mine m, AlarmEvent e, List<String> companions, Object value, String end, Long seconds,
             boolean ongoing) {
         String st = e.sensorType();
-        return new AlarmRow(e.key(), m.code(), m.name(), e.type(), Codes.typeName(e.type()), level(e.level()),
+        return new AlarmRow(e.key(), m.code(), m.name(), e.type(), Codes.typeName(e.type(), st), level(e.level()),
                 e.gas() == null ? null : e.gas().key, List.copyOf(companions), st, SensorTypes.name(st, e.gas()), e.address(),
                 value, SensorTypes.unit(e.unit(), st, e.gas()), SensorTypes.analog(st) ? e.alarmValue() : null, DbTime.fmt(e.start()), end,
                 seconds, ongoing);

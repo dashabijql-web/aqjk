@@ -7,7 +7,7 @@
 // gasBeforeOffline，删了页面不用的 ch4Max、coMax、alarm30d、sensorMix）。
 // 截图用 ?health=xj:down,sg:stale:180 造库的状态（见下面 HEALTH），没取到的数和后端一样是 null。
 import { MINES, REGIONS, OFFLINE_SECONDS } from '../config/mines'
-import { ALARM_TYPES } from '../config/dict'
+import { levelOf as levelOfType, typeNameOf } from '../config/dict'
 import { SOURCES, SENSORS, SENSOR_KINDS } from './realData'
 
 function seeded(seed) {
@@ -108,9 +108,10 @@ const DEMO_CO_EVERY = [300, 480] // 秒
 // 一天里各小时的报警多少（按 12-06、12-07 两天的真实分布：白班多、夜里少）
 const HOUR_W = [0.6, 0.6, 0.4, 0.6, 0.4, 0.6, 0.7, 0.6, 1.5, 1.5, 2.0, 1.0, 2.0, 1.2, 1.1, 0.7, 1.2, 0.4, 1.2, 0.6, 0.6, 0.8, 0.6, 0.6]
 const HOUR_MEAN = HOUR_W.reduce((s, v) => s + v, 0) / 24
-const levelOf = (t) => ALARM_TYPES[t].level
-const isAlarm = (t) => levelOf(t) === 'alarm'
-const isFault = (t) => levelOf(t) === 'fault'
+// 报警还是故障：按类型，分站电源 4002 的"超限"算故障（用户 12-11 定，和后端一样）。参数是报警事件，或报警来源 [类型, 测点类型, …]
+const levelOf = (e) => (Array.isArray(e) ? levelOfType(e[0], e[1]) : levelOfType(e.type, e.sensorType))
+const isAlarm = (e) => levelOf(e) === 'alarm'
+const isFault = (e) => levelOf(e) === 'fault'
 
 const fmt = (t) => {
   const d = new Date(t)
@@ -230,7 +231,7 @@ for (const pair of (new URLSearchParams(location.search).get('states') || '').sp
   if (!m) continue
   if (st === 'offline') { FORCE_OFFLINE.add(m.code); continue }
   const want = st === 'fault' ? isFault : isAlarm
-  const src = SOURCES[m.code].filter((s) => want(s[0])).sort((a, b) => b[2] - a[2])[0]
+  const src = SOURCES[m.code].filter((s) => want(s)).sort((a, b) => b[2] - a[2])[0]
   if (!src) continue
   state.events.push(Object.assign(makeEvent(m.code, src, now0 - 120000), { dur: 3600 }))
 }
@@ -281,7 +282,6 @@ function tick() {
 
 function toAlarm(e, now) {
   const ongoing = now < e.start + e.dur * 1000
-  const t = ALARM_TYPES[e.type]
   const gas = SENSOR[e.sensorType]?.gas || null // 井下环境甲烷 ch4、CO co（和后端一样按测点类型；管道里的不算）
   let value = e.gas ? (ongoing ? coValue(e, now) : e.peak) : e.value
   // 进行中的气体馈电异常给此刻读数（后端第十二轮 #7）；已结束的不给
@@ -291,8 +291,8 @@ function toAlarm(e, now) {
     mineCode: e.mineCode,
     mineName: mineByCode[e.mineCode].name,
     type: e.type,
-    typeName: t.name,
-    level: t.level,
+    typeName: typeNameOf(e.type, e.sensorType),
+    level: levelOf(e),
     gas,
     companions: e.companions || [], // 同一事件里一起报的别的类型（如超限时一起报的断电 002）
     sensorType: e.sensorType,
@@ -404,8 +404,8 @@ function snapshot() {
     const lastTime = now - d.rtLag * 1000 - (FORCE_OFFLINE.has(m.code) ? 900 : between(2, 18)) * 1000
     const offline = (now - d.rtLag * 1000 - lastTime) / 1000 > OFFLINE_SECONDS
     const mineLive = live.filter((e) => e.mineCode === m.code)
-    const alarmNow = mineLive.filter((e) => isAlarm(e.type)).length
-    const faultNow = mineLive.filter((e) => isFault(e.type)).length
+    const alarmNow = mineLive.filter((e) => isAlarm(e)).length
+    const faultNow = mineLive.filter((e) => isFault(e)).length
     const today = state.events.filter((e) => e.mineCode === m.code && sinceToday(e))
     const [, , ch4Addr, ch4Alarm] = CH4[m.code]
     const ch4 = state.ch4[m.code]
@@ -434,8 +434,8 @@ function snapshot() {
       stations: STATIONS[m.code],
       alarmNow: !al ? null : offline ? 0 : alarmNow, // 进行中的报警（超限、断电、馈电异常）
       faultNow: !al ? null : offline ? 0 : faultNow, // 进行中的故障（断线、基站不通等）
-      alarmToday: al ? today.filter((e) => isAlarm(e.type)).length : null,
-      faultToday: al ? today.filter((e) => isFault(e.type)).length : null,
+      alarmToday: al ? today.filter((e) => isAlarm(e)).length : null,
+      faultToday: al ? today.filter((e) => isFault(e)).length : null,
       // 最高值所在测点和它自己的报警值（读数是 0 时不写位置）
       ch4At: offline ? null : { value: ch4, alarm: ch4Alarm, address: ch4 > 0 ? ch4Addr : null },
       coAt: offline ? null : co,
@@ -444,7 +444,7 @@ function snapshot() {
       coAlarm24h: al ? c24.coAlarm24h : null,
       coTrendAlarm: al ? c24.coTrendAlarm : co.alarm,
       // 离线矿：离线前没恢复的甲烷 / CO 报警（超限、断电、馈电异常）
-      gasBeforeOffline: !al ? null : offline ? mineLive.filter((e) => SENSOR[e.sensorType]?.gas && isAlarm(e.type)).map((e) => toAlarm(e, now)) : [],
+      gasBeforeOffline: !al ? null : offline ? mineLive.filter((e) => SENSOR[e.sensorType]?.gas && isAlarm(e)).map((e) => toAlarm(e, now)) : [],
     }
   })
   // 库从启动起就连不上的矿（和后端一样：状态 unknown，数是 null，曲线 24 个 null）
@@ -501,11 +501,11 @@ function snapshot() {
     }
     trend24h.push({
       hour,
-      alarm: cur.filter((e) => isAlarm(e.type)).length,
-      fault: cur.filter((e) => isFault(e.type)).length,
+      alarm: cur.filter((e) => isAlarm(e)).length,
+      fault: cur.filter((e) => isFault(e)).length,
       info: cur.filter((e) => e.type === '007').length,
-      alarmPrev: prev.filter((e) => isAlarm(e.type)).length,
-      faultPrev: prev.filter((e) => isFault(e.type)).length,
+      alarmPrev: prev.filter((e) => isAlarm(e)).length,
+      faultPrev: prev.filter((e) => isFault(e)).length,
     })
   }
 
@@ -541,9 +541,9 @@ function snapshot() {
       alarmNow: sumM('alarmNow'),
       faultNow: sumM('faultNow'),
       // "今日报警"只算超限、断电、馈电异常（2026-12-07 用户定）；故障另算；标校不算
-      alarmToday: known.size ? todayEvents.filter((e) => isAlarm(e.type)).length : null,
-      faultToday: known.size ? todayEvents.filter((e) => isFault(e.type)).length : null,
-      alarmYesterday: known.size ? events.filter((e) => sameTimeYesterday(e) && isAlarm(e.type)).length : null, // 昨天同一时刻为止
+      alarmToday: known.size ? todayEvents.filter((e) => isAlarm(e)).length : null,
+      faultToday: known.size ? todayEvents.filter((e) => isFault(e)).length : null,
+      alarmYesterday: known.size ? events.filter((e) => sameTimeYesterday(e) && isAlarm(e)).length : null, // 昨天同一时刻为止
     },
     regions,
     mines,
