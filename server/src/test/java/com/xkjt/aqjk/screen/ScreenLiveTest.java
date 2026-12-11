@@ -56,7 +56,9 @@ class ScreenLiveTest {
                 assertTrue(db.tables().loaded(), db.name() + " 表名单没载入");
                 AtomicReference<DbSnapshot> ref = new AtomicReference<>();
                 OracleSource src = new OracleSource(db, mines, cp.alarmWindowDays(), rules.gasTypes(mines.stream().map(Mine::code).toList()));
-                DbCollector col = new DbCollector(c.key(), c.name(), mines, src, rules, cp, Clock.systemDefaultZone(), Runnable::run, ref::set);
+                // 实时值判报警也跑（只在内存里判、不写本机库），打印此刻判出了什么
+                DbCollector col = new DbCollector(c.key(), c.name(), mines, src, rules, cp, DetectProperties.defaults(), null,
+                        Clock.systemDefaultZone(), Runnable::run, ref::set);
                 long t0 = System.nanoTime();
                 col.realtimeCycle(); // 第一轮：全量 + 实时
                 long t1 = System.nanoTime();
@@ -75,6 +77,22 @@ class ScreenLiveTest {
                 assertTrue(s.realtime().loaded() && s.alarms().loaded() && s.stats().loaded(), s.name() + " 有一类没载入");
                 print(s);
                 checkNewColumns(src, s.now());
+                var sensorsNow = src.realtime(null).sensors();
+                var over = sensorsNow.stream().filter(x -> "MN".equals(x.valueType()) && x.value() != null && x.alarmMax() != null
+                        && x.alarmMax() > 0 && x.value() >= x.alarmMax()).toList();
+                long cal = over.stream().filter(x -> (x.status() & Codes.ST_CALIBRATE) != 0).count();
+                long bad = over.stream().filter(x -> (x.status() & Codes.ST_NOT_REAL) != 0).count();
+                long warned = over.stream().filter(x -> x.warn() != null).count();
+                long p4002 = over.stream().filter(x -> Codes.FAULT_SENSOR_TYPES.contains(x.type())).count();
+                System.out.printf("此刻读数 ≥ 报警值的模拟量 %d 个：带标校位 %d、带故障位 %d、矿上正报着（WARN_STATUS）%d、分站电源 %d%n",
+                        over.size(), cal, bad, warned, p4002);
+                for (var x : over) System.out.printf("   · %s %s 读数 %s 报警值 %s 状态位 %d 矿上 %s 读数时间 %s%n", x.mine(), x.address(), x.value(),
+                        x.alarmMax(), x.status(), x.warn(), DbTime.fmt(x.valueTime()));
+                var found = col.detector().current();
+                System.out.printf("实时值判出（此刻内存里）%d 条%n", found.size());
+                for (var d : found)
+                    System.out.printf("   %s %s %s 开始 %s 峰值 %s（报警值 %s）%s %s%n", d.mine, d.address, d.dir, DbTime.fmt(d.start), d.peak,
+                            d.threshold, d.active ? "进行中" : "结束 " + d.closeReason, d.ycbj);
             }
         }
     }

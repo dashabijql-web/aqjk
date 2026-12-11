@@ -17,6 +17,7 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import com.xkjt.aqjk.config.AqjkProperties;
+import com.xkjt.aqjk.local.LocalDb;
 import com.xkjt.aqjk.oracle.OracleDb;
 import com.xkjt.aqjk.oracle.OracleDbs;
 
@@ -36,16 +37,17 @@ public class ScreenCache {
     private final Map<String, OracleDb> dbs = new LinkedHashMap<>();
     private final CollectProperties p;
 
-    public ScreenCache(OracleDbs oracle, AqjkProperties props, CollectProperties p) {
+    public ScreenCache(OracleDbs oracle, AqjkProperties props, CollectProperties p, DetectProperties detect, LocalDb localDb) {
         this.p = p;
         SensorRules rules = new SensorRules(props.rules());
+        DerivedAlarmStore store = new DerivedAlarmStore(localDb, detect.ruleVersion());
         for (OracleDb db : oracle.all()) {
             if (oracle.mines(db.key()).isEmpty()) continue;
             AtomicReference<DbSnapshot> ref = new AtomicReference<>();
             DbCollector c = new DbCollector(db.key(), db.name(), oracle.mines(db.key()),
                     new OracleSource(db, oracle.mines(db.key()), p.alarmWindowDays(),
                             rules.gasTypes(oracle.mines(db.key()).stream().map(m -> m.code()).toList())),
-                    rules, p, Clock.systemDefaultZone(),
+                    rules, p, detect, store, Clock.systemDefaultZone(),
                     db.collector(), ref::set);
             ref.set(c.empty());
             snaps.put(db.key(), ref);

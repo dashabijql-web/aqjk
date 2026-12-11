@@ -1,0 +1,132 @@
+package com.xkjt.aqjk.screen;
+
+import static com.xkjt.aqjk.screen.Fx.GJH;
+import static com.xkjt.aqjk.screen.Fx.XINAN;
+import static com.xkjt.aqjk.screen.Fx.code;
+import static com.xkjt.aqjk.screen.Fx.t;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.xkjt.aqjk.local.LocalDb;
+import com.xkjt.aqjk.screen.DbCollectorTest.FakeSource;
+import com.xkjt.aqjk.screen.DbCollectorTest.TestClock;
+import com.xkjt.aqjk.screen.Rows.Reading;
+import com.xkjt.aqjk.screen.Rows.Sensor;
+
+/** 实时值判报警接进采集器、写本机库（计划"实时值判出的报警也算"3.5b）：开、更新、等矿上记录、重启接回、标校起点查日表。 */
+class DerivedAlarmFlowTest {
+
+    private static final String CH4 = code(GJH, "0001", "A1");
+
+    @TempDir Path dir;
+    private LocalDb local;
+    private DerivedAlarmStore store;
+    private final TestClock clock = new TestClock(t("2026-12-11 10:00:00")); // 库的时钟快 30 秒：10:00:30
+    private final FakeSource src = new FakeSource(clock);
+    private final AtomicReference<DbSnapshot> snap = new AtomicReference<>();
+
+    @BeforeEach
+    void open() {
+        local = LocalDb.open(dir.resolve("aqjk.db"));
+        store = new DerivedAlarmStore(local, "R1");
+    }
+
+    @AfterEach
+    void close() {
+        local.close();
+    }
+
+    private DbCollector collector() {
+        return new DbCollector("sg", "陕甘库", Fx.SG_MINES, src, Fx.rules(), CollectProperties.defaults(), DetectProperties.defaults(), store,
+                clock, Runnable::run, snap::set);
+    }
+
+    /** 甲烷读数 v（报警值 1.0、解除值 0.8），读数时间 = 库的时钟往前 10 秒；两个矿都在传 */
+    private void reading(double v, int status) {
+        var at = src.dbNow().minusSeconds(10);
+        src.sensors.clear();
+        src.sensors.add(new Sensor(CH4, GJH, GJH + "-S1", "0001", "回风巷甲烷", 1.0, "%", v, null, null, status, at, null, null, null, 0.8,
+                null, null, "MN"));
+        src.last.put(GJH, at);
+        src.last.put(XINAN, at);
+    }
+
+    private Map<String, Object> row() {
+        List<Map<String, Object>> rows = local.jdbc().queryForList("SELECT * FROM derived_alarm");
+        assertThat(rows).hasSize(1);
+        return rows.get(0);
+    }
+
+    @Test
+    void 判出来写本机库_等够90秒记矿上没传_重启接回来接着判() {
+        DbCollector c = collector();
+        reading(1.5, 0);
+        c.realtimeCycle(); // 第一轮：报警全量 + 实时 + 判
+        Map<String, Object> r = row();
+        assertThat(r).containsEntry("event_uid", "RT|" + CH4 + "|HIGH|2026-12-11 10:00:20").containsEntry("state", "ACTIVE")
+                .containsEntry("ycbj_match_state", "PENDING").containsEntry("source_kind", "REALTIME_VALUE").containsEntry("db_key", "sg")
+                .containsEntry("start_time", "2026-12-11 10:00:20").containsEntry("peak_value", 1.5).containsEntry("rule_version", "R1")
+                .containsEntry("threshold_val", 1.0).containsEntry("dis_threshold", 0.8);
+        long id = ((Number) r.get("id")).longValue();
+        assertThat(c.detector().current().get(0).id).isEqualTo(id);
+
+        clock.plus(Duration.ofSeconds(100));
+        reading(1.8, 0);
+        c.realtimeCycle();
+        assertThat(row()).containsEntry("ycbj_match_state", "UNREPORTED").containsEntry("peak_value", 1.8)
+                .containsEntry("peak_time", "2026-12-11 10:02:00");
+
+        // 后端重启：新的采集器从本机库接回这一条，读数恢复了就结束它（还是同一行）
+        DbCollector c2 = collector();
+        clock.plus(Duration.ofSeconds(60));
+        reading(0.5, 0);
+        c2.realtimeCycle();
+        assertThat(row()).containsEntry("id", (int) id).containsEntry("state", "ENDED").containsEntry("close_reason", "VALUE_RECOVERED")
+                .containsEntry("end_time", "2026-12-11 10:03:00").containsEntry("peak_value", 1.8);
+    }
+
+    @Test
+    void 启动时就挂着标校位_查日表看挂了多久_超30分钟照判() {
+        DbCollector c = collector();
+        reading(2.0, Codes.ST_CALIBRATE);
+        src.readings.add(new Reading(t("2026-12-11 09:25:00"), Codes.ST_CALIBRATE, "2.0")); // 日表：近 35 分钟一直带着标校位
+        src.readings.add(new Reading(t("2026-12-11 10:00:00"), Codes.ST_CALIBRATE, "2.0"));
+        c.realtimeCycle();
+        assertThat(src.calls).anyMatch(x -> x.startsWith("readings " + CH4));
+        assertThat(row()).containsEntry("state", "ACTIVE");
+
+        // 只挂了 10 分钟的：信它，不判
+        local.jdbc().update("DELETE FROM derived_alarm");
+        FakeSource src2 = new FakeSource(clock);
+        src2.sensors.addAll(src.sensors);
+        src2.last.putAll(src.last);
+        src2.readings.add(new Reading(t("2026-12-11 09:50:00"), 0, "0.1"));
+        src2.readings.add(new Reading(t("2026-12-11 09:51:00"), Codes.ST_CALIBRATE, "2.0"));
+        DbCollector c2 = new DbCollector("sg", "陕甘库", Fx.SG_MINES, src2, Fx.rules(), CollectProperties.defaults(),
+                DetectProperties.defaults(), store, clock, Runnable::run, snap::set);
+        c2.realtimeCycle();
+        assertThat(local.jdbc().queryForObject("SELECT COUNT(*) FROM derived_alarm", Integer.class)).isZero();
+    }
+
+    @Test
+    void 没开就不判() {
+        DetectProperties off = new DetectProperties(false, Duration.ofSeconds(90), Duration.ofMinutes(3), Duration.ofMinutes(30),
+                Duration.ofMinutes(6), Duration.ofMinutes(2), Duration.ofSeconds(90), Duration.ofSeconds(60), "R1");
+        DbCollector c = new DbCollector("sg", "陕甘库", Fx.SG_MINES, src, Fx.rules(), CollectProperties.defaults(), off, store, clock,
+                Runnable::run, snap::set);
+        reading(1.5, 0);
+        c.realtimeCycle();
+        assertThat(c.detector()).isNull();
+        assertThat(local.jdbc().queryForObject("SELECT COUNT(*) FROM derived_alarm", Integer.class)).isZero();
+    }
+}

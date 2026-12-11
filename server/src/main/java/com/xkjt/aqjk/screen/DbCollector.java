@@ -7,8 +7,10 @@ import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 
@@ -19,6 +21,8 @@ import com.xkjt.aqjk.config.AqjkProperties.Mine;
 import com.xkjt.aqjk.oracle.DbException;
 import com.xkjt.aqjk.oracle.DbTime;
 import com.xkjt.aqjk.screen.DbSnapshot.Part;
+import com.xkjt.aqjk.screen.RealtimeDetector.Derived;
+import com.xkjt.aqjk.screen.Rows.Reading;
 import com.xkjt.aqjk.screen.Rows.Sensor;
 import com.xkjt.aqjk.screen.Rows.Stat;
 
@@ -62,6 +66,14 @@ final class DbCollector {
     private final AlarmBook alarms = new AlarmBook();
     private final StatBook stats = new StatBook();
     private final StatusHistory statuses = new StatusHistory();
+    /** 实时值判报警（没开是 null）、判出来的写本机库（null = 只在内存里） */
+    private final RealtimeDetector detector;
+    private final DetectProperties detectProps;
+    private final DerivedAlarmStore store;
+    /** 重启后本机库里没结束的已经接回来了 */
+    private boolean restored;
+    /** 内存里看不出标校起点、查日表查到的：测点 → 起点（标校位掉了就扔掉） */
+    private final Map<String, LocalDateTime> calSince = new HashMap<>();
     private List<Sensor> sensors;
     private Map<String, LocalDateTime> lastUpload;
     /** 最后一次实时成功时库的时钟（快照的数据时刻）；库连不上时停在这里 */
@@ -81,6 +93,18 @@ final class DbCollector {
 
     DbCollector(String db, String name, List<Mine> mines, Source src, SensorRules rules, CollectProperties p, Clock clock,
             Executor next, Consumer<DbSnapshot> publish) {
+        this(db, name, mines, src, rules, p, null, null, clock, next, publish);
+    }
+
+    /**
+     * @param detect 平台自己判报警的设置；null 或没开就不判
+     * @param store  判出来的写本机库；null 时只在内存里判（测试用）
+     */
+    DbCollector(String db, String name, List<Mine> mines, Source src, SensorRules rules, CollectProperties p, DetectProperties detect,
+            DerivedAlarmStore store, Clock clock, Executor next, Consumer<DbSnapshot> publish) {
+        this.detector = detect != null && detect.enabled() ? new RealtimeDetector(db, rules, detect) : null;
+        this.detectProps = detect;
+        this.store = store;
         this.db = db;
         this.name = name;
         this.mines = List.copyOf(mines);
@@ -91,6 +115,11 @@ final class DbCollector {
         this.clock = clock;
         this.next = next;
         this.publish = publish;
+    }
+
+    /** 实时值判报警（没开是 null；测试、连真库测试看内存里判出了什么）。 */
+    RealtimeDetector detector() {
+        return detector;
     }
 
     /** 各测点近 90 分钟的状态位（实时判定、统计判定用；只在采集线程上用）。 */
@@ -136,12 +165,80 @@ final class DbCollector {
                 pAlarm = pAlarm.fail(t, r.alarmError());
                 log.warn("{} 报警增量失败（实时照常）：{}", name, r.alarmError().getMessage());
             }
+            detect(r.now());
         } catch (DbException e) {
             pReal = pReal.fail(t, e);
             if (wantAlarms) pAlarm = pAlarm.fail(t, e); // 增量和实时在同一个事务里，一起没取到
             log.warn("{} 实时一轮失败：{}", name, e.getMessage());
         }
         rebuild();
+    }
+
+    // ================= 实时值判报警 =================
+
+    /**
+     * 每轮实时成功后跑一次（计划"实时值判出的报警也算"3.5）。矿上的报警还没载入过时不判（不知道矿上报没报）。
+     * 出什么错都只记日志，不影响采集；没写成的下一轮接着写。
+     */
+    private void detect(LocalDateTime now) {
+        if (detector == null || !alarms.loaded() || sensors == null) return;
+        try {
+            if (!restored && store != null) {
+                List<Derived> back = store.loadOpen(db, rules);
+                detector.restore(back);
+                if (!back.isEmpty()) log.info("{} 接回本机库里没结束的平台判出报警 {} 条", name, back.size());
+            }
+            restored = true;
+            Map<String, Sensor> byCode = new HashMap<>();
+            for (Sensor s : sensors) byCode.put(s.code(), s);
+            List<AlarmEvent> events = alarms.events(byCode::get, rules);
+            List<Derived> dirty = detector.cycle(now, sensors, offlineMines(now), events, this::calibrationSince);
+            calSince.keySet().removeIf(code -> {
+                Integer st = statuses.current(code);
+                return st == null || (st & Codes.ST_CALIBRATE) == 0;
+            });
+            if (dirty.isEmpty()) return;
+            List<Derived> fresh = dirty.stream().filter(d -> d.writtenAt == null).toList();
+            if (store != null) store.save(dirty, clock.millis());
+            detector.saved(dirty, now);
+            for (Derived d : fresh) log.info("{} 平台判出：{}", name, d);
+        } catch (RuntimeException e) {
+            log.warn("{} 实时值判报警出错（采集照常，下一轮再写）：{}", name, e.toString());
+        }
+    }
+
+    /** 离线的矿：按库的时钟 mineOfflineMinutes 内没看到它有新数据（和快照里的离线一样算） */
+    private Set<String> offlineMines(LocalDateTime now) {
+        Set<String> out = new HashSet<>();
+        for (Mine m : mines) {
+            LocalDateTime seen = lastSeen.get(m.code());
+            if (seen == null || seen.isBefore(now.minusMinutes(rules.mineOfflineMinutes()))) out.add(m.code());
+        }
+        return out;
+    }
+
+    /**
+     * 标校位从几点起一直挂着：先看内存里的状态位历史；看不出来（后端启动时它就挂着）查日表这个测点近 35 分钟，记住结果。
+     * 日表也查不出来（查错了、没读数）返回 null：信这个标校位。
+     */
+    private LocalDateTime calibrationSince(Sensor s) {
+        LocalDateTime since = statuses.bitSince(s.code(), Codes.ST_CALIBRATE);
+        if (since != null) return since;
+        LocalDateTime cached = calSince.get(s.code());
+        if (cached != null) return cached;
+        try {
+            List<Reading> rd = src.readings(s.code(), s.valueTime().minus(detectProps.calibrateStuck()).minusMinutes(5), s.valueTime().plusSeconds(1));
+            LocalDateTime start = null;
+            for (Reading r : rd) {
+                if ((r.status() & Codes.ST_CALIBRATE) == 0) start = null;
+                else if (start == null) start = r.time();
+            }
+            if (start != null) calSince.put(s.code(), start);
+            return start;
+        } catch (DbException e) {
+            log.warn("{} 查 {} 的标校起点失败：{}", name, s.code(), e.getMessage());
+            return null;
+        }
     }
 
     private boolean incrementTooOld() {

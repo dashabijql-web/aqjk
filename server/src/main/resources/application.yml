@@ -110,6 +110,11 @@ aqjk:
   collect:
     enabled: true
 
+  # 平台自己判报警（实时值判出的报警也算，12-11）：判出来的只写本机库 data/aqjk.db 的 derived_alarm，不改 Oracle。
+  # 默认值见 screen/DetectProperties.java（等矿上报警记录 90 秒、3 分钟内再越限算同一次、标校位挂超 30 分钟不再信……），一般不用写
+  detect:
+    enabled: true
+
   # 三个 Oracle 库的取数（A2）：只读、限时、限流。默认值见 oracle/OracleProperties.java（改版计划 A2 定的），一般不用写。
   # 例：某个库慢，要把实时表的限时放宽到 5 秒，就在 config/application.yml 里写 aqjk.oracle.realtime-timeout: 5s
   oracle:

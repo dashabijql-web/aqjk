@@ -71,6 +71,7 @@ class DbCollectorTest {
         List<Alarm> full = new ArrayList<>();
         List<Alarm> changes = new ArrayList<>();
         List<Stat> stats = new ArrayList<>();
+        List<Rows.Reading> readings = new ArrayList<>();
         DbException alarmError;
         boolean failRealtime, failFull;
         LocalDateTime failStatsFrom;
@@ -103,7 +104,7 @@ class DbCollectorTest {
         @Override
         public List<Rows.Reading> readings(String sensorCode, LocalDateTime from, LocalDateTime to) {
             calls.add("readings " + sensorCode + " " + DbTime.fmt(from) + " ~ " + DbTime.fmt(to));
-            return List.of();
+            return List.copyOf(readings);
         }
 
         @Override

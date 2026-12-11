@@ -1,0 +1,109 @@
+package com.xkjt.aqjk.screen;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.LocalDateTime;
+import java.time.ZonedDateTime;
+import java.util.List;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import com.xkjt.aqjk.local.LocalDb;
+import com.xkjt.aqjk.oracle.DbTime;
+import com.xkjt.aqjk.screen.RealtimeDetector.Derived;
+import com.xkjt.aqjk.screen.RealtimeDetector.Dir;
+
+/**
+ * 平台判出的报警写本机库的 derived_alarm（计划"实时值判出的报警也算"3.5b；表结构见 local/LocalSchema 第 3 版）。
+ * 按 event_uid 插入或更新：同一条报警进行中更新几次、结束写一次；重启后把没结束的、还在等矿上报警记录的接回来。
+ * 只写本机库，不碰 Oracle（用户 12-11 定）。在各库的采集线程上调；本机库只有一个连接，写入自然排队。
+ */
+final class DerivedAlarmStore {
+
+    private static final String UPSERT = """
+            INSERT INTO derived_alarm (event_uid, db_key, mine_code, source_kind, target_kind, sensor_code, sensor_type, address, unit,
+              alarm_type, level, limit_dir, threshold_val, dis_threshold, peak_value, peak_time, last_value, start_time, end_time,
+              last_seen_time, start_ms, end_ms, repeat_count, state, close_reason, ycbj_match_state, matched_ycbj_key, matched_at,
+              rule_version, backfilled, created_at, updated_at)
+            VALUES (?, ?, ?, ?, 'SENSOR', ?, ?, ?, ?, ?, 'ALARM', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(event_uid) DO UPDATE SET
+              address = excluded.address, unit = excluded.unit, peak_value = excluded.peak_value, peak_time = excluded.peak_time,
+              last_value = excluded.last_value, end_time = excluded.end_time, last_seen_time = excluded.last_seen_time,
+              end_ms = excluded.end_ms, repeat_count = excluded.repeat_count, state = excluded.state, close_reason = excluded.close_reason,
+              ycbj_match_state = excluded.ycbj_match_state, matched_ycbj_key = excluded.matched_ycbj_key,
+              matched_at = excluded.matched_at, updated_at = excluded.updated_at""";
+
+    private final JdbcTemplate jdbc;
+    private final LocalDb db;
+    private final String ruleVersion;
+
+    DerivedAlarmStore(LocalDb db, String ruleVersion) {
+        this.db = db;
+        this.jdbc = db.jdbc();
+        this.ruleVersion = ruleVersion;
+    }
+
+    /** 写一批（一个事务）；写成了给每条补上本机库的 id。 */
+    void save(List<Derived> ds, long nowMs) {
+        if (ds.isEmpty()) return;
+        db.tx().executeWithoutResult(st -> {
+            for (Derived d : ds) {
+                jdbc.update(UPSERT, d.uid, d.db, d.mine, d.sourceKind(), d.sensor, d.sensorType, nz(d.address), nz(d.unit), d.alarmType,
+                        d.dir.name(), d.threshold, d.disThreshold, d.peak, fmt(d.peakTime), d.lastValue, DbTime.fmt(d.start), fmt(d.end),
+                        fmt(d.lastSeen), ms(d.start), d.end == null ? null : ms(d.end), d.repeat, d.active ? "ACTIVE" : "ENDED",
+                        d.closeReason, d.ycbj, d.matchedKey, d.matchedAt == null ? null : ms(d.matchedAt), ruleVersion,
+                        d.backfilled ? 1 : 0, nowMs, nowMs);
+                if (d.id == null) d.id = jdbc.queryForObject("SELECT id FROM derived_alarm WHERE event_uid = ?", Long.class, d.uid);
+            }
+        });
+    }
+
+    /** 重启时接回来：这个库的实时判出的、还没结束的，和结束了但还在等矿上报警记录的。 */
+    List<Derived> loadOpen(String dbKey, SensorRules rules) {
+        return jdbc.query("SELECT * FROM derived_alarm WHERE db_key = ? AND source_kind IN ('REALTIME_VALUE', 'REALTIME_STATUS')"
+                + " AND (state = 'ACTIVE' OR ycbj_match_state = 'PENDING')", (rs, i) -> row(rs, rules), dbKey);
+    }
+
+    private static Derived row(ResultSet rs, SensorRules rules) throws SQLException {
+        String mine = rs.getString("mine_code"), type = rs.getString("sensor_type"), address = rs.getString("address");
+        LocalDateTime start = DbTime.parse(rs.getString("start_time"));
+        Derived d = new Derived(rs.getString("event_uid"), rs.getString("db_key"), mine, rs.getString("sensor_code"), type,
+                rs.getString("alarm_type"), Dir.valueOf(rs.getString("limit_dir")), rules.envGas(mine, type, address), start, start);
+        d.id = rs.getLong("id");
+        d.address = address;
+        d.unit = rs.getString("unit");
+        d.threshold = num(rs, "threshold_val");
+        d.disThreshold = num(rs, "dis_threshold");
+        d.peak = num(rs, "peak_value");
+        d.peakTime = DbTime.parse(rs.getString("peak_time"));
+        d.lastValue = num(rs, "last_value");
+        d.end = DbTime.parse(rs.getString("end_time"));
+        d.lastSeen = DbTime.parse(rs.getString("last_seen_time"));
+        if (d.lastSeen == null) d.lastSeen = start;
+        d.repeat = rs.getInt("repeat_count");
+        d.active = "ACTIVE".equals(rs.getString("state"));
+        d.closeReason = rs.getString("close_reason");
+        d.ycbj = rs.getString("ycbj_match_state");
+        d.matchedKey = rs.getString("matched_ycbj_key");
+        d.backfilled = rs.getInt("backfilled") == 1;
+        return d;
+    }
+
+    private static Double num(ResultSet rs, String col) throws SQLException {
+        double v = rs.getDouble(col);
+        return rs.wasNull() ? null : v;
+    }
+
+    private static String fmt(LocalDateTime t) {
+        return t == null ? null : DbTime.fmt(t);
+    }
+
+    private static String nz(String s) {
+        return s == null ? "" : s;
+    }
+
+    /** 库时钟的时刻按北京时间换成毫秒（本机库按范围查用） */
+    static long ms(LocalDateTime t) {
+        return ZonedDateTime.of(t, DbTime.ZONE).toInstant().toEpochMilli();
+    }
+}
