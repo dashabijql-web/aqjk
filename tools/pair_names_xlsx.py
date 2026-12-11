@@ -39,21 +39,27 @@ for col, w in zip('ABCDEFG', [10, 12, 15, 15, 15, 15, 15]): ws.column_dimensions
 r = 1
 ws.cell(r, 1, '安全监控成对传感器名称核对清单').font = f(16, True); r += 1
 ws.cell(r, 1, '数据：%s 联网平台三个库（新疆、陕甘、托管）里正在用的测点' % when).font = f(10, color='666666'); r += 2
+ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=7)
+c = ws.cell(r, 1, '要核对的%d个测点，每个的测点编码、现在的名字、问题和建议，都列在第二页「要核对的测点」（点这一行跳过去）' % len(rows))
+c.font = Font(name=FONT, size=11, bold=True, color='C00000', underline='single'); c.alignment = Alignment(wrap_text=True, vertical='center')
+c.hyperlink = "#'要核对的测点'!A1"; c.fill = PatternFill('solid', fgColor='FFF7E0')
+ws.row_dimensions[r].height = 40; r += 2
 
+def wid(t): return sum(0.55 if ord(ch) < 128 else 1 for ch in t)
 def para(title, lines):
     global r
     ws.cell(r, 1, title).font = f(12, True, '1F3A5F'); r += 1
     for t in lines:
         ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=7)
         c = ws.cell(r, 1, t); c.font = f(); c.alignment = WRAP
-        ws.row_dimensions[r].height = 17 * max(1, -(-len(t) // 54)); r += 1
+        ws.row_dimensions[r].height = 20 * max(1, -(-int(wid(t)) // 46)); r += 1
     r += 1
 
 para('一、为什么要核对', [
     '新平台准备这样判断报警：',
-    '• 局扇（局部通风机）：每个地点一主一备，主机停了备机自动接上，所以只停一台不算报警，主、备两台同时停才报警（现在天天报的"局扇停"，多半是每天的主备切换试验）。',
-    '• 主扇（主要通风机）：同一风井两台，两台同时停才报警。',
-    '• 风门：每组至少两道、互相闭锁，开一道是正常通行，两道同时打开（风流短路）才报警（AQ 1029-2019 第 7.10 条）。',
+    '·局扇（局部通风机）：每个地点一主一备，主机停了备机自动接上，所以只停一台不算报警，主、备两台同时停才报警（现在天天报的"局扇停"，多半是每天的主备切换试验）。',
+    '·主扇（主要通风机）：同一风井两台，两台同时停才报警。',
+    '·风门：每组至少两道、互相闭锁，开一道是正常通行，两道同时打开（风流短路）才报警（AQ1029-2019第7.10条）。',
     '系统靠测点名字认出哪两个是一对。名字看不出的就配不上对：局扇、主扇看不出是不是两台都停了；风门配不上对的，开了也不报警。所以请各矿按下面的规则核对、改名。',
 ])
 
@@ -62,8 +68,8 @@ head(ws, r, ['类别', '规则', None, None, '现在写对的例子', None, None
 ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=4); ws.merge_cells(start_row=r, start_column=5, end_row=r, end_column=7); r += 1
 for k, rule, ex in [
     ('局扇', '同一地点的两台，一台名字带"主"、一台带"备"，地点写得一模一样；一级、二级电机照旧写在后面', '百贯沟：2513材料道局部通风机主机 / 2513材料道局部通风机备机'),
-    ('主扇', '同一风井的两台写"1号 / 2号"（两台轮换用，不分主备）；一级、二级电机照旧写在后面', '张双楼：东回风井1号主通风机 / 东回风井2号主通风机'),
-    ('风门', '同一组的两道写"风门1 / 风门2"，地点写得一模一样', '百贯沟：826联络巷风门1 / 826联络巷风门2'),
+    ('主扇', '同一风井的两台写"1号/2号"（两台轮换用，不分主备）；一级、二级电机照旧写在后面', '张双楼：东回风井1号主通风机 / 东回风井2号主通风机'),
+    ('风门', '同一组的两道写"风门1/风门2"，地点写得一模一样', '百贯沟：826联络巷风门1 / 826联络巷风门2'),
 ]:
     ws.cell(r, 1, k).alignment = MID
     ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=4); ws.merge_cells(start_row=r, start_column=5, end_row=r, end_column=7)
@@ -91,13 +97,13 @@ for i, m in enumerate(sorted(order, key=lambda m: (REGIONS.index(MINES[m][0]), o
 for j, v in enumerate(['合计', None, sums[0], sums[1], sums[2], sums[3]], 1):
     c = ws.cell(r, j, v); c.font = f(10.5, True); c.alignment = MID; c.border = BOX
 ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=2); r += 1
-ws.cell(r, 1, '"3 / 20"的意思是：这个矿共 20 个，其中 3 个要核对。').font = f(9.5, color='666666'); r += 2
+ws.cell(r, 1, '"3 / 20"的意思是：这个矿共20个，其中3个要核对；每个测点见第二页。').font = f(9.5, color='666666'); r += 2
 
 para('四、请注意', [
-    '1. 风门：除了百贯沟，各矿大多一个地点只接了一个风门传感器。这种光改名没有用——要么另一道风门没装传感器，要么装了没接进监控系统，要先补装或接上，再按规则改名。',
-    '2. 名字在矿上的监控系统里改，改完照常上传就行。',
-    '3. "要核对的测点"表最后一列"矿上核对结果"请矿上填，比如：已改名 / 另一道没装传感器 / 是汇总信号 / 不是风门。',
-    '4. 赛尔六矿的防爆门、安全门不是成对的风门，只请矿上确认，不用改名。',
+    '1、风门：除了百贯沟，各矿大多一个地点只接了一个风门传感器。这种光改名没有用——要么另一道风门没装传感器，要么装了没接进监控系统，要先补装或接上，再按规则改名。',
+    '2、名字在矿上的监控系统里改，改完照常上传就行。',
+    '3、"要核对的测点"表最后一列"矿上核对结果"请矿上填，比如：已改名、另一道没装传感器、是汇总信号、不是风门。',
+    '4、赛尔六矿的防爆门、安全门不是成对的风门，只请矿上确认，不用改名。',
 ])
 ws.page_setup.orientation = 'portrait'; ws.page_setup.fitToWidth = 1; ws.page_setup.fitToHeight = 0
 ws.sheet_properties.pageSetUpPr.fitToPage = True
@@ -118,9 +124,8 @@ for i, x in enumerate(rows, 1):
         c.alignment = MID if j in (1, 2, 3, 4) else WRAP
         if j == 9: c.fill = FILL
         elif band: c.fill = BAND
-    wid = lambda t: sum(0.55 if ord(ch) < 128 else 1 for ch in t)  # 数字字母约半个汉字宽
-    lines = max(wid(p) / 21, wid(s) / 21, wid(name) / 16, 1)
-    ws.row_dimensions[i + 1].height = 15 * int(lines + 0.99) + 4
+    lines = max(wid(p) / 19, wid(s) / 19, wid(name) / 14, 1)  # 宁可宽一点也别截字
+    ws.row_dimensions[i + 1].height = 16 * int(lines + 0.99) + 4
 ws.freeze_panes = 'A2'
 ws.auto_filter.ref = 'A1:I%d' % (len(rows) + 1)
 ws.print_title_rows = '1:1'
