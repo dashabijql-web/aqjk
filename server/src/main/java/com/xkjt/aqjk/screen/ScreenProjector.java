@@ -424,15 +424,17 @@ public class ScreenProjector {
     /**
      * 进行中的一条。value：超限、断电、超量程、预警照旧（模拟量此刻读数、取不到用报警期间最大值；开关量此刻状态的文字）；
      * 井下甲烷 / CO 的馈电异常也给此刻读数（领导最想知道此刻浓度；报警期间最大值查库全是 0，没意义，取不到就是 null）（第十二轮 #7）。
+     * 测点断线 / 故障时此刻读数不可信（常是假的 0）：模拟量给报警期间峰值（断线前峰值），开关量给报警状态的文字，馈电异常给 null
+     * （3.9b，第十四轮 P0-7；页面上怎么标"断线前峰值"在 3.10 / 3.11）。
      */
     private static AlarmRow liveRow(Mine m, LiveAlarm a) {
         AlarmEvent e = a.event();
         Object value = null;
         if (VALUE_TYPES.contains(e.type())) {
-            if (SensorTypes.analog(e.sensorType())) value = a.value() != null ? a.value() : e.maxValue();
-            else value = a.text() != null ? a.text() : SensorTypes.alarmText(e.sensorType());
+            if (SensorTypes.analog(e.sensorType())) value = a.readingLost() || a.value() == null ? e.maxValue() : a.value();
+            else value = a.text() != null && !a.readingLost() ? a.text() : SensorTypes.alarmText(e.sensorType());
         } else if (e.gas() != null && e.level() == Level.ALARM) {
-            value = a.value();
+            value = a.readingLost() ? null : a.value();
         }
         // 甲烷 / CO 读数有负的零漂（-0.02）：归 0，免得页面和语音出现"百分之负零点零二"（第十三轮 #7）
         if (e.gas() != null && value instanceof Double d && d < 0) value = 0.0;

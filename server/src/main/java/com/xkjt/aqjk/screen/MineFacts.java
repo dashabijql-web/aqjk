@@ -45,13 +45,24 @@ public record MineFacts(String code, String name, String fullName, String region
     public record GasAt(double value, Double alarm, String address, String sensor) {}
 
     /**
-     * 进行中的一条报警（同一测点同一次事件只出一条），带上那个测点此刻的读数。
+     * 进行中的一条报警（同一测点同一次事件只出一条），带上那个测点此刻的读数。矿上报的、平台判的（{@code event.source()}）都在这里（3.9a）。
      *
-     * @param event      主报警：同一事件里有超限 001 就是它，否则是和实时表报警状态对上的那条
-     * @param companions 同一事件里别的报警类型（如超限时一起报的断电 002），从小到大；没有是空的
-     * @param value      此刻读数（模拟量）
-     * @param other      此刻读数（开关量 0 / 1）
-     * @param text       开关量此刻的文字（读数 0 / 1 按标准 B.2 表示什么，如"停""无风"）；模拟量是 null
+     * @param event          主报警：同一事件里有超限 001 就是它，否则是报警档的，再否则是和实时表报警状态对上的那条；
+     *                       平台判的和矿上报着的断线 / 故障合成一条时是平台那条
+     * @param companions     同一事件里别的报警类型（如超限时一起报的断电 002、报着警断了线的 004），从小到大；没有是空的
+     * @param value          此刻读数（模拟量）；readingLost 时不能当此刻读数用
+     * @param other          此刻读数（开关量 0 / 1）
+     * @param text           开关量此刻的文字（读数 0 / 1 按标准 B.2 表示什么，如"停""无风"）；模拟量是 null
+     * @param readingLost    此刻读数不可信：测点断线 / 故障（状态位 16 / 32 / 64 / 128、实时表报着断线 / 基站断电 / 基站不通、伴生里有它们），
+     *                       或读数太久没更新——页面写报警期间的峰值（断线前峰值），不写此刻读数（断线时常是假的 0；第十四轮 P0-7）
+     * @param recoveredSince 矿上报着超限 / 断电、读数却已回到报警值以下（状态位正常、一直有新读数）满 15 分钟时，从几点起（库的时钟）；
+     *                       不到 15 分钟、或不是这种情况是 null（页面加注"此刻读数已低于报警值"，3.9c）
      */
-    public record LiveAlarm(AlarmEvent event, List<String> companions, Double value, String other, String text) {}
+    public record LiveAlarm(AlarmEvent event, List<String> companions, Double value, String other, String text, boolean readingLost,
+            LocalDateTime recoveredSince) {
+
+        public LiveAlarm(AlarmEvent event, List<String> companions, Double value, String other, String text) {
+            this(event, companions, value, other, text, false, null);
+        }
+    }
 }

@@ -105,6 +105,15 @@ final class DbCollector {
     private final Map<String, Instant> calMiss = new HashMap<>();
     /** 查不出标校起点后隔多久再查 */
     static final Duration CAL_MISS_RETRY = Duration.ofMinutes(5);
+    /**
+     * 上一份快照里矿上报的、在进行中的报警 key（3.9b：甲烷 / CO 报着警断了线不掉；3.9d：不在这里面的老记录不当"矿上正报着"）。
+     * 实时和报警都载入以后才有；null = 还没出过这样的快照（刚启动）
+     */
+    private Set<String> prevLive;
+    /** 测点 → 读数正常从几点起（库的时钟，3.9c）；实时一轮成功就更新，断了 NORMAL_GAP 以上全部从头记（那段读数正不正常不知道，往严里） */
+    private final Map<String, LocalDateTime> normalSince = new HashMap<>();
+    private LocalDateTime normalAt;
+    static final Duration NORMAL_GAP = Duration.ofMinutes(10);
     private List<Sensor> sensors;
     private Map<String, LocalDateTime> lastUpload;
     /** 最后一次实时成功时库的时钟（快照的数据时刻）；库连不上时停在这里 */
@@ -154,6 +163,22 @@ final class DbCollector {
         return detector;
     }
 
+    /** 给平台判定看的矿上报警（孤儿已当它在开始那一刻结束，3.9d；连真库测试看收了多少）。只在采集线程上用。 */
+    List<AlarmEvent> eventsForDetectors() {
+        if (!alarms.loaded() || sensors == null) return List.of();
+        Map<String, Sensor> byCode = new HashMap<>();
+        for (Sensor s : sensors) byCode.put(s.code(), s);
+        return forDetectors(alarms.events(byCode::get, rules), dataNow);
+    }
+
+    /** 矿上报的报警（内存里全部的；连真库测试看）。 */
+    List<AlarmEvent> mineEvents() {
+        if (!alarms.loaded()) return List.of();
+        Map<String, Sensor> byCode = new HashMap<>();
+        if (sensors != null) for (Sensor s : sensors) byCode.put(s.code(), s);
+        return alarms.events(byCode::get, rules);
+    }
+
     /** 各测点近 90 分钟的状态位（实时判定、统计判定用；只在采集线程上用）。 */
     StatusHistory statuses() {
         return statuses;
@@ -185,6 +210,7 @@ final class DbCollector {
             sensors = r.sensors();
             statuses.observe(r.sensors());
             statuses.prune(r.now().minus(STATUS_KEEP));
+            trackNormal(r.now(), r.sensors());
             lastUpload = r.lastUpload();
             track(r.now(), r.lastUpload(), r.sensors());
             pReal = pReal.ok(t);
@@ -236,7 +262,7 @@ final class DbCollector {
             }
             Map<String, Sensor> byCode = new HashMap<>();
             for (Sensor s : sensors) byCode.put(s.code(), s);
-            List<AlarmEvent> events = alarms.events(byCode::get, rules);
+            List<AlarmEvent> events = forDetectors(alarms.events(byCode::get, rules), now);
             List<Derived> dirty = detector.cycle(now, sensors, offlineMines(now), events, this::calibrationSince);
             calSince.keySet().removeIf(this::calibrationOff);
             calMiss.keySet().removeIf(this::calibrationOff);
@@ -281,7 +307,7 @@ final class DbCollector {
             List<Monitor> rows = src.monitor(a, b);
             Map<String, Sensor> byCode = new HashMap<>();
             for (Sensor s : sensors) byCode.put(s.code(), s);
-            List<Derived> dirty = g.feed(rows, b, alarms.events(byCode::get, rules));
+            List<Derived> dirty = g.feed(rows, b, forDetectors(alarms.events(byCode::get, rules), dataNow));
             if (!dirty.isEmpty()) {
                 if (store != null) store.save(dirty, clock.millis());
                 Derived.saved(dirty, b);
@@ -399,7 +425,7 @@ final class DbCollector {
         try {
             Map<String, Sensor> byCode = new HashMap<>();
             for (Sensor s : sensors) byCode.put(s.code(), s);
-            List<AlarmEvent> events = alarms.events(byCode::get, rules);
+            List<AlarmEvent> events = forDetectors(alarms.events(byCode::get, rules), dataNow != null ? dataNow : now);
             List<Derived> dirty = statDetector.cycle(now, rows, byCode, events, new StatDetector.Lookup() {
                 @Override
                 public List<Reading> readings(String sensor, LocalDateTime from, LocalDateTime to) {
@@ -430,6 +456,28 @@ final class DbCollector {
     /** 统计判定（测试看）。 */
     StatDetector statDetector() {
         return statDetector;
+    }
+
+    /**
+     * 给平台判定看的矿上报警（3.9d）：没结束、此刻又不算进行中的老记录（孤儿）当它在开始那一刻结束；没结束的标校最多算 calibrateStuck。
+     * "进行中"和快照用同一套（{@link SnapshotBuilder#mineLive}），按 now 那一刻的实时表算。
+     */
+    private List<AlarmEvent> forDetectors(List<AlarmEvent> events, LocalDateTime now) {
+        Set<String> live = builder.mineLive(sensors, events, now, prevLive, normalSince).keys();
+        return SnapshotBuilder.closeOrphans(events, live, now, detectProps.calibrateStuck());
+    }
+
+    /** 每轮实时记"读数正常从几点起"（3.9c）。上一轮成功隔了 NORMAL_GAP 以上：中间不知道，全部从这一轮重新记 */
+    private void trackNormal(LocalDateTime now, List<Sensor> list) {
+        if (normalAt != null && Duration.between(normalAt, now).compareTo(NORMAL_GAP) > 0) normalSince.clear();
+        normalAt = now;
+        Set<String> codes = new HashSet<>();
+        for (Sensor s : list) {
+            codes.add(s.code());
+            if (builder.readingNormal(s, now)) normalSince.putIfAbsent(s.code(), now);
+            else normalSince.remove(s.code());
+        }
+        normalSince.keySet().retainAll(codes);
     }
 
     /** 离线的矿：按库的时钟 mineOfflineMinutes 内没看到它有新数据（和快照里的离线一样算） */
@@ -710,8 +758,26 @@ final class DbCollector {
             events.addAll(derivedEvents(now));
             events.sort(java.util.Comparator.comparing(AlarmEvent::start).reversed().thenComparing(AlarmEvent::key)); // 和 AlarmBook 一样新的在前
         }
-        return builder.build(new SnapshotBuilder.Input(db, name, ++version, t, now, mines, sensors, lastUpload, Map.copyOf(lastSeen),
-                events, stats, pReal, pAlarm, pReconcile, pStats));
+        SnapshotBuilder.Built b = builder.buildWithKeys(new SnapshotBuilder.Input(db, name, ++version, t, now, mines, sensors, lastUpload,
+                Map.copyOf(lastSeen), events, stats, pReal, pAlarm, pReconcile, pStats, prevLive, Map.copyOf(normalSince)));
+        if (b.liveKeys() != null) {
+            if (prevLive != null) logRemoved(prevLive, b.liveKeys(), events);
+            prevLive = b.liveKeys();
+        }
+        return b.snapshot();
+    }
+
+    /** 3.9e：上一份快照里在报的井下甲烷 / CO 报警，这一份没了、测点也不在有效测点里了（报着警被删了）：记一条（页面短提示在 3.10 / 3.11） */
+    private void logRemoved(Set<String> before, Set<String> now, List<AlarmEvent> events) {
+        Set<String> gone = new HashSet<>(before);
+        gone.removeAll(now);
+        if (gone.isEmpty()) return;
+        Set<String> present = new HashSet<>();
+        for (Sensor s : sensors) present.add(s.code());
+        for (AlarmEvent e : events)
+            if (gone.contains(e.key()) && e.gas() != null && e.level() == Codes.Level.ALARM && !present.contains(e.sensor()))
+                log.warn("{} 测点在报{}时从有效测点里没了（删了 / 失效）：{} {} {} 开始 {}，没收到结束", name, e.gas() == SensorKind.CH4 ? "甲烷" : "CO",
+                        e.sensor(), e.address(), Codes.typeName(e.type()), DbTime.fmt(e.start()));
     }
 
     /** 估计库那边现在几点（本机时钟 + 最近一次量到的差；一次都没量到时用本机时钟）。查数用；快照的数据时刻用 dataNow。 */

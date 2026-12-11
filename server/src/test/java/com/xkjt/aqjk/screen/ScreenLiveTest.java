@@ -90,6 +90,18 @@ class ScreenLiveTest {
                         over.size(), cal, bad, warned, p4002);
                 for (var x : over) System.out.printf("   · %s %s 读数 %s 报警值 %s 状态位 %d 矿上 %s 读数时间 %s%n", x.mine(), x.address(), x.value(),
                         x.alarmMax(), x.status(), x.warn(), DbTime.fmt(x.valueTime()));
+                // 3.9d：没结束的矿上记录里，此刻不算进行中、给平台判定时当它在开始那一刻结束的（孤儿）
+                var raw = col.mineEvents();
+                var view = col.eventsForDetectors();
+                long open = raw.stream().filter(e -> !e.ended() && !Codes.T_CALIBRATE.equals(e.type())).count();
+                long closed = 0, calCapped = 0;
+                for (int i = 0; i < raw.size(); i++) {
+                    if (raw.get(i).ended() || !view.get(i).ended()) continue;
+                    if (Codes.T_CALIBRATE.equals(raw.get(i).type())) calCapped++;
+                    else closed++;
+                }
+                System.out.printf("没结束的矿上记录（不含标校）%d 条，其中孤儿（不算进行中、开始 10 分钟以上）%d 条；没结束的标校封顶 30 分钟的 %d 条%n", open,
+                        closed, calCapped);
                 var found = col.detector().current();
                 System.out.printf("实时值判出（此刻内存里）%d 条%n", found.size());
                 for (var d : found)
@@ -152,7 +164,7 @@ class ScreenLiveTest {
                 AlarmBook book = new AlarmBook();
                 var load = src.alarmsFull(from.minusDays(1));
                 book.replaceAll(load.rows());
-                var events = book.events(byCode::get, rules);
+                var events = detectorView(book.events(byCode::get, rules), sensors, rules, cp, load.now());
                 List<Rows.Stat> rows = new ArrayList<>();
                 for (LocalDateTime h = from; h.isBefore(to); h = h.plusHours(1)) rows.addAll(src.stats(h, h.plusHours(1), false));
                 int[] lookups = {0};
@@ -276,8 +288,9 @@ class ScreenLiveTest {
                 Map<String, Rows.Sensor> byCode = new java.util.HashMap<>();
                 for (var x : sensors) byCode.put(x.code(), x);
                 AlarmBook book = new AlarmBook();
-                book.replaceAll(src.alarmsFull(from.minusDays(1)).rows());
-                var events = book.events(byCode::get, rules);
+                var load = src.alarmsFull(from.minusDays(1));
+                book.replaceAll(load.rows());
+                var events = detectorView(book.events(byCode::get, rules), sensors, rules, cp, load.now());
                 RealtimeDetector det = new RealtimeDetector(c.key(), rules, dp);
                 MonitorBackfill g = new MonitorBackfill(det, rules, mines, sensors, from, to, dp.calibrateStuck().plusMinutes(5));
                 Map<String, RealtimeDetector.Derived> all = new java.util.LinkedHashMap<>();
@@ -309,6 +322,21 @@ class ScreenLiveTest {
         }
     }
 
+    /**
+     * 平台判定看的矿上报警：和采集器一样（3.9d），没结束、此刻不算进行中、开始 10 分钟以上的孤儿当它在开始那一刻结束，没结束的标校最多算 30 分钟。
+     * {@code -Daqjk.replay.orphans=old} 照 3.9 以前（没结束的一律当矿上正报着），对照用。
+     */
+    private static List<AlarmEvent> detectorView(List<AlarmEvent> events, List<Rows.Sensor> sensors, SensorRules rules, CollectProperties cp,
+            LocalDateTime now) {
+        if ("old".equals(System.getProperty("aqjk.replay.orphans"))) return events;
+        var live = new SnapshotBuilder(rules, cp).mineLive(sensors, events, now, null, Map.of()).keys();
+        var view = SnapshotBuilder.closeOrphans(events, live, now, DetectProperties.defaults().calibrateStuck());
+        long n = 0;
+        for (int i = 0; i < events.size(); i++) if (!events.get(i).ended() && view.get(i).ended()) n++;
+        System.out.printf("（矿上没结束的记录里当孤儿 / 标校封顶的 %d 条）%n", n);
+        return view;
+    }
+
     private static long ms(long a, long b) {
         return (b - a) / 1_000_000;
     }
@@ -328,8 +356,10 @@ class ScreenLiveTest {
                     d.alarmToday(), d.alarmTodayRaw(), d.alarmYesterday(), d.faultToday(), d.faultTodayRaw(), d.faultYesterday(),
                     AlarmTally.gasOver(m.events(), SensorKind.CO, now, 24, merge), m.events().size());
             for (LiveAlarm a : m.ongoing())
-                System.out.printf("   进行中 %s%s %s %s 开始 %s 读数 %s/%s %s%n", a.event().type(), a.companions(), a.event().sensor(),
-                        a.event().address(), DbTime.fmt(a.event().start()), a.value(), a.other(), a.text() == null ? "" : a.text());
+                System.out.printf("   进行中 %s %s%s %s %s 开始 %s 读数 %s/%s %s%s%s%n", a.event().source(), a.event().type(), a.companions(),
+                        a.event().sensor(), a.event().address(), DbTime.fmt(a.event().start()), a.value(), a.other(), a.text() == null ? "" : a.text(),
+                        a.readingLost() ? " 读数不可信（峰值 " + a.event().maxValue() + "）" : "",
+                        a.recoveredSince() == null ? "" : " 读数正常从 " + DbTime.fmt(a.recoveredSince()));
             for (LiveAlarm a : m.gasBeforeOffline())
                 System.out.printf("   离线前没恢复的气体报警 %s %s 开始 %s%n", a.event().type(), a.event().address(), DbTime.fmt(a.event().start()));
             System.out.printf("   甲烷曲线 %s%n   CO 曲线   %s%n", m.ch4Trend(), m.coTrend());

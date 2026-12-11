@@ -117,7 +117,7 @@ final class RealtimeDetector {
         /** 转成报警事件（并进今日报警等计数；key 用 event_uid，和矿上的不会重） */
         AlarmEvent toEvent() {
             return new AlarmEvent(uid, mine, sensor, sensorType, gas, alarmType, start, end, !active, address, unit, peak, threshold,
-                    "STAT_EXTREME".equals(sourceKind()) ? AlarmEvent.STAT : AlarmEvent.REALTIME);
+                    "STAT_EXTREME".equals(sourceKind()) ? AlarmEvent.STAT : AlarmEvent.REALTIME, active ? null : closeReason);
         }
 
         /** [start, until(now)] 和 [from, to] 有没有重叠 */
