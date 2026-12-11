@@ -1,9 +1,12 @@
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
-import { isGasOver } from '../config/dict'
-import { parseTime } from '../utils/format'
+import { isGasAlert } from '../config/dict'
+import { rank } from '../utils/voiceText'
+import { keyOf, makeBaseline } from './alarmBaseline'
 
 // 报警时刻的状态机（④，2026-12-08）。2D、3D 两版共用；规则照第三轮评审第一部分第 3 条：
-//   - 只认甲烷、CO 超限（isGasOver）；页面打开时已经在报的不弹（那时已经是稳态红色了）
+//   - 只认井下甲烷、CO 的超限、断电、馈电异常（isGasAlert；断电、馈电异常 12-10 用户定加上）；页面打开时已经在报的不弹（那时已经是稳态红色了）；
+//     之后才载入的库按"首次载入基线"（alarmBaseline.js，第十二轮 #22）
+//   - 同一次刷新来了几条（比如库断了又恢复，期间新开始的一起冒出来）：横幅按危险度挑最要紧的一条，其余进"另有 N 矿"（第十二轮 #18）
 //   - 同一个测点 10 分钟内再超限：不再弹横幅、不再泛红、不再响，只在列表里更新（防抖，从上一次弹出算起）
 //   - 两个矿同时超限：横幅不叠多行。15 秒内接连来的，横幅保持第一条，右边"另有 N 矿超限"小胶囊可以点过去；
 //     隔了 15 秒以上来的，横幅换成新的那条、重新计时；离上一次弹出不到 1 分钟的，红晕只轻轻再呼吸一次（不再连着两遍大泛红）
@@ -14,11 +17,10 @@ import { parseTime } from '../utils/format'
 export const DEBOUNCE_MS = 10 * 60000
 export const RELAY_MS = 15000
 export const LIGHT_MS = 60000
-const keyOf = (a) => `${a.mineCode}|${a.address}`
 
 export function useAlarmMoment(data, { seconds, operating, onStart }) {
   const moment = ref(null)
-  const gasLive = computed(() => (data.value?.alarms || []).filter((a) => a.ongoing && isGasOver(a)))
+  const gasLive = computed(() => (data.value?.alarms || []).filter((a) => a.ongoing && isGasAlert(a)))
   // 横幅上的那条（每次刷新取最新读数）
   const alarm = computed(() => moment.value && gasLive.value.find((a) => a.id === moment.value.id))
   // 别的矿也在超限：横幅右边的小胶囊
@@ -33,8 +35,8 @@ export function useAlarmMoment(data, { seconds, operating, onStart }) {
   })
 
   const seen = new Set()
-  const last = new Map() // 测点 → 上一次弹出的时刻
-  let first = true
+  const last = new Map() // 测点|类型 → 上一次弹出的时刻
+  const baseline = makeBaseline()
   let seq = 0
   let lastStart = -Infinity
   let timer = null
@@ -58,16 +60,13 @@ export function useAlarmMoment(data, { seconds, operating, onStart }) {
     const fresh = gasLive.value.filter((a) => !seen.has(a.id))
     fresh.forEach((a) => seen.add(a.id))
     const now = Date.now()
-    if (first) {
-      first = false
-      fresh.forEach((a) => last.set(keyOf(a), now))
-      return
-    }
+    const { quiet, loud: cand } = baseline(d, fresh)
+    quiet.forEach((a) => last.set(keyOf(a), now)) // 开页时已经在报的、后来才载入的库里早就在报的：只记下
     // 横幅上那条恢复了：横幅立刻退
     if (moment.value && !alarm.value) end()
-    const loud = fresh.filter((a) => !(now - (last.get(keyOf(a)) ?? -Infinity) < DEBOUNCE_MS))
+    const loud = cand.filter((a) => !(now - (last.get(keyOf(a)) ?? -Infinity) < DEBOUNCE_MS))
     if (!loud.length) return
-    const a = loud.sort((x, y) => parseTime(y.start) - parseTime(x.start))[0] // 同一次刷新来了几条：取最新的
+    const a = rank(loud)[0] // 同一次刷新来了几条：挑最危险的（甲烷超限 / 断电 > CO 超限 / 断电 > 馈电异常，同档按超限倍数）
     const m = moment.value
     if (m && now - m.t0 < RELAY_MS) {
       loud.forEach((x) => last.set(keyOf(x), now)) // 挂在小胶囊里，也算弹过了

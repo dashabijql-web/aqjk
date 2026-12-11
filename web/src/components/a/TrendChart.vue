@@ -5,28 +5,33 @@
       <span><i class="prev" />前一天同时段</span>
     </div>
     <div ref="el" class="chart" />
+    <!-- 授权的矿报警一个都没载入（A6：数全是 null）：不画贴地的 0，写一句 -->
+    <div v-if="empty" class="empty">报警数据未载入</div>
   </div>
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { useChart, tooltipStyle } from '../../utils/echarts'
 import { NUM_FONT } from '../../config/fonts'
 import { T, onIntroAt } from '../../composables/useIntro'
 
 const props = defineProps({ trend: { type: Array, required: true } })
 const el = ref(null)
+const empty = computed(() => props.trend.every((t) => t.alarm == null))
+const n = (v) => (v == null ? '—' : v)
 
 // 冷色：历史统计不用红橙；实线是近 24 小时，虚线是再往前 24 小时
 const { replay } = useChart(el, () => ({
   grid: { left: 30, right: 8, top: 30, bottom: 24 },
   tooltip: {
     ...tooltipStyle,
+    show: !empty.value,
     trigger: 'axis',
     axisPointer: { type: 'line', lineStyle: { color: 'rgba(140, 220, 255, 0.4)' } },
     formatter: (ps) => {
       const t = props.trend[ps[0].dataIndex]
-      return `${t.hour.replace('时', ':00')} 起这一小时<br/>报警 <b>${t.alarm}</b>（前一天 ${t.alarmPrev}）<br/><span style="color:#8fb0d2">设备故障 ${t.fault}</span>`
+      return `${t.hour.replace('时', ':00')} 起这一小时<br/>报警 <b>${n(t.alarm)}</b>（前一天 ${n(t.alarmPrev)}）<br/><span style="color:#8fb0d2">设备故障 ${n(t.fault)}</span>`
     },
   },
   xAxis: {
@@ -69,7 +74,7 @@ const { replay } = useChart(el, () => ({
         symbolSize: 7,
         itemStyle: { color: '#e9fbff', shadowColor: '#22e4ff', shadowBlur: 8 },
         label: { show: false },
-        data: [{ coord: [props.trend.length - 1, props.trend[props.trend.length - 1].alarm] }],
+        data: props.trend[props.trend.length - 1].alarm == null ? [] : [{ coord: [props.trend.length - 1, props.trend[props.trend.length - 1].alarm] }],
       },
     },
   ],
@@ -85,4 +90,5 @@ onIntroAt(T.wing + T.wingStep, replay)
 .legend i { width: 14px; height: 0; border-top: 2px solid #4fd8ff; }
 .legend i.prev { border-top: 1.5px dashed rgba(150, 175, 205, 0.8); }
 .chart { position: absolute; inset: 0; }
+.empty { position: absolute; left: 30px; right: 8px; top: 30px; bottom: 24px; display: flex; align-items: center; justify-content: center; font-size: 14px; letter-spacing: 1px; color: var(--data-light); }
 </style>

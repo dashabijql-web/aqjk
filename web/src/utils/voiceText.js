@@ -1,9 +1,9 @@
 // 报警播报念什么（2026-12-09 从 useAlarmSound.js 抽出来）：页面念（拼离线语音包、退回本机语音）和生成语音包的脚本
 // （tools/voice/build-list.mjs，用 Node 直接 import 这个文件）共用，所以语音包里每段的字和页面拼出来的字一定一样。
 // 这里不能引用 Vue 和浏览器的东西
-import { GAS_SENSOR } from '../config/dict.js'
+import { gasOf } from '../config/dict.js'
 
-export const isCh4 = (a) => GAS_SENSOR[a.sensorType] === 'ch4'
+export const isCh4 = (a) => gasOf(a) === 'ch4' // 认后端给的 a.gas（玉华的 0044 是甲烷、别的矿的 0044 是氨气）
 export const num = (v) => (v == null || v === '' || isNaN(Number(v)) ? null : Number(v))
 // 矿名后面加"矿"：光说"新安""玉华"容易听成地名。
 // 12-10 用户把"哈密""赛尔红山"改名为"哈密能源""红山能源"；语音包是 12-09 按旧名生成的，重新生成之前先念旧名（才拼得上语音包）。
@@ -34,10 +34,14 @@ export function spoken(addr) {
     .replace(/[-—\s]+$/, '')
 }
 
-// 一条报警的位置句："新安矿，一采区轨道上山回风，一氧化碳超限"
-export const placeLine = (mineName, address, ch4) => `${mineSpoken(mineName)}，${spoken(address)}，${gasWord(ch4)}超限`
+// 一条报警的位置句："新安矿，一采区轨道上山回风，一氧化碳超限"。typeName：断电、馈电异常也念（12-10 用户定它们也报，A6）；
+// 默认"超限"，和语音包（12-09 只生成了超限）、生成脚本 tools/voice/build-list.mjs 一样
+export const placeLine = (mineName, address, ch4, typeName = '超限') => `${mineSpoken(mineName)}，${spoken(address)}，${gasWord(ch4)}${typeName}`
 // 还没生成过位置句的新测点，念这一句："新安矿，一处一氧化碳测点超限"
-export const genericLine = (mineName, ch4) => `${mineSpoken(mineName)}，一处${gasWord(ch4)}测点超限`
+export const genericLine = (mineName, ch4, typeName = '超限') => `${mineSpoken(mineName)}，一处${gasWord(ch4)}测点${typeName}`
+// 念哪个类型：超限照旧；断电、馈电异常按名字念。语音包里没有这两种的句子，取不到就整句退回本机语音——
+// 不能退到"一处甲烷测点超限"那句通用句，会把断电念成超限（第十二轮 #21）
+const typeWord = (a) => (a.type === '001' || !a.typeName ? '超限' : a.typeName)
 
 // 读数句（语音包里有的范围）：甲烷 0～9.99 按两位小数、10～100 按整数；CO 0～1000 ppm 按整数。
 // 返回 null = 没有读数（不念）；undefined = 有读数但语音包里没有这一句（整句退回本机语音念）
@@ -54,10 +58,12 @@ export function readingLine(value, ch4) {
 export const MORE_MAX = 20 // "另有 N 处"语音包里有 1～20，再多念"另有多处"
 export const moreLine = (n) => (n <= MORE_MAX ? `另有${n}处` : '另有多处')
 
-// 危险度排序：甲烷优先，同类按超限倍数（读数 / 报警值）从高到低（第七轮评审：几条一起时甲烷不能被挤到"另有 N 处"里）
+// 危险度排序（第七轮评审：几条一起时甲烷不能被挤到"另有 N 处"里；第十二轮 #21 加上断电、馈电异常）：
+// 甲烷超限 / 断电 > CO 超限 / 断电 > 甲烷馈电异常 > CO 馈电异常；同一档按超限倍数（读数 / 报警值）从高到低
+const tier = (a) => (a.type === '003' ? 2 : 0) + (isCh4(a) ? 0 : 1)
 export function rank(list) {
   const ratio = (a) => (num(a.value) ?? 0) / (num(a.alarmValue) || 1)
-  return [...list].sort((a, b) => (isCh4(b) - isCh4(a)) || (ratio(b) - ratio(a)))
+  return [...list].sort((a, b) => (tier(a) - tier(b)) || (ratio(b) - ratio(a)))
 }
 
 // 本机语音念的整句（和 12-09 上线时一样）："演示数据，注意，新安矿，一采区轨道上山回风，一氧化碳超限，当前 24 ppm；另有1处。"
@@ -65,7 +71,7 @@ export function sayText(list, demo = false) {
   const parts = rank(list).slice(0, 3).map((a) => {
     const v = num(a.value)
     const reading = v == null ? '' : isCh4(a) ? `，当前百分之${v}` : `，当前 ${v} ppm`
-    return `${placeLine(a.mineName, a.address, isCh4(a))}${reading}`
+    return `${placeLine(a.mineName, a.address, isCh4(a), typeWord(a))}${reading}`
   })
   // 演示数据时开头先说"演示数据"，免得听的人当成真报警
   return `${demo ? '演示数据，' : ''}注意，${parts.join('；')}${list.length > 3 ? `；另有${list.length - 3}处` : ''}。`
@@ -81,7 +87,8 @@ export function sayParts(list, demo = false) {
   out.push({ key: '注意', gap: demo ? GAP_SHORT : 0 })
   rank(list).slice(0, 3).forEach((a, i) => {
     const ch4 = isCh4(a)
-    out.push({ key: placeLine(a.mineName, a.address, ch4), alt: genericLine(a.mineName, ch4), gap: i ? GAP_LONG : GAP_SHORT })
+    const t = typeWord(a)
+    out.push({ key: placeLine(a.mineName, a.address, ch4, t), alt: genericLine(a.mineName, ch4, t), gap: i ? GAP_LONG : GAP_SHORT })
     const r = readingLine(a.value, ch4)
     if (r !== null) out.push({ key: r || null, gap: GAP_SHORT }) // key 为 null：语音包里没有这个读数，整句退回本机语音
   })

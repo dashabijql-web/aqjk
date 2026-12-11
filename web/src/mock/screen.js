@@ -3,7 +3,9 @@
 //     所以大多是局扇停、风筒无风、风门开、烟雾/甲烷/CO 传感器断线，甲烷、CO 超限很少；
 //   - 甲烷、CO 最高值只取井下环境测点，按各矿真实水平：甲烷 0～0.3%，CO 平时是 0；
 //   - 判断超限用每个测点自己的报警值（甲烷 0.5～1.5%，CO 10/24/120ppm），不用一个写死的数。
-// 数据结构就是以后后端 /api/screen 要返回的结构，接真数据时页面不用改。
+// 数据结构和后端 /api/screen 一样（逐字段说明见 docs/首页接口字段.md；A6 12-11 补齐 serverTime、startedAt、health、db、gas、companions、
+// gasBeforeOffline，删了页面不用的 ch4Max、coMax、alarm30d、sensorMix）。
+// 截图用 ?health=xj:down,sg:stale:180 造库的状态（见下面 HEALTH），没取到的数和后端一样是 null。
 import { MINES, REGIONS, OFFLINE_SECONDS } from '../config/mines'
 import { ALARM_TYPES } from '../config/dict'
 import { SOURCES, SENSORS, SENSOR_KINDS } from './realData'
@@ -280,6 +282,10 @@ function tick() {
 function toAlarm(e, now) {
   const ongoing = now < e.start + e.dur * 1000
   const t = ALARM_TYPES[e.type]
+  const gas = SENSOR[e.sensorType]?.gas || null // 井下环境甲烷 ch4、CO co（和后端一样按测点类型；管道里的不算）
+  let value = e.gas ? (ongoing ? coValue(e, now) : e.peak) : e.value
+  // 进行中的气体馈电异常给此刻读数（后端第十二轮 #7）；已结束的不给
+  if (gas && e.type === '003') value = ongoing ? (gas === 'ch4' ? state.ch4[e.mineCode] : 0) : null
   return {
     id: e.id,
     mineCode: e.mineCode,
@@ -287,10 +293,12 @@ function toAlarm(e, now) {
     type: e.type,
     typeName: t.name,
     level: t.level,
+    gas,
+    companions: e.companions || [], // 同一事件里一起报的别的类型（如超限时一起报的断电 002）
     sensorType: e.sensorType,
     sensorName: e.sensorName,
     address: e.address,
-    value: e.gas ? (ongoing ? coValue(e, now) : e.peak) : e.value,
+    value,
     unit: e.unit,
     alarmValue: e.alarmValue, // 这个测点自己的报警值
     start: fmt(e.start),
@@ -299,6 +307,52 @@ function toAlarm(e, now) {
     ongoing,
   }
 }
+
+// ---------- 库的状态（截图、看 A5 用）：?health=xj:down,sg:stale:180,tg:alarms ----------
+//   down      实时、报警从启动起一次都没取到（那几个矿是 unknown，数是 null）
+//   loading   刚开机还在载入（同上，但没失败过；顶层 startedAt 改成 20 秒前）
+//   stale:N   实时、报警都停在 N 秒前（数照旧，库的时间停在那一刻；页面按 N 判滞后还是中断）
+//   alarms    只有报警没载入（矿是 unknown，报警相关的数是 null，在线照算）
+//   alarms:N  只有报警停在 N 秒前
+//   stats:N   统计停在 N 秒前；stats 不带秒数 = 统计没载入（巡视卡曲线全是 null）
+const DBS = { xj: '新疆库', sg: '陕甘库', tg: '托管库' }
+const HEALTH = {}
+for (const item of (new URLSearchParams(location.search).get('health') || '').split(',').filter(Boolean)) {
+  const [db, kind, sec] = item.split(':')
+  if (!DBS[db]) continue
+  HEALTH[db] = { ...(HEALTH[db] || {}), [kind]: sec == null ? true : Number(sec) }
+}
+const anyLoading = Object.values(HEALTH).some((h) => h.loading)
+const startedAt = anyLoading ? now0 - 20000 : now0 - 3 * 3600000 // 后端启动的时刻（演示：开页前 3 小时）
+// 一类数据的状态：never = 没载入过；lag = 停在几秒前（0 = 刚刚）；fails = 连续失败几次
+function part(now, { never = false, lag = 0, fails = 0 } = {}) {
+  if (never) return { loaded: false, okAt: null, failAt: fails ? fmt(now - 3000) : null, errorKind: fails ? 'CONNECT' : null, failsInRow: fails }
+  return { loaded: true, okAt: fmt(now - lag * 1000 - 1500), failAt: lag >= 20 ? fmt(now - 3000) : null, errorKind: lag >= 20 ? 'CONNECT' : null, failsInRow: lag >= 20 ? Math.floor(lag / 10) : 0 }
+}
+function dbState(db, now) {
+  const h = HEALTH[db] || {}
+  const rtNever = !!(h.down || h.loading)
+  const alNever = rtNever || h.alarms === true
+  const rtLag = typeof h.stale === 'number' ? h.stale : 0
+  const alLag = typeof h.alarms === 'number' ? h.alarms : rtLag
+  const fails = h.down ? 9 : 0
+  const statsNever = rtNever || h.stats === true
+  return {
+    rtNever, alNever, statsNever, rtLag,
+    health: {
+      key: db,
+      name: DBS[db],
+      dataTime: rtNever ? null : fmt(now - rtLag * 1000 - 1500),
+      realtime: part(now, { never: rtNever, lag: rtLag, fails }),
+      alarms: part(now, { never: alNever, lag: alLag, fails }),
+      reconcile: part(now, { never: alNever, lag: alLag, fails }),
+      stats: part(now, { never: statsNever, lag: typeof h.stats === 'number' ? h.stats : Math.max(rtLag, 60), fails }),
+    },
+  }
+}
+// 几个数相加：只加取到了的，一个都没取到是 null（和后端一样）
+const sumN = (arr) => arr.reduce((s, v) => (v == null ? s : (s ?? 0) + v), null)
+const NULLS24 = Array(24).fill(null)
 
 // 近 24 小时 CO 超限几次，和曲线上该画的报警值（取峰值最高那次超限的测点；没超限就取此刻读数所在测点的）
 function coOver24h(code, now, coNow) {
@@ -342,10 +396,13 @@ function snapshot() {
   const sinceToday = (e) => e.start >= dayStart && e.start <= now
   const sameTimeYesterday = (e) => e.start >= dayStart - 86400000 && e.start <= now - 86400000
   const live = state.events.filter((e) => e.start <= now && now < e.start + e.dur * 1000)
+  const dbs = Object.fromEntries(Object.keys(DBS).map((db) => [db, dbState(db, now)]))
 
   const mines = MINES.map((m) => {
-    const lastTime = now - (FORCE_OFFLINE.has(m.code) ? 900 : between(2, 18)) * 1000
-    const offline = (now - lastTime) / 1000 > OFFLINE_SECONDS
+    const d = dbs[m.db]
+    if (d.rtNever) return unknownMine(m) // 库从启动起就连不上：这个矿什么都不知道
+    const lastTime = now - d.rtLag * 1000 - (FORCE_OFFLINE.has(m.code) ? 900 : between(2, 18)) * 1000
+    const offline = (now - d.rtLag * 1000 - lastTime) / 1000 > OFFLINE_SECONDS
     const mineLive = live.filter((e) => e.mineCode === m.code)
     const alarmNow = mineLive.filter((e) => isAlarm(e.type)).length
     const faultNow = mineLive.filter((e) => isFault(e.type)).length
@@ -361,50 +418,64 @@ function snapshot() {
       co = { value: 1 + Math.floor(rand() * mx), alarm: am, address: addr }
     }
     const [sensors, sensorsOnline] = SENSORS[m.code]
+    const al = !d.alNever // 报警载入了
+    const c24 = coOver24h(m.code, now, co)
     return {
       code: m.code,
       name: m.name,
       fullName: m.fullName,
       region: m.region,
-      status: offline ? 'offline' : alarmNow ? 'alarm' : faultNow ? 'fault' : 'normal',
+      db: m.db,
+      // 报警没载入：不知道有没有报警，是 unknown（但实时好好的，算在线）
+      status: offline ? 'offline' : !al ? 'unknown' : alarmNow ? 'alarm' : faultNow ? 'fault' : 'normal',
       lastTime: fmt(lastTime),
       sensors,
       sensorsOnline: offline ? 0 : sensorsOnline, // 离线矿的测点都算不在线（第七轮评审：玉华离线时顶上还是 99.7%，和传感器板块对不上）
       stations: STATIONS[m.code],
-      alarmNow: offline ? 0 : alarmNow, // 进行中的报警（超限、断电、馈电异常）
-      faultNow: offline ? 0 : faultNow, // 进行中的故障（断线、基站不通等）
-      alarmToday: today.filter((e) => isAlarm(e.type)).length,
-      faultToday: today.filter((e) => isFault(e.type)).length,
-      // 兼容旧布局：甲烷、CO 最高值（数字）
-      ch4Max: offline ? null : ch4,
-      coMax: offline ? null : co.value,
-      // 新布局：最高值所在测点和它自己的报警值（读数是 0 时不写位置）
+      alarmNow: !al ? null : offline ? 0 : alarmNow, // 进行中的报警（超限、断电、馈电异常）
+      faultNow: !al ? null : offline ? 0 : faultNow, // 进行中的故障（断线、基站不通等）
+      alarmToday: al ? today.filter((e) => isAlarm(e.type)).length : null,
+      faultToday: al ? today.filter((e) => isFault(e.type)).length : null,
+      // 最高值所在测点和它自己的报警值（读数是 0 时不写位置）
       ch4At: offline ? null : { value: ch4, alarm: ch4Alarm, address: ch4 > 0 ? ch4Addr : null },
       coAt: offline ? null : co,
-      ch4Trend: state.ch4Trend[m.code],
-      coTrend: coTrendOf(m.code, now),
-      ...coOver24h(m.code, now, co),
+      ch4Trend: d.statsNever ? NULLS24 : state.ch4Trend[m.code],
+      coTrend: d.statsNever ? NULLS24 : coTrendOf(m.code, now),
+      coAlarm24h: al ? c24.coAlarm24h : null,
+      coTrendAlarm: al ? c24.coTrendAlarm : co.alarm,
+      // 离线矿：离线前没恢复的甲烷 / CO 报警（超限、断电、馈电异常）
+      gasBeforeOffline: !al ? null : offline ? mineLive.filter((e) => SENSOR[e.sensorType]?.gas && isAlarm(e.type)).map((e) => toAlarm(e, now)) : [],
     }
   })
+  // 库从启动起就连不上的矿（和后端一样：状态 unknown，数是 null，曲线 24 个 null）
+  function unknownMine(m) {
+    return {
+      code: m.code, name: m.name, fullName: m.fullName, region: m.region, db: m.db, status: 'unknown', lastTime: null,
+      sensors: null, sensorsOnline: null, stations: null, alarmNow: null, faultNow: null, alarmToday: null, faultToday: null,
+      ch4At: null, coAt: null, ch4Trend: NULLS24, coTrend: NULLS24, coAlarm24h: null, coTrendAlarm: null, gasBeforeOffline: null,
+    }
+  }
+  const known = new Set(mines.filter((m) => m.alarmToday != null).map((m) => m.code)) // 报警载入了的矿
 
-  const onlineMines = mines.filter((m) => m.status !== 'offline')
-  const events = state.events.filter((e) => e.start <= now)
+  // 在线：只看实时（实时取到了、没离线）；一个矿的实时都没取到是 null（后端第十二轮 #5）
+  const onlineOf = (ms) => (ms.some((m) => m.lastTime != null) ? ms.filter((m) => m.lastTime != null && m.status !== 'offline').length : null)
+  const events = state.events.filter((e) => e.start <= now && known.has(e.mineCode))
   // 进行中：离线的矿不算（和各矿 alarmNow、KPI 一个口径；第九轮评审），一条不截
   const offlineCodes = new Set(mines.filter((m) => m.status === 'offline').map((m) => m.code))
-  const liveAlarms = live.filter((e) => !offlineCodes.has(e.mineCode)).sort((a, b) => b.start - a.start).map((e) => toAlarm(e, now))
+  const liveAlarms = live.filter((e) => !offlineCodes.has(e.mineCode) && known.has(e.mineCode)).sort((a, b) => b.start - a.start).map((e) => toAlarm(e, now))
   const ended = events
-    .filter((e) => now >= e.start + e.dur * 1000)
+    .filter((e) => now >= e.start + e.dur * 1000 && e.type !== '007') // 标校不给，先去掉再截 40 条
     .sort((a, b) => b.start + b.dur * 1000 - (a.start + a.dur * 1000))
     .slice(0, 40)
     .map((e) => toAlarm(e, now))
 
   const regions = Object.entries(REGIONS).map(([key, r]) => {
     const ms = mines.filter((m) => m.region === key)
-    const sum = (k) => ms.reduce((s, m) => s + m[k], 0)
+    const sum = (k) => sumN(ms.map((m) => m[k]))
     return {
       key, name: r.name,
       total: ms.length,
-      online: ms.filter((m) => m.status !== 'offline').length,
+      online: onlineOf(ms),
       sensors: sum('sensors'),
       sensorsOnline: sum('sensorsOnline'),
       alarmNow: sum('alarmNow'),
@@ -417,13 +488,19 @@ function snapshot() {
   // 近 24 小时逐小时：本小时往前数 24 个整点；Prev 是再往前 24 小时（"昨天同一时段"）
   const hourStart = new Date(now).setMinutes(0, 0, 0)
   const trend24h = []
+  const anyAlarms = known.size > 0 // 报警一个矿都没载入：小时照给，数全是 null（不画成贴地的 0）
   for (let h = 23; h >= 0; h--) {
     const t0 = hourStart - h * 3600000
     const inHour = (e, off) => e.start >= t0 - off && e.start < t0 + 3600000 - off && e.start <= now - off
     const cur = events.filter((e) => inHour(e, 0))
     const prev = events.filter((e) => inHour(e, 86400000))
+    const hour = `${String(new Date(t0).getHours()).padStart(2, '0')}时`
+    if (!anyAlarms) {
+      trend24h.push({ hour, alarm: null, fault: null, info: null, alarmPrev: null, faultPrev: null })
+      continue
+    }
     trend24h.push({
-      hour: `${String(new Date(t0).getHours()).padStart(2, '0')}时`,
+      hour,
       alarm: cur.filter((e) => isAlarm(e.type)).length,
       fault: cur.filter((e) => isFault(e.type)).length,
       info: cur.filter((e) => e.type === '007').length,
@@ -432,26 +509,14 @@ function snapshot() {
     })
   }
 
-  // 近 30 天：按类型、按矿（真实条数）
-  const byType = {}
-  const byMine = []
-  for (const m of MINES) {
-    let sum = 0
-    for (const [t, , n] of SOURCES[m.code]) {
-      const name = ALARM_TYPES[t].name
-      byType[name] = (byType[name] || 0) + n
-      sum += n
-    }
-    byMine.push({ name: m.name, value: sum })
-  }
-
   // 传感器在线板块：按类型，全集团 → 片区 → 各矿；演示数据里离线矿算 0 个在线，其余全在线
   const sensorKinds = KINDS.map((k, i) => {
     const per = mines.map((m) => {
+      if (m.lastTime == null) return { code: m.code, name: m.name, region: m.region, total: null, online: null, offline: false } // 实时没载入
       const total = SENSOR_KINDS[m.code][i]
       return { code: m.code, name: m.name, region: m.region, total, online: m.status === 'offline' ? 0 : total, offline: m.status === 'offline' }
     })
-    const sum = (arr) => ({ total: arr.reduce((s, p) => s + p.total, 0), online: arr.reduce((s, p) => s + p.online, 0) })
+    const sum = (arr) => ({ total: sumN(arr.map((p) => p.total)), online: sumN(arr.map((p) => p.online)) })
     return {
       key: k.key, name: k.name, ...sum(per),
       regions: Object.entries(REGIONS).map(([key, r]) => ({ key, name: r.short, ...sum(per.filter((p) => p.region === key)) })),
@@ -460,44 +525,32 @@ function snapshot() {
   })
 
   const todayEvents = events.filter(sinceToday)
+  const sumM = (k) => sumN(mines.map((m) => m[k]))
+  // 三个库同一个"现在"：实时取到了的库里最晚的那个库的时间（库停住的往前）；都没取到用此刻
+  const loadedTimes = Object.values(dbs).filter((d) => !d.rtNever).map((d) => now - d.rtLag * 1000)
   return {
-    updateTime: fmt(now),
+    updateTime: fmt(loadedTimes.length ? Math.max(...loadedTimes) : now),
+    serverTime: fmt(now), // 后端本机此刻的时钟（页面拿它算滞后，不用浏览器的钟）
+    startedAt: fmt(startedAt),
     kpi: {
       minesTotal: mines.length,
-      minesOnline: onlineMines.length,
-      sensors: mines.reduce((s, m) => s + m.sensors, 0),
-      sensorsOnline: mines.reduce((s, m) => s + m.sensorsOnline, 0), // 近 30 分钟有数据的测点
-      stations: mines.reduce((s, m) => s + m.stations, 0),
-      alarmNow: mines.reduce((s, m) => s + m.alarmNow, 0),
-      faultNow: mines.reduce((s, m) => s + m.faultNow, 0),
+      minesOnline: onlineOf(mines),
+      sensors: sumM('sensors'),
+      sensorsOnline: sumM('sensorsOnline'), // 近 30 分钟有数据的测点
+      stations: sumM('stations'),
+      alarmNow: sumM('alarmNow'),
+      faultNow: sumM('faultNow'),
       // "今日报警"只算超限、断电、馈电异常（2026-12-07 用户定）；故障另算；标校不算
-      alarmToday: todayEvents.filter((e) => isAlarm(e.type)).length,
-      faultToday: todayEvents.filter((e) => isFault(e.type)).length,
-      alarmYesterday: events.filter((e) => sameTimeYesterday(e) && isAlarm(e.type)).length, // 昨天同一时刻为止
+      alarmToday: known.size ? todayEvents.filter((e) => isAlarm(e.type)).length : null,
+      faultToday: known.size ? todayEvents.filter((e) => isFault(e.type)).length : null,
+      alarmYesterday: known.size ? events.filter((e) => sameTimeYesterday(e) && isAlarm(e.type)).length : null, // 昨天同一时刻为止
     },
     regions,
     mines,
     sensorKinds,
     alarms: [...liveAlarms, ...ended], // 已结束的上面截了最近 40 条；进行中的全给（原来合在一起截 40 条，进行中多了会被截掉）
     trend24h,
-    alarm30d: {
-      byType: Object.entries(byType).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value),
-      byMine: byMine.sort((a, b) => b.value - a.value),
-    },
-    // 测点构成：11 个矿有效测点按类型归类（2026-12-07），总数和各矿测点数之和一致
-    sensorMix: [
-      { name: '开关量', value: 1430 },
-      { name: '一氧化碳', value: 582 },
-      { name: '温度', value: 504 },
-      { name: '甲烷', value: 487 },
-      { name: '抽采管道', value: 268 },
-      { name: '分站电源', value: 256 },
-      { name: '风速', value: 84 },
-      { name: '氧气', value: 81 },
-      { name: '二氧化碳', value: 72 },
-      { name: '粉尘', value: 50 },
-      { name: '其他', value: 91 },
-    ],
+    health: Object.values(dbs).map((d) => d.health),
   }
 }
 

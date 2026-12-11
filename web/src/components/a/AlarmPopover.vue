@@ -16,7 +16,7 @@
 
     <!-- 开着期间有新来的、恢复的：只在这里提示，点了才重排 -->
     <button v-if="!allClear && (newCount || goneCount)" class="news" :class="{ calm: !newCount }" @click="rebuild">
-      <span v-if="newGas" class="gas">气体超限</span>
+      <span v-if="newGas" class="gas">气体报警</span>
       <span class="nt"><template v-if="newCount">新来 <b class="num">{{ newCount }}</b> 条进行中</template><template v-if="goneCount">{{ newCount ? ' · ' : '' }}<b class="num">{{ goneCount }}</b> 条已恢复</template> · 点击更新列表</span>
     </button>
 
@@ -25,7 +25,7 @@
       <div ref="list" class="list" @scroll="checkMore">
         <template v-for="r in shownRows" :key="r.id">
           <div v-if="r.sep" class="sep">设备故障 · {{ r.n }} 条</div>
-          <div v-else class="row" :class="[isFaultLevel(r.a) ? 'fault' : 'alarm', { gas: isGasOver(r.a), gone: r.gone, hit: hit === r.id }]" :title="full(r.a)" @click="pick(r)">
+          <div v-else class="row" :class="[isFaultLevel(r.a) ? 'fault' : 'alarm', { gas: isGasAlert(r.a), gone: r.gone, hit: hit === r.id }]" :title="full(r.a)" @click="pick(r)">
             <div class="l1">
               <span class="chip">{{ what(r.a) }}</span>
               <span v-if="!code" class="m">{{ r.a.mineName }}</span>
@@ -49,10 +49,10 @@
 
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onUpdated, onBeforeUnmount } from 'vue'
-import { useNow } from '../../composables/useNow'
+import { useNow, clockSkew } from '../../composables/useNow'
 import { parseTime, duration, hhmmss } from '../../utils/format'
 import { what, full, valueText, unitText, liveOf, isFaultLevel } from '../../utils/alarmText'
-import { isGasOver } from '../../config/dict'
+import { isGasAlert } from '../../config/dict'
 import { LITE } from '../../config/lite'
 
 const props = defineProps({
@@ -64,6 +64,7 @@ const props = defineProps({
   tab: { type: String, default: 'all' }, // 一打开看哪一页：all / alarm / fault
   at: { type: Array, default: null }, // 地图打开的：矿点像素坐标 [x, y]（1920×1080 里）
   banner: Boolean, // 报警时刻的横幅在：右上打开的往下让开（横幅 y 194～238）
+  partial: Boolean, // 有库的报警没取到 / 停住（A5）：底栏加一句"不含中断库"
 })
 const emit = defineEmits(['close', 'pin', 'select', 'enter', 'leave'])
 const now = useNow()
@@ -110,7 +111,7 @@ const rows = computed(() => frozen.value.map((id) => {
 const frozenSet = computed(() => new Set(frozen.value))
 const newOnes = computed(() => liveNow.value.filter((a) => !frozenSet.value.has(a.id)))
 const newCount = computed(() => newOnes.value.length)
-const newGas = computed(() => newOnes.value.some(isGasOver))
+const newGas = computed(() => newOnes.value.some(isGasAlert))
 const goneCount = computed(() => rows.value.filter((r) => r.gone).length)
 // 全部恢复了：写一句，2 秒后自己关
 const allClear = computed(() => liveNow.value.length === 0)
@@ -140,9 +141,9 @@ const shownRows = computed(() => {
 
 const mineName = computed(() => (props.code ? props.mines.find((m) => m.code === props.code)?.name || '' : ''))
 const title = computed(() => (props.code ? `${mineName.value} · 进行中` : '实时报警 · 进行中'))
-const footText = computed(() => (props.code ? '仅显示当前进行中 · 点一行在左下巡视卡查看' : '仅显示当前进行中 · 点一行定位到该矿'))
+const footText = computed(() => (props.code ? '仅显示当前进行中 · 点一行在左下巡视卡查看' : '仅显示当前进行中 · 点一行定位到该矿') + (props.partial && !props.code ? '（不含中断库）' : ''))
 
-const liveSeconds = (a) => Math.max(0, Math.round((now.value - parseTime(a.start)) / 1000))
+const liveSeconds = (a) => Math.max(0, Math.round((now.value + clockSkew.value - parseTime(a.start)) / 1000)) // 按后端的钟（第十二轮 #26）
 // 第二行右边：模拟量写报警值，都写几点开始
 const basis = (a) => `${typeof a.value === 'number' && a.alarmValue ? `报警值 ${a.alarmValue}${unitText(a.unit)} · ` : ''}${hhmmss(a.start)} 开始`
 // 恢复了的行：已结束的列表里找得到就写几点恢复

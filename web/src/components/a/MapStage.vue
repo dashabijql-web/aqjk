@@ -8,7 +8,7 @@
     <template v-if="!decor">
       <MapTags :mines="mines" :alarms="alarms" :anchors="anchors" :point-hover="pointHover" :fx="fx" waves :ratio="GROUND[1] / GROUND[0]" :suppress-tip="suppressTip"
         @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" @open-alarms="(e) => emit('open-alarms', e)" />
-      <MapLegend />
+      <MapLegend :data-bad="mines.some((m) => m.dq && m.dq.state !== 'loading')" />
     </template>
     <ScsInset />
   </div>
@@ -18,7 +18,7 @@
 import { ref, onMounted, inject, onBeforeUnmount, watch } from 'vue'
 import { echarts } from '../../utils/echarts'
 import { MINES, HQ } from '../../config/mines'
-import { STATUS } from '../../config/dict'
+import { STATUS, statusOf, DATA } from '../../config/dict'
 import { prepareGeo, loadRelief, drawBase, startBorderFlow, loadChinaGeo, mainGeo, ASPECT, MINE_PROVINCES } from './baseMap'
 import MapTags from './MapTags.vue'
 import ScsInset from './ScsInset.vue'
@@ -65,7 +65,12 @@ function geoLayers() {
   return [{ ...MAIN, silent: true, itemStyle: { areaColor: 'rgba(0,0,0,0)', borderColor: 'rgba(0,0,0,0)', borderWidth: 0 }, label: { show: false }, emphasis: { disabled: true } }]
 }
 
-const color = (s) => STATUS[s].color
+const color = (s) => statusOf(s).color
+// 数据新鲜度（A5，第十二轮第 6 题 9）：unknown = 什么都不知道（空心靛紫点、不扩散、没有光柱、静态靛紫虚线飞线）；
+// frozen = 有旧数但库滞后 / 中断（点和光柱压暗、不扩散，飞线换成靛紫虚线）
+const unknown = (m) => m.status === 'unknown'
+const frozen = (m) => !!m.dq && !m.dq.empty && m.dq.state !== 'loading'
+const dim = (m) => (frozen(m) ? 0.55 : 1)
 // 地图上的点、线只用两种颜色：状态色（平时是青色）和冰白（高亮：飞线光点、巡视圈、调度中心）
 const ICE = '#dff9ff'
 const rgba = (hex, a) => {
@@ -109,7 +114,18 @@ function buildOption() {
     animation: true,
     geo: geoLayers(),
     series: [
-      // 飞线：各矿 → 集团调度中心（离线的矿不画）；有报警的那条变红
+      // 数据有问题的矿：静态靛紫虚线飞线（不走光点）
+      {
+        name: 'flowData',
+        type: 'lines',
+        coordinateSystem: 'geo',
+        zlevel: 2,
+        silent: true,
+        effect: { show: false },
+        lineStyle: { width: 1.1, curveness: 0.2, type: [4, 4], color: DATA.color, opacity: 0.45 },
+        data: points.filter((p) => p.m.status !== 'offline' && (unknown(p.m) || frozen(p.m))).map((p) => ({ coords: [[p.cfg.lon, p.cfg.lat], [HQ.lon, HQ.lat]] })),
+      },
+      // 飞线：各矿 → 集团调度中心（离线的矿、数据有问题的矿不画）；有报警的那条变红
       {
         name: 'flow',
         type: 'lines',
@@ -119,7 +135,7 @@ function buildOption() {
         effect: { show: !LITE, period: 5, trailLength: 0.35, symbol: 'circle', symbolSize: 4 },
         lineStyle: { width: 1.2, curveness: 0.2 },
         data: points
-          .filter((p) => p.m.status !== 'offline')
+          .filter((p) => p.m.status !== 'offline' && !unknown(p.m) && !frozen(p.m))
           .map((p) => ({ coords: [[p.cfg.lon, p.cfg.lat], [HQ.lon, HQ.lat]], ...flowLine(p) })),
       },
       // 贴地光圈：每个矿一圈椭圆，慢慢往外扩；调度中心用冰白
@@ -135,11 +151,12 @@ function buildOption() {
         data: [
           ...points.map((p) => {
             const c = color(p.m.status)
-            const off = p.m.status === 'offline'
+            const off = p.m.status === 'offline' || unknown(p.m) || frozen(p.m)
+            const k = dim(p.m)
             return {
               value: [p.cfg.lon, p.cfg.lat],
-              itemStyle: { color: rgba(c, 0.16), borderColor: rgba(c, 0.8), borderWidth: 1 },
-              rippleEffect: { brushType: 'stroke', scale: off ? 1 : 2.2, period: 4, number: 1, color: rgba(c, 0.7) },
+              itemStyle: { color: rgba(c, unknown(p.m) ? 0 : 0.16 * k), borderColor: rgba(c, 0.8 * k), borderWidth: 1, borderType: unknown(p.m) ? 'dashed' : 'solid' },
+              rippleEffect: { brushType: 'stroke', scale: off ? 1 : 2.2, period: 4, number: 1, color: rgba(c, 0.7 * k) },
             }
           }),
           {
@@ -158,14 +175,15 @@ function buildOption() {
         zlevel: 3,
         silent: true,
         symbol: 'rect',
-        data: points.map((p) => {
-          const h = 16 + (p.m.sensors / maxSensors) * 32
+        data: points.filter((p) => !unknown(p.m)).map((p) => {
+          const h = 16 + ((p.m.sensors || 0) / maxSensors) * 32
           const c = color(p.m.status)
+          const k = dim(p.m)
           return {
             value: [p.cfg.lon, p.cfg.lat],
             symbolSize: [3, h],
             symbolOffset: [0, -h / 2],
-            itemStyle: { color: { type: 'linear', x: 0, y: 1, x2: 0, y2: 0, colorStops: [{ offset: 0, color: rgba(c, 1) }, { offset: 0.55, color: rgba(c, 0.4) }, { offset: 1, color: rgba(c, 0) }] } },
+            itemStyle: { color: { type: 'linear', x: 0, y: 1, x2: 0, y2: 0, colorStops: [{ offset: 0, color: rgba(c, k) }, { offset: 0.55, color: rgba(c, 0.4 * k) }, { offset: 1, color: rgba(c, 0) }] } },
           }
         }),
       },
@@ -206,14 +224,19 @@ function buildOption() {
           const s = p.m.status
           const c = color(s)
           const hot = s === 'alarm' || s === 'fault'
+          const still = unknown(p.m) || frozen(p.m) // 数据有问题：不扩散
+          const k = dim(p.m)
           return {
             name: p.m.name,
             code: p.m.code,
             value: [p.cfg.lon, p.cfg.lat],
-            symbolSize: hot ? 11 : 7,
-            itemStyle: { color: c, shadowColor: c, shadowBlur: hot ? 14 : 8 },
+            symbolSize: hot ? 11 : unknown(p.m) ? 9 : 7,
+            // 不知道的矿：空心靛紫环
+            itemStyle: unknown(p.m)
+              ? { color: 'rgba(0,0,0,0)', borderColor: c, borderWidth: 1.6, shadowBlur: 0 }
+              : { color: rgba(c, k), shadowColor: c, shadowBlur: (hot ? 14 : 8) * k },
             // 平时不扩散（贴地光圈已经在动）；报警、故障才有一圈圈往外扩
-            rippleEffect: { brushType: 'stroke', scale: s === 'alarm' ? 5 : s === 'fault' ? 4 : 1, period: s === 'alarm' ? 1.6 : 2.4, number: hot ? 2 : 1 },
+            rippleEffect: { brushType: 'stroke', scale: still ? 1 : s === 'alarm' ? 5 : s === 'fault' ? 4 : 1, period: s === 'alarm' ? 1.6 : 2.4, number: hot ? 2 : 1 },
           }
         }),
       },

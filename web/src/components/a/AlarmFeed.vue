@@ -1,14 +1,17 @@
 <template>
   <div class="feed" :class="{ lite: LITE }">
     <!-- 进行中：报警红、故障橙，置顶 -->
-    <div v-if="!live.length" class="calm"><i />当前没有进行中的报警和故障</div>
+    <!-- 没有已知的进行中报警，但有库的报警没取到 / 停住了：不能写"没有报警"，用靛紫虚线写清楚（A5，第十二轮第 6 题 7） -->
+    <div v-if="!live.length && allUnknown" class="calm dq"><i />报警数据未载入</div>
+    <div v-else-if="!live.length && alOut.length" class="calm dq" :title="alOut.map((x) => x.short + (x.empty ? '：报警数据没取到' : '：' + x.label)).join('\n')"><i />已知矿井无报警 · {{ outText }}</div>
+    <div v-else-if="!live.length" class="calm"><i />当前没有进行中的报警和故障</div>
     <!-- 进行中这一块（第九轮评审）：超过 2 条时，悬停大卡 300ms、"另有…"一行 150ms 弹出全部；点"另有…"钉住。"最近恢复"不算在里面（鼠标往下去名册时别误弹） -->
     <div v-if="live.length" class="live-zone" @mouseleave="$emit('pop-leave')">
     <!-- 点卡片：地图、巡视卡跳到这个矿（第三轮评审第二部分第 3 条） -->
     <div v-for="a in live.slice(0, MAX_LIVE)" :key="a.id" class="card" :class="[a.level, { sweep: a.id === fresh }]" :title="`点击查看${a.mineName}`" @click="$emit('select', a.mineCode)"
       @mouseenter="live.length > MAX_LIVE && $emit('pop-hover', 300)">
       <div class="l1">
-        <span class="chip">{{ a.typeName }}</span>
+        <span class="chip">{{ typeText(a) }}</span>
         <span class="mine">{{ a.mineName }}</span>
         <span class="dur">已持续 <b class="num">{{ duration(liveSeconds(a)) }}</b></span>
       </div>
@@ -16,7 +19,7 @@
         <span class="addr" :title="a.address">{{ a.address }}</span>
         <span class="val" v-if="valueText(a)">{{ valueText(a) }}</span>
       </div>
-      <div class="l3" v-if="typeof a.value === 'number' && a.alarmValue">报警值 <span class="num">{{ a.alarmValue }}</span>{{ unitText(a.unit) }} · {{ hhmmss(a.start) }} 开始</div>
+      <div class="l3" v-if="typeof a.value === 'number' && a.alarmValue > 0">报警值 <span class="num">{{ a.alarmValue }}</span>{{ unitText(a.unit) }} · {{ hhmmss(a.start) }} 开始</div>
     </div>
     <!-- 放不下的：常驻一行写还有几条、哪几个矿（投到大屏没人动鼠标也看得出来不止 2 条） -->
     <div v-if="rest.n" class="more" :class="{ fault: !rest.alarm }" data-pop-trigger title="点击列出全部进行中的报警和故障"
@@ -41,15 +44,17 @@
 
 <script setup>
 import { computed } from 'vue'
-import { useNow } from '../../composables/useNow'
+import { useNow, clockSkew } from '../../composables/useNow'
 import { parseTime, duration, hhmmss } from '../../utils/format'
-import { what, full, unitText, valueText, liveOf, isFaultLevel } from '../../utils/alarmText'
+import { what, full, unitText, valueText, liveOf, isFaultLevel, typeText } from '../../utils/alarmText'
 import { LITE } from '../../config/lite'
 
 const props = defineProps({
   alarms: { type: Array, required: true },
   mines: { type: Array, default: () => [] }, // 离线的矿不算进行中（和 KPI、名册一个口径）
   fresh: { type: String, default: null }, // 报警时刻（④）刚弹出的那条：卡片扫过一道亮光
+  alOut: { type: Array, default: () => [] }, // 报警没取到 / 停住的片区（A5）
+  restricted: Boolean, // 受限账号：不写库名、片区名
 })
 defineEmits(['select', 'pop-hover', 'pop-pin', 'pop-leave'])
 const MAX_LIVE = 2
@@ -72,7 +77,11 @@ const rest = computed(() => {
   return { n: r.length, alarm, fault, text: `另有 ${cnt}（${who}）` }
 })
 
-const liveSeconds = (a) => Math.max(0, Math.round((now.value - parseTime(a.start)) / 1000))
+// 按后端的钟算（第十二轮 #26）
+const liveSeconds = (a) => Math.max(0, Math.round((now.value + clockSkew.value - parseTime(a.start)) / 1000))
+// 一个矿的报警都没载入：报警数据未载入
+const allUnknown = computed(() => props.mines.length > 0 && props.mines.every((m) => m.alarmNow == null))
+const outText = computed(() => (props.restricted ? '报警数据中断' : props.alOut.map((x) => (x.empty ? `${x.short}报警未取到` : `${x.short}${x.label}`)).join(' · ')))
 // "最近恢复"一行用简短说法（局扇停、风筒无风、CO超限，见 utils/alarmText.js），鼠标放上去看完整说法
 </script>
 
@@ -80,6 +89,8 @@ const liveSeconds = (a) => Math.max(0, Math.round((now.value - parseTime(a.start
 .feed { display: flex; flex-direction: column; }
 .calm { display: flex; align-items: center; gap: 8px; height: 44px; font-size: 15px; color: #9fe9ff; }
 .calm i { width: 8px; height: 8px; border-radius: 50%; background: #22e4ff; box-shadow: 0 0 8px #22e4ff; }
+.calm.dq { height: 36px; margin: 4px 0; padding: 0 12px; font-size: 14px; color: var(--data-light); background: rgba(18, 22, 52, 0.6); border: 1px dashed var(--data-border); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.calm.dq i { flex: none; background: transparent; border: 1.5px solid var(--data); box-shadow: none; }
 
 .card {
   position: relative;

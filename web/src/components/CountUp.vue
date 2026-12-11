@@ -6,9 +6,9 @@
 import { ref, watch, onMounted, computed } from 'vue'
 import { onIntroAt, useIntroState } from '../composables/useIntro'
 
-// 数字变化时滚动过去，而不是直接跳
+// 数字变化时滚动过去，而不是直接跳。value 是 null（没取到，A6）时显示"—"，不滚成 0
 const props = defineProps({
-  value: { type: Number, default: 0 },
+  value: { type: Number, default: null },
   digits: { type: Number, default: 0 },
   duration: { type: Number, default: 1200 },
   separator: { type: Boolean, default: true },
@@ -40,6 +40,7 @@ onMounted(() => held || animate(0, props.value || 0))
 watch(() => props.value, (v, old) => held || animate(old || 0, v || 0))
 
 const text = computed(() => {
+  if (props.value == null) return '—'
   const v = shown.value.toFixed(props.digits)
   if (!props.separator) return v
   const [i, d] = v.split('.')

@@ -11,6 +11,10 @@
   --warn: #ffd23f;
   --info: #4da3ff;
   --offline: #5d6d86;
+  --data: #959eff; /* 数据滞后、连接中断（A5，靛紫） */
+  --data-light: #c8cdff;
+  --data-border: rgba(149, 158, 255, 0.6);
+  --data-bg: rgba(18, 22, 52, 0.9);
   /* --title、--num 的实际值由 config/fonts.js 在启动时设置，这里只是字体没加载时的回退 */
   --title: 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --num: 'DIN Alternate', 'Bahnschrift', sans-serif;

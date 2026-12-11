@@ -1,21 +1,23 @@
 <template>
-  <!-- 报警时刻（④）：只给甲烷、CO 超限。四边红晕 + 顶部横幅；地图、顶光、名册、实时报警的联动在各自组件里，按 fx.key 重放。
+  <!-- 报警时刻（④）：只给井下甲烷、CO 的超限、断电、馈电异常（断电、馈电异常 12-10 用户定加上）。四边红晕 + 顶部横幅；地图、顶光、名册、实时报警的联动在各自组件里，按 fx.key 重放。
        三种做法录屏对比后定了「顶光红晕 + 细边横幅」（2026-12-09，第四轮评审 Claude 和 Gemini 都选它；录屏在 docs/报警时刻/） -->
   <div class="am">
     <i v-if="fx" :key="fx.key" class="edge" :class="{ light: fx.light }" />
 
     <Transition name="bn">
       <div v-if="moment && alarm" :key="moment.key" class="banner" @mouseenter="$emit('hover', true)" @mouseleave="$emit('hover', false)">
-        <span class="chip">{{ gasName }}超限</span>
+        <!-- 断电、馈电异常也出（12-10 用户定）：小标按真实类型写，一起报的连着写"甲烷超限·断电"（第十二轮 #21） -->
+        <span class="chip">{{ gasName }}{{ typeText(alarm) }}</span>
         <span class="mine">{{ alarm.mineName }}</span>
         <span class="addr" :title="alarm.address">{{ place }}</span>
-        <span class="val"><b class="num">{{ alarm.value }}</b>{{ unit }}</span>
-        <span class="lim">报警值 <b class="num">{{ alarm.alarmValue }}</b>{{ unit }}<i class="sep">·</i><span class="t num">{{ hhmmss(alarm.start) }}</span></span>
+        <!-- 没有读数、报警值是空的或 0：不写，免得出现孤零零的"%""报警值 %" -->
+        <span v-if="typeof alarm.value === 'number'" class="val"><b class="num">{{ alarm.value }}</b>{{ unit }}</span>
+        <span class="lim"><template v-if="alarm.alarmValue > 0">报警值 <b class="num">{{ alarm.alarmValue }}</b>{{ unit }}<i class="sep">·</i></template><span class="t num">{{ hhmmss(alarm.start) }}</span></span>
         <!-- 只写数，矿名放悬停：长地址 + 几个按钮一起出现时横幅会超过两翼之间的宽度（第七轮评审） -->
         <button v-if="others.length" class="cap" :title="others.map((a) => a.mineName + ' ' + a.address).join('\n')" @click="$emit('switch', others[0].id)">
-          另有 {{ others.length }} 矿超限
+          另有 {{ others.length }} 矿报警
         </button>
-        <button v-if="muteable" class="mute" title="当前在响的超限报警静音 10 分钟，期间新来的照常响；到时还没恢复就接着响" @click="$emit('snooze')">静音 10 分钟</button>
+        <button v-if="muteable" class="mute" title="当前在响的气体报警静音 10 分钟，期间新来的照常响；到时还没恢复就接着响" @click="$emit('snooze')">静音 10 分钟</button>
         <button v-if="!moment.steal" class="loc" @click="$emit('locate')">定位查看</button>
         <button class="x" title="关闭" @click="$emit('close')">×</button>
       </div>
@@ -25,7 +27,8 @@
 
 <script setup>
 import { computed } from 'vue'
-import { GAS_SENSOR } from '../../config/dict'
+import { gasOf } from '../../config/dict'
+import { typeText } from '../../utils/alarmText'
 import { hhmmss } from '../../utils/format'
 
 const props = defineProps({
@@ -37,7 +40,7 @@ const props = defineProps({
 })
 defineEmits(['close', 'locate', 'switch', 'hover', 'snooze'])
 
-const gasName = computed(() => (GAS_SENSOR[props.alarm?.sensorType] === 'co' ? 'CO' : '甲烷'))
+const gasName = computed(() => (props.alarm && gasOf(props.alarm) === 'co' ? 'CO' : '甲烷'))
 const unit = computed(() => (props.alarm?.unit === '%CH4' ? '%' : props.alarm?.unit || ''))
 // 测点位置名末尾常带着"一氧化碳""CO""甲烷"，前面的小标已经写了，去掉
 const place = computed(() => (props.alarm?.address || '').replace(/(一氧化碳|CO|甲烷|激光甲烷)$/, ''))

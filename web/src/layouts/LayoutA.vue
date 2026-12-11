@@ -10,10 +10,16 @@
     <div id="map-tip-layer" class="tip-layer" />
 
     <TopBar :mock="mock" :sound="sound" :fx="fx" :update-time="data?.updateTime" :refresh-seconds="refreshSeconds"
+      :health="H.top.value" :dbs="H.dbs.value" :restricted="restricted()" :link="link"
       :ringing="snd.ringing.value.length" :snooze-left="snd.snoozeLeft.value" :audio-ready="audioReady && !speechBlocked" :voice-ready="voiceReady" :user="user" @toggle-sound="$emit('toggle-sound')" @snooze="snd.snooze" @logout="$emit('logout')" />
 
+    <!-- 和后端整个连不上（连续 2 次）：顶栏下面一条靛紫虚线细条（第十二轮第 5 题；原来页面中间的红底条去掉了） -->
+    <div v-if="link" class="link-down">
+      <i />{{ link.kind === 'offline' ? '与平台服务连接中断' : '数据获取失败' }}<template v-if="link.since"> · 数据停留在 {{ link.since.slice(11, 16) }}</template> · 每 {{ refreshSeconds }} 秒重试
+    </div>
+
     <template v-if="data">
-      <KpiRow class="kpi" :kpi="data.kpi" :regions="data.regions" @open-alarms="(tab) => popPin('kpi', null, tab)" />
+      <KpiRow class="kpi" :kpi="data.kpi" :regions="data.regions" :mines="data.mines" :rt-out="H.notIn('rt')" :al-out="H.notIn('al')" @open-alarms="(tab) => popPin('kpi', null, tab)" />
 
       <!-- 左翼：片区概况、近 24 小时趋势、巡视卡 -->
       <aside class="wing left">
@@ -22,16 +28,16 @@
           <RegionRows :regions="data.regions" />
         </section>
         <section style="--i: 1">
-          <WingTitle title="近 24 小时报警" sub="超限、断电、馈电异常" />
+          <WingTitle title="近 24 小时报警" :sub="trendSub.text" :sub-class="trendSub.cls" :sub-title="trendSub.title" />
           <TrendChart :trend="data.trend24h" />
         </section>
-        <PatrolCard class="patrol" style="--i: 2" :mine="focusMine" :alarms="data.alarms" :mines="data.mines" :index="focusIndex" :total="data.mines.length" :paused="paused" :period="wait" :cycle="cycle" :update-time="data.updateTime"
+        <PatrolCard class="patrol" style="--i: 2" :mine="focusMine" :alarms="data.alarms" :mines="data.mines" :index="focusIndex" :total="data.mines.length" :paused="paused" :period="wait" :cycle="cycle" :update-time="data.updateTime" :db="focusMine && H.byDb.value[focusMine.db]"
           @mouseenter="hoverCard = true" @mouseleave="hoverCard = false"
           @pop-hover="(ms) => popHover('patrol', focus, ms)" @pop-pin="popPin('patrol', focus)" @pop-leave="popLeave" />
       </aside>
 
       <!-- 地图下方：传感器在线（2026-12-09 领导要） -->
-      <SensorBand v-if="data.sensorKinds" class="sband" :kinds="data.sensorKinds" />
+      <SensorBand v-if="data.sensorKinds" class="sband" :kinds="data.sensorKinds" :mines="data.mines" />
 
       <!-- 右翼：实时报警、11 矿名册 -->
       <aside class="wing right">
@@ -40,16 +46,17 @@
             <!-- 标题右边的计数（第九轮评审）：超过 2 条时悬停 150ms 弹出全部；有进行中就能点（钉住） -->
             <template #sub>
               <button class="live-btn" :class="{ on: liveCount > 0 }" data-pop-trigger :title="liveCount ? '点击列出全部进行中的报警和故障' : ''"
-                @mouseenter="liveCount > 2 && popHover('feed', null, 150)" @mouseleave="popLeave" @click="liveCount && popPin('feed')">{{ liveSub }}</button>
+                @mouseenter="liveCount > 2 && popHover('feed', null, 150)" @mouseleave="popLeave" @click="liveCount && popPin('feed')">{{ liveSub }}<span v-if="liveNote" class="dqn">{{ liveNote }}</span></button>
             </template>
           </WingTitle>
-          <AlarmFeed :alarms="data.alarms" :mines="data.mines" :fresh="fx && fx.id" @select="select"
+          <AlarmFeed :alarms="data.alarms" :mines="data.mines" :fresh="fx && fx.id" :al-out="H.notIn('al')" :restricted="restricted()" @select="select"
             @pop-hover="(ms) => popHover('feed', null, ms)" @pop-pin="popPin('feed')" @pop-leave="popLeave" />
         </section>
         <section style="--i: 1" @mouseenter="hoverRoster = true" @mouseleave="hoverRoster = false">
           <WingTitle :title="`${data.mines.length} 座矿井`">
-            <!-- 点一下暂停 / 继续自动巡视（第三轮评审第二部分第 3 条）；鼠标停在名册上本来就会临时暂停，所以平时写"点击暂停" -->
-            <template #sub>
+            <!-- 点一下暂停 / 继续自动巡视（第三轮评审第二部分第 3 条）；鼠标停在名册上本来就会临时暂停，所以平时写"点击暂停"。
+                 只看一个矿的账号不巡视（第十二轮 #24） -->
+            <template v-if="data.mines.length > 1" #sub>
               <button class="patrol-btn" :class="{ on: userPaused }" :title="userPaused ? '点击继续自动巡视' : '点击暂停自动巡视（鼠标移开也不再轮换）'" @click="userPaused = !userPaused">
                 {{ userPaused ? '巡视已暂停' : '自动巡视' }} {{ focusIndex + 1 }}/{{ data.mines.length }} · {{ userPaused ? '点击继续' : '点击暂停' }}
               </button>
@@ -63,7 +70,7 @@
     <!-- 报警浮框（第九轮评审）：全页只有一个，压在两翼、顶栏上面，报警时刻下面 -->
     <div class="pop-layer">
       <Transition name="apop">
-        <AlarmPopover v-if="pop && data" :key="popKey" :alarms="data.alarms" :mines="data.mines" :src="pop.src" :code="pop.code" :pinned="pop.pinned" :tab="pop.tab" :at="pop.at" :banner="bannerOn"
+        <AlarmPopover v-if="pop && data" :key="popKey" :alarms="data.alarms" :mines="data.mines" :partial="H.notIn('al').length > 0" :src="pop.src" :code="pop.code" :pinned="pop.pinned" :tab="pop.tab" :at="pop.at" :banner="bannerOn"
           @enter="popEnter" @leave="popLeave" @close="popClose" @pin="(on) => (pop.pinned = on)" @select="popSelect" />
       </Transition>
     </div>
@@ -97,11 +104,13 @@ import { useAlarmMoment } from '../composables/useAlarmMoment'
 import { provideIntro, introVars, T } from '../composables/useIntro'
 import { audioReady, voiceReady, speechBlocked } from '../utils/sound'
 import { useAlarmSound } from '../composables/useAlarmSound'
+import { useDataHealth } from '../composables/useDataHealth'
 
 const Q = new URLSearchParams(location.search)
 const POP_Q = Q.get('popover')
 const props = defineProps({
   data: { type: Object, default: null },
+  link: { type: Object, default: null }, // 和后端连不上（Home 连续失败 2 次才给）：{ kind: offline / error, since: 数据停在哪一刻 }
   mock: Boolean,
   sound: Boolean,
   refreshSeconds: { type: Number, default: 10 },
@@ -110,12 +119,34 @@ const props = defineProps({
 })
 defineEmits(['toggle-sound', 'logout'])
 
+// ---- 数据新鲜度（A5）：按库判滞后 / 中断，给每个矿、片区挂上 dq；页面各处都用 data（加了 dq 的那份） ----
+const restricted = () => !!props.user && props.user.scope !== 'ALL' // 受限账号：不直接写库名（第十二轮 #3）
+const H = useDataHealth(computed(() => props.data), restricted)
+const data = H.view
+
 const liveSub = computed(() => {
-  const k = props.data?.kpi
+  const k = data.value?.kpi
   if (!k) return ''
-  return k.alarmNow + k.faultNow ? `进行中 报警 ${k.alarmNow} · 故障 ${k.faultNow}` : '当前无进行中的报警'
+  if (k.alarmNow == null) return '报警数据未载入'
+  return k.alarmNow + (k.faultNow ?? 0) ? `进行中 报警 ${k.alarmNow} · 故障 ${k.faultNow ?? '—'}` : '当前无进行中的报警'
 })
-const liveCount = computed(() => (props.data ? liveOf(props.data.alarms, props.data.mines).length : 0))
+const liveCount = computed(() => (data.value ? liveOf(data.value.alarms, data.value.mines).length : 0))
+// 有进行中的、同时有库的报警没取到 / 停住：计数旁边一个靛紫小字"· 1库中断"（第十二轮第 6 题 7；没有进行中的由 AlarmFeed 自己写）
+const liveNote = computed(() => {
+  if (!liveCount.value) return ''
+  const bad = H.dbs.value.filter((d) => d.al !== 'ok' && d.al !== 'loading')
+  if (!bad.length) return ''
+  const word = bad.every((d) => d.al === 'stale') ? '滞后' : bad.every((d) => d.al === 'down') ? '中断' : '异常'
+  return restricted() ? ` · 数据${word}` : ` · ${bad.length}库${word}`
+})
+// 近 24 小时曲线的副标题：有片区的报警没算进来时轻标（第 6 题 4）
+const trendSub = computed(() => {
+  const out = H.notIn('al')
+  if (!out.length || data.value?.kpi.alarmNow == null) return { text: '超限、断电、馈电异常', cls: '', title: '' }
+  const item = (x) => (x.empty ? `不含${x.short}` : `${x.short}${x.label}`)
+  // 一个片区写出来；两个以上标题放不下（会把"近 24 小时报警"挤成两行），写"N 片区不全"，悬停看
+  return { text: out.length === 1 ? item(out[0]) : `${out.length} 片区数据不全`, cls: 'data', title: out.map(item).join('\n') }
+})
 
 // ---- 报警浮框（第九轮评审，2026-12-10）：全页一个，从哪儿打开都是它 ----
 // 悬停打开：停一会儿才弹（右上大卡 300ms，"另有…"一行、标题计数 150ms，巡视卡 150～200ms），离开触发的地方和浮框 220ms 后关；
@@ -199,8 +230,8 @@ const holdUntil = ref(0) // 手动点了某个矿：停 30 秒
 const lockUntil = ref(0) // 报警时刻：巡视停在报警的矿上
 const hovering = computed(() => hoverMap.value || hoverCard.value || hoverRoster.value || !!pop.value)
 const paused = computed(() => hovering.value || userPaused.value)
-const focusIndex = computed(() => Math.max(0, props.data?.mines.findIndex((m) => m.code === focus.value) ?? 0))
-const focusMine = computed(() => props.data?.mines.find((m) => m.code === focus.value) || null)
+const focusIndex = computed(() => Math.max(0, data.value?.mines.findIndex((m) => m.code === focus.value) ?? 0))
+const focusMine = computed(() => data.value?.mines.find((m) => m.code === focus.value) || null)
 
 // 截图用：?focus=矿名或编码 指定先看哪个矿；?still=1 不自动轮换；?popover=all 一打开就钉住全集团的报警浮框，?popover=矿名 钉住这个矿的（从巡视卡打开的位置）
 const STILL = Q.has('still')
@@ -219,6 +250,7 @@ function schedule() {
   clearTimeout(timer)
   cycle.value++
   if (STILL || paused.value || !focusMine.value || intro.phase === 'wait') return // 入场前不计时，巡视卡滑进来时才开始（见下面入场动画）
+  if (data.value.mines.length <= 1) return // 只看一个矿的账号：不巡视（第十二轮 #24）
   const now = Date.now()
   wait.value = Math.max(focusMine.value.status === 'alarm' ? PATROL_MS.alarm : PATROL_MS.other, holdUntil.value - now, lockUntil.value - now)
   timer = setTimeout(next, wait.value)
@@ -253,7 +285,6 @@ const BANNER_S = 8 // 横幅停几秒（地图聚焦、3D 镜头推近都停到�
 const FX_KEEP_MS = 10000 // 各处一次性的动画最长 8 秒，放完再清掉
 const fx = ref(null) // 这一次的效果：{ key, id, code, light }
 let fxTimer
-const data = computed(() => props.data)
 // 用户正在操作：鼠标停在地图、名册、巡视卡上，点了"暂停巡视"，或刚点过某个矿（30 秒内）——这时不抢巡视和镜头
 const operating = () => paused.value || Date.now() < holdUntil.value
 const am = useAlarmMoment(data, {
@@ -313,6 +344,30 @@ const cam = computed(() => {
 .is-3d .curtain.r { width: 520px; background: linear-gradient(270deg, rgba(3, 9, 22, 0.94) 0%, rgba(3, 9, 22, 0.9) 75%, rgba(3, 9, 22, 0) 100%); }
 
 .tip-layer { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.dqn { color: var(--data-light); }
+/* 和后端连不上（第十二轮第 5 题）：KPI 副行下面、地图北边的空档（和报警横幅同一条走廊），靛紫虚线细条；连上就没了 */
+.link-down {
+  position: absolute;
+  left: 50%;
+  top: 194px;
+  transform: translateX(-50%);
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding: 0 18px 0 14px;
+  font-size: 15px;
+  letter-spacing: 1px;
+  color: var(--data-light);
+  white-space: nowrap;
+  background: rgba(18, 22, 52, 0.92);
+  border: 1px dashed rgba(149, 158, 255, 0.65);
+  border-left: 3px solid var(--data);
+  pointer-events: none;
+}
+.link-down i { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--data); animation: dpulse 1.6s ease-in-out infinite; }
+@keyframes dpulse { 50% { box-shadow: 0 0 0 4px rgba(149, 158, 255, 0.18); opacity: 0.6; } }
 /* 报警浮框层（第九轮评审）：两翼、KPI、传感器板块是 3，顶栏 4，报警时刻 6 */
 .pop-layer { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
 .apop-enter-active, .apop-leave-active { transition: opacity 0.15s ease-out; }

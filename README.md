@@ -11,7 +11,7 @@
   - `src/layouts/LayoutA.vue` + `src/components/a/`：首页方案甲（全屏地图 + 两侧轻浮层，2026-12-07 选定）。`src/components/` 下只剩 `CountUp.vue`（数字滚动，方案甲也用）；12-07 的第一版旧布局（`?layout=old`）12-10 删了（3D 版 `?v=3d` 留着）
   - `src/components/a/baseMap.js`：地图底图自己在画布上画（地形晕渲、省份、厚度、发光边、有矿省份边界流光），`MapStage.vue` 里的 ECharts 只画点、线、标签，geo 是透明的、只当坐标系。经纬度→像素用 ECharts 的 `convertToPixel` 取两点算出（线性），两边严格对齐
   - `public/geo/`：`china.json` 省级地图，`relief-china.jpg` 地形晕渲（Natural Earth，公有领域），出处和裁剪范围见同目录 `README.md`
-  - `src/api/index.js` 取数入口，`VITE_USE_MOCK=false` 时改走后端
+  - `src/api/index.js` 取数入口：`?mock=1` 用演示数据、`?mock=0` 用真接口；都没写时有后端就用真接口，本机只开 vite 时用演示数据（A6 改成运行时开关）
   - `src/config/fonts.js` 字体统一入口：标题用阿里妈妈数黑体（`var(--title)`），数字用 Barlow Condensed（`var(--num)`，ECharts 里用 `NUM_FONT`）。页面挂载前先等字体加载好（最多 3 秒），免得图表用回退字体画出来
   - `src/assets/fonts/alimama-shuheiti/` 数黑体官方 woff2 原文件和法律声明。**不要裁字、不要转格式**：法律声明不许"转换、拆分"。打包时法律声明会复制一份到 `dist/fonts/`
 - `server/` 后端（2026-12-09 起，第二阶段 A）：Spring Boot 4.2 + Java 17 + Maven，打成一个 jar，页面（`web/dist`）也打进去由它提供，端口 18080。以后在 128.4 上用 WinSW 装成服务 `aqjk-api`
@@ -59,6 +59,10 @@ npm run dev        # 打开 http://localhost:5180
                    # 默认是方案甲（2026-12-07 选定）；?v=3d 是 3D 版（已封版）
                    # 截图用：再加 &still=1（数字不滚动、不自动巡视、边界流光停在固定位置）、&focus=新安（巡视卡先看哪个矿）、
                    #   &tip=新安（地图悬停提示一直弹着这个矿）、&popover=all（一打开就钉住全集团报警浮框）/ &popover=郭家河（钉住这个矿的，开在巡视卡旁）
+                   # 演示数据还是真接口（A6）：?mock=1 演示数据、?mock=0 真接口；都没写时后端开着用真接口，只开 vite 用演示数据
+                   # 看数据滞后 / 中断（A5，只在演示数据里）：&health=xj:down,sg:stale:180,tg:alarms（down 没载入过、loading 刚开机、
+                   #   stale:秒 停在几秒前、alarms 只有报警没载入、alarms:秒 报警停住、stats 曲线没载入；判定规则见 docs/首页接口字段.md）；
+                   #   &linkdown=5 开页 5 秒后假装和后端断了（连续失败 2 次才出靛紫细条）。矿名在参数里不认时用矿编码（&states=620823009201:offline）
                    # 笔记本调试嫌烫：加 ?lite=1 低功耗模式（3D 1 倍像素、无辉光、30 帧；2D 地图不扩散不走光点），大屏上别加
                    # 登录：本机后端（18080）开着时，页面先问 /api/auth/me，没登录就是登录页、一律真提交；
                    #   后端没开时照旧直接进首页（演示数据），加 ?login 看登录页样子：随便输就进首页；?login=err 输错（之后每次都算错，再错 4 次锁定）、

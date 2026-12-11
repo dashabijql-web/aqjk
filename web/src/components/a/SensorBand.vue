@@ -11,17 +11,19 @@
     <div class="cells">
       <div v-for="k in kinds" :key="k.key" class="cell" :class="{ warn: k.online < k.total }" @mouseenter="hover = k.key" @mouseleave="hover = null">
         <div class="lb">{{ k.name }}</div>
-        <div class="v"><b class="num">{{ k.online }}</b><i>/{{ k.total }}</i></div>
+        <div class="v"><b class="num">{{ k.online ?? '—' }}</b><i>/{{ k.total ?? '—' }}</i></div>
+        <!-- 片区：没取到（库断）写靛紫"—"、不变橙；没有这类测点写灰"—"；停住的旧数压暗（A5） -->
         <div class="rg">
-          <span v-for="r in k.regions" :key="r.key" :class="{ warn: r.online < r.total, zero: !r.total }">{{ r.name }}<b class="num">{{ r.total ? r.online : '—' }}</b></span>
+          <span v-for="r in k.regions" :key="r.key" :class="{ warn: r.total != null && r.online < r.total && !frozenRegion(r.key), zero: r.total === 0, na: r.total == null, dim: frozenRegion(r.key) }">{{ r.name }}<b class="num">{{ r.total ? r.online : '—' }}</b></span>
         </div>
         <div v-if="hover === k.key" class="pop">
           <div class="ph">{{ k.name }} · 各矿在线 / 总数</div>
           <template v-for="g in groups(k)" :key="g.key">
             <div class="pg"><span>{{ g.name }}</span><span v-if="g.total" class="num" :class="{ warn: g.online < g.total }">{{ g.online }}<i>/{{ g.total }}</i></span></div>
-            <div v-for="m in g.mines" :key="m.code" class="pr" :class="{ warn: m.total && m.online < m.total, zero: !m.total }">
-              <span>{{ m.name }}<em v-if="m.offline">（离线）</em></span>
-              <span v-if="m.total" class="num">{{ m.online }}<i>/{{ m.total }}</i></span>
+            <div v-for="m in g.mines" :key="m.code" class="pr" :class="{ warn: m.total && m.online < m.total, zero: m.total === 0, unk: m.total == null }">
+              <span>{{ m.name }}<em v-if="m.offline">（离线）</em><em v-else-if="tag(m.code)" class="dq">（{{ tag(m.code) }}）</em></span>
+              <span v-if="m.total == null" class="na dq">未载入</span>
+              <span v-else-if="m.total" class="num">{{ m.online }}<i>/{{ m.total }}</i></span>
               <span v-else class="na">未接入</span>
             </div>
           </template>
@@ -36,14 +38,25 @@ import { ref } from 'vue'
 import { REGIONS } from '../../config/mines'
 import { LITE } from '../../config/lite'
 
-const props = defineProps({ kinds: { type: Array, required: true } })
-const RULE = '有效测点里近 30 分钟有数据的算在线（接真实数据后再排除断线、故障的）。局扇、主扇、设备开停数的是开停传感器个数，不是风机台数'
+const props = defineProps({
+  kinds: { type: Array, required: true },
+  mines: { type: Array, default: () => [] }, // 带 dq 的矿（A5：标哪些矿的数据滞后 / 中断）
+})
+const RULE = '有效测点里近 30 分钟有数据、状态不是故障类的算在线。局扇、主扇、设备开停数的是开停传感器个数，不是风机台数。"未载入"是数据库连不上、没取到；"未接入"是这个矿没有这类测点'
+const dqOf = (code) => props.mines.find((m) => m.code === code)?.dq || null
+// 悬停明细里矿名后面：（滞后）（中断）（载入中），和（离线）分开
+const tag = (code) => {
+  const dq = dqOf(code)
+  return !dq ? '' : dq.state === 'loading' ? '载入中' : dq.state === 'stale' ? '滞后' : '中断'
+}
+const frozenRegion = (key) => props.mines.some((m) => m.region === key && m.dq && !m.dq.empty && m.dq.state !== 'loading')
 // ?skind=ch4 让某一格一打开就弹着（截图用）
 const hover = ref(new URLSearchParams(location.search).get('skind'))
+// 只看部分矿的账号：没有矿的片区不画（第十二轮 #24）
 const groups = (k) => Object.entries(REGIONS).map(([key, r]) => {
   const sub = k.regions.find((x) => x.key === key) || { online: 0, total: 0 }
   return { key, name: r.name, online: sub.online, total: sub.total, mines: k.mines.filter((m) => m.region === key) }
-})
+}).filter((g) => g.mines.length)
 </script>
 
 <style scoped>
@@ -101,4 +114,9 @@ const groups = (k) => Object.entries(REGIONS).map(([key, r]) => {
 .pr.warn .num { color: #ffb066; }
 .pr.zero { color: #56718f; }
 .pr .na { font-size: 13px; color: #56718f; }
+/* 数据新鲜度（A5） */
+.rg .na b { color: #8f96c8; }
+.rg .dim b { opacity: 0.6; }
+.pr.unk { color: #aab0d8; }
+.pr .dq, .pr em.dq { color: var(--data-light); }
 </style>

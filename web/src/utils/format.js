@@ -4,7 +4,9 @@ export function parseTime(s) {
 
 // 多久以前：8秒前 / 3分钟前 / 2小时前 / 90天前
 export function ago(s, now = Date.now()) {
-  const sec = Math.max(0, Math.round((now - parseTime(s)) / 1000))
+  const t = parseTime(s)
+  if (!Number.isFinite(t) || !Number.isFinite(now)) return '—' // 没有时间（没取到，A6）：不写"NaN天前"
+  const sec = Math.max(0, Math.round((now - t) / 1000))
   if (sec < 60) return `${sec}秒前`
   if (sec < 3600) return `${Math.floor(sec / 60)}分钟前`
   if (sec < 86400) return `${Math.floor(sec / 3600)}小时前`

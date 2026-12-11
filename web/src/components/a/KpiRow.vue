@@ -1,40 +1,54 @@
 <template>
-  <!-- 每项 = 细圆环线性图标 + 左对齐的大字（「深空顶光」，2026-12-07 用户选定） -->
+  <!-- 每项 = 细圆环线性图标 + 左对齐的大字（「深空顶光」，2026-12-07 用户选定）。
+       没取到的数显示"—"（A6）；有库的数没算进来或停住了，在副行用靛紫写哪个片区（A5，第十二轮第 6 题 2：别让人把库断看成矿离线、0 报警） -->
   <div class="kpis">
-    <!-- 有矿离线：数字和图标变故障橙，和片区概况"在线"一列一样（第三轮评审第四部分） -->
-    <div class="k" :class="{ off: kpi.minesOnline < kpi.minesTotal }">
+    <!-- 真有矿离线：数字和图标变故障橙，和片区概况"在线"一列一样（第三轮评审第四部分）；只是库断了看不到（没有离线的）：靛紫 -->
+    <div class="k" :class="{ off: offline, data: !offline && rtOut.length }">
       <svg class="ico" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" class="ring" /><g transform="translate(4 4)"><path d="M7 20 L12 6 L17 20 M9.2 14 H14.8 M12 6 V20" /><circle cx="12" cy="5" r="1.8" /></g></svg>
       <div class="body">
         <div class="label">在线矿井</div>
         <div class="v"><CountUp :value="kpi.minesOnline" :delay="roll(0)" /><span class="of num">/ {{ kpi.minesTotal }}</span><small>座</small></div>
-        <div class="sub">{{ regionText }}</div>
+        <div class="sub">
+          <template v-for="(r, i) in regionParts" :key="r.key"><template v-if="i"> · </template><span :class="{ dq: r.dq }" :title="r.title">{{ r.text }}</span></template>
+        </div>
       </div>
     </div>
-    <div class="k">
+    <div class="k" :class="{ data: kpi.sensors == null }">
       <svg class="ico" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" class="ring" /><g transform="translate(4 4)"><circle cx="12" cy="16" r="1.4" /><path d="M8.6 12.6 a4.8 4.8 0 0 1 6.8 0 M5.8 9.8 a8.8 8.8 0 0 1 12.4 0" /></g></svg>
       <div class="body">
         <div class="label">测点在线率</div>
         <div class="v"><CountUp :value="onlineRate" :digits="1" :delay="roll(1)" /><small>%</small></div>
-        <div class="sub"><span class="num">{{ fmt(kpi.sensorsOnline) }} / {{ fmt(kpi.sensors) }}</span> 个测点有数据</div>
+        <div class="sub">
+          <template v-if="kpi.sensors == null"><span class="dq">暂无数据</span></template>
+          <!-- 有片区没取到：去掉"个测点有数据"几个字，给"不含××"让位（副行宽度有限，第十二轮第 6 题 2） -->
+          <template v-else-if="rtEmpty"><span class="num">{{ fmt(kpi.sensorsOnline) }} / {{ fmt(kpi.sensors) }}</span><span class="dq"> · 不含{{ rtEmpty }}</span></template>
+          <template v-else><span class="num">{{ fmt(kpi.sensorsOnline) }} / {{ fmt(kpi.sensors) }}</span> 个测点有数据</template>
+        </div>
       </div>
     </div>
-    <!-- 第九轮评审：有进行中的就能点——点整块列出全部进行中的报警和故障，点"另有故障 N 条"直接看故障 -->
-    <div class="k" :class="{ hot: kpi.alarmNow > 0, link: live }" :data-pop-trigger="live ? '' : null" :title="live ? '点击列出全部进行中的报警和故障' : null" @click="live && $emit('open-alarms', 'all')">
+    <!-- 第九轮评审：有进行中的就能点——点整块列出全部进行中的报警和故障，点"另有故障 N 条"直接看故障。
+         已知的矿有报警照常标红（不因为别的库断了压掉红色） -->
+    <div class="k" :class="{ hot: kpi.alarmNow > 0, link: live, data: kpi.alarmNow == null }" :data-pop-trigger="live ? '' : null" :title="live ? '点击列出全部进行中的报警和故障' : null" @click="live && $emit('open-alarms', 'all')">
       <svg class="ico" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" class="ring" /><g transform="translate(4 4)"><path d="M12 5 L19.5 18.5 H4.5 Z M12 10 V13.6 M12 15.6 V16" /></g></svg>
       <div class="body">
         <div class="label">当前报警</div>
         <div class="v"><CountUp :value="kpi.alarmNow" :delay="roll(2)" /><small>条</small></div>
-        <div class="sub" :class="{ link: kpi.faultNow > 0 }" @click.stop="kpi.faultNow > 0 ? $emit('open-alarms', 'fault') : live && $emit('open-alarms', 'all')">另有故障 <span class="num">{{ kpi.faultNow }}</span> 条进行中</div>
+        <div v-if="kpi.alarmNow == null" class="sub"><span class="dq">报警数据{{ alLoading ? '载入中' : '连接中断' }}</span></div>
+        <div v-else-if="alOut.length" class="sub" :class="{ link: kpi.faultNow > 0 }" @click.stop="kpi.faultNow > 0 ? $emit('open-alarms', 'fault') : live && $emit('open-alarms', 'all')">故障 <span class="num">{{ kpi.faultNow ?? '—' }}</span> 条<span class="dq" :title="alOutTitle"> · {{ alOutText }}</span></div>
+        <div v-else class="sub" :class="{ link: kpi.faultNow > 0 }" @click.stop="kpi.faultNow > 0 ? $emit('open-alarms', 'fault') : live && $emit('open-alarms', 'all')">另有故障 <span class="num">{{ kpi.faultNow }}</span> 条进行中</div>
       </div>
     </div>
-    <div class="k">
+    <div class="k" :class="{ data: kpi.alarmToday == null }">
       <svg class="ico" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" class="ring" /><g transform="translate(4 4)"><circle cx="12" cy="12" r="7" /><path d="M12 8 V12 L14.8 13.8" /></g></svg>
       <div class="body">
         <div class="label">今日报警</div>
         <div class="v"><CountUp :value="kpi.alarmToday" :delay="roll(3)" /><small>次</small></div>
-        <div class="sub">
-          <template v-if="diff != null">较昨日同时 <span class="num">{{ diff > 0 ? '↑' : diff < 0 ? '↓' : '' }}{{ Math.abs(diff) }}%</span> · </template>
-          故障 <span class="num">{{ kpi.faultToday }}</span> 次
+        <div v-if="kpi.alarmToday == null" class="sub"><span class="dq">报警数据{{ alLoading ? '载入中' : '连接中断' }}</span></div>
+        <div v-else class="sub">
+          <!-- 有片区的报警没取到：较昨日的百分比不准，不写，写"不含××" -->
+          <template v-if="alEmpty.length"><span class="dq">不含{{ alEmpty }}</span> · </template>
+          <template v-else-if="diff != null">较昨日同时 <span class="num">{{ diff > 0 ? '↑' : diff < 0 ? '↓' : '' }}{{ Math.abs(diff) }}%</span> · </template>
+          故障 <span class="num">{{ kpi.faultToday ?? '—' }}</span> 次
         </div>
       </div>
     </div>
@@ -45,19 +59,42 @@
 import { computed } from 'vue'
 import CountUp from '../CountUp.vue'
 import { T } from '../../composables/useIntro'
+import { REGIONS } from '../../config/mines'
 
-const props = defineProps({ kpi: { type: Object, required: true }, regions: { type: Array, default: () => [] } })
+const props = defineProps({
+  kpi: { type: Object, required: true },
+  regions: { type: Array, default: () => [] },
+  mines: { type: Array, default: () => [] },
+  rtOut: { type: Array, default: () => [] }, // 实时没算进来 / 停住的片区（useDataHealth.notIn('rt')）
+  alOut: { type: Array, default: () => [] }, // 报警没算进来 / 停住的片区
+})
 defineEmits(['open-alarms'])
-const live = computed(() => props.kpi.alarmNow + props.kpi.faultNow > 0)
+const live = computed(() => (props.kpi.alarmNow ?? 0) + (props.kpi.faultNow ?? 0) > 0)
 // 入场（⑥）：第 i 项上浮出来后 0.1 秒开始滚（上浮的时间表在 LayoutA 的 CSS 里，同一个 T）
 const roll = (i) => T.kpi + i * T.kpiStep + 0.1
-const fmt = (n) => (n ?? 0).toLocaleString('en-US')
-const onlineRate = computed(() => (props.kpi.sensors ? (props.kpi.sensorsOnline / props.kpi.sensors) * 100 : 0))
-const regionText = computed(() => props.regions.map((r) => `${r.name.replace('片区', '').replace('矿井', '')} ${r.online}`).join(' · '))
+const fmt = (n) => (n == null ? '—' : n.toLocaleString('en-US'))
+const onlineRate = computed(() => (props.kpi.sensors ? (props.kpi.sensorsOnline / props.kpi.sensors) * 100 : props.kpi.sensors === 0 ? 0 : null))
+const offline = computed(() => props.mines.some((m) => m.status === 'offline'))
+// 副行各片区在线几座：没取到的写"新疆 —"，停住的写"新疆 5*"（悬停看停在几点），都用靛紫
+const regionParts = computed(() => props.regions.map((r) => {
+  const short = REGIONS[r.key]?.short || r.name.replace('片区', '').replace('矿井', '')
+  const dq = r.dq && r.dq.state !== 'loading' && r.dq.scope !== 'alarms' ? r.dq : null
+  if (r.online == null) return { key: r.key, text: `${short} —`, dq: true, title: r.dq?.state === 'loading' ? '数据载入中' : '这个片区的数据没取到（连接中断）' }
+  if (dq) return { key: r.key, text: `${short} ${r.online}*`, dq: true, title: dq.state === 'stale' ? `数据${dq.label}` : `数据停在 ${dq.stop}` }
+  return { key: r.key, text: `${short} ${r.online}`, dq: false, title: null }
+}))
+const names = (list) => list.map((x) => x.short).join('、')
+const rtEmpty = computed(() => names(props.rtOut.filter((x) => x.empty)))
+const alEmpty = computed(() => names(props.alOut.filter((x) => x.empty)))
+const alLoading = computed(() => props.alOut.length > 0 && props.alOut.every((x) => x.label === '载入中'))
+// 一个片区："新疆未知""新疆停 10:00""陕甘滞后 3 分"；两个以上放不下，写"N 片区不全"，悬停看各片区
+const outItem = (x) => (x.empty ? `${x.short}未知` : `${x.short}${x.label}`)
+const alOutText = computed(() => (props.alOut.length === 1 ? outItem(props.alOut[0]) : `${props.alOut.length} 片区不全`))
+const alOutTitle = computed(() => `这几个片区的报警数据没取到（未知）或停住了，当前报警里没算它们、或是停住那一刻的：\n${props.alOut.map(outItem).join('\n')}`)
 // 今日报警和昨天同一时刻比（报警口径相同：只算超限、断电、馈电异常）
 const diff = computed(() => {
   const y = props.kpi.alarmYesterday
-  if (!y) return null
+  if (!y || props.kpi.alarmToday == null) return null
   return Math.round(((props.kpi.alarmToday - y) / y) * 100)
 })
 </script>
@@ -111,4 +148,10 @@ const diff = computed(() => {
 .k.off .label { color: #ffcf9e; }
 .k.off .ico { stroke: #ffc47e; filter: drop-shadow(0 0 4px rgba(255, 154, 46, 0.65)); }
 .k.off .ico .ring { stroke: rgba(255, 154, 46, 0.5); }
+/* 数据没取到 / 只因库断看不到（A5）：靛紫；"—"压暗一点 */
+.k.data .v { color: var(--data-light); text-shadow: none; }
+.k.data .v .of { color: #8f96c8; }
+.k.data .ico { stroke: var(--data-light); filter: drop-shadow(0 0 4px rgba(149, 158, 255, 0.5)); }
+.k.data .ico .ring { stroke: rgba(149, 158, 255, 0.45); stroke-dasharray: 3 3; }
+.sub .dq { color: var(--data-light); }
 </style>

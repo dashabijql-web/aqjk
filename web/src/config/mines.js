@@ -36,4 +36,4 @@ export const MINES = [
 ]
 
 // 超过这么久没收到数据，算离线（秒）
-export const OFFLINE_SECONDS = 300
+export const OFFLINE_SECONDS = 600 // 和后端 aqjk.rules.mine-offline-minutes 一样（10 分钟）

@@ -1,9 +1,17 @@
-// 页面只从这里拿数据。现在用演示数据；后端写好后，启动时加 VITE_USE_MOCK=false 就切到真接口。
-// 这个文件和演示数据只在登录后才加载（打包在 assets/app/ 里，后端要登录才给）
-import { getMockScreen } from '../mock/screen'
+// 页面只从这里拿首页数据（这个文件和演示数据只在登录后才加载：打包在 assets/app/ 里，后端要登录才给）。
+// 用真接口还是演示数据，打开页面时定（A6，12-11 从打包时的 VITE_USE_MOCK 改成运行时开关）：
+//   ?mock=1 演示数据（演示、截图、?fire= 用）；?mock=0 真接口；都没写时，有后端就用真接口，本机只开了 vite（没有后端）用演示数据
 import { Offline } from './auth'
 
-export const USE_MOCK = import.meta.env.VITE_USE_MOCK !== 'false'
+const Q = new URLSearchParams(location.search)
+
+/** 这次用不用演示数据。hasBackend：开页时问到了后端（App.vue 的 authOn） */
+export function useMock(hasBackend) {
+  const q = Q.get('mock')
+  if (q === '1') return true
+  if (q === '0') return false
+  return !hasBackend
+}
 
 /** 会话没了（401）：code 是原因码，页面据此回登录页 */
 export class AuthLost extends Error {
@@ -13,8 +21,16 @@ export class AuthLost extends Error {
   }
 }
 
-export async function fetchScreen() {
-  if (USE_MOCK) return getMockScreen()
+// 截图用：?linkdown=20 演示数据开页 20 秒后假装和后端断了（看"和平台服务的连接中断"那条提示）
+const LINKDOWN_AT = Q.has('linkdown') ? Date.now() + Number(Q.get('linkdown') || 0) * 1000 : Infinity
+
+let mockMod = null
+export async function fetchScreen(mock) {
+  if (mock) {
+    if (Date.now() >= LINKDOWN_AT) throw new Offline('演示：连接中断')
+    mockMod = mockMod || (await import('../mock/screen'))
+    return mockMod.getMockScreen()
+  }
   // 断网、服务在重启（5xx）都当"连接中断"（页面提示，10 秒后接着试，不退出登录）
   let res
   try {
@@ -34,4 +50,11 @@ export async function fetchScreen() {
   }
   if (!res.ok) throw new Error(`接口返回 ${res.status}`)
   return res.json()
+}
+
+/** 演示数据 ?fire= 的几个时刻（秒）：到点多取一次数。真接口时是空的 */
+export async function mockFireAt(mock) {
+  if (!mock) return []
+  mockMod = mockMod || (await import('../mock/screen'))
+  return mockMod.MOCK_FIRE_AT
 }

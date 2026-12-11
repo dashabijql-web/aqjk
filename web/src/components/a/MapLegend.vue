@@ -2,13 +2,16 @@
   <!-- 地图图例（2D、3D 两版共用） -->
   <div class="legend">
     <span v-for="s in legend" :key="s.key"><i :style="{ background: s.color }" />{{ s.name }}</span>
+    <!-- 有库的数据滞后 / 中断时才多一项（A5，第十二轮第 6 题 9），全恢复了收起 -->
+    <span v-if="dataBad"><i class="dq" />数据滞后 / 中断</span>
     <span><i class="hq" />集团调度中心</span>
   </div>
 </template>
 
 <script setup>
 import { STATUS } from '../../config/dict'
-const legend = Object.entries(STATUS).map(([key, v]) => ({ key, ...v }))
+defineProps({ dataBad: Boolean })
+const legend = Object.entries(STATUS).filter(([key]) => key !== 'unknown').map(([key, v]) => ({ key, ...v }))
 </script>
 
 <style scoped>
@@ -27,5 +30,6 @@ const legend = Object.entries(STATUS).map(([key, v]) => ({ key, ...v }))
 }
 .legend span { display: flex; align-items: center; gap: 7px; }
 .legend i { width: 8px; height: 8px; border-radius: 50%; }
+.legend i.dq { box-sizing: border-box; background: transparent; border: 1.5px dashed var(--data); }
 .legend i.hq { width: 8px; height: 8px; border-radius: 0; background: #fff; transform: rotate(45deg); }
 </style>

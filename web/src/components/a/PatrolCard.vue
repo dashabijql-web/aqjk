@@ -1,13 +1,13 @@
 <template>
-  <div class="card" v-if="mine" :class="mine.status">
+  <div class="card" v-if="mine" :class="[mine.status, { dim: frozen }]">
     <div class="hd">
       <div class="name">{{ mine.name }}<span class="full">{{ mine.fullName }}</span></div>
-      <span class="st">{{ stText }}</span>
+      <span class="st">{{ stText }}<em v-if="frozen" class="dqt">{{ dq.label }}</em></span>
     </div>
     <div class="grid">
       <div>
         <div class="k">测点有数据</div>
-        <div class="v num">{{ mine.sensorsOnline }}<small>/ {{ mine.sensors }}</small></div>
+        <div class="v num"><template v-if="mine.sensors == null">—</template><template v-else>{{ mine.sensorsOnline }}<small>/ {{ mine.sensors }}</small></template></div>
       </div>
       <!-- 有进行中的：这一格能悬停 200ms / 点击打开这个矿的报警浮框（第九轮评审） -->
       <div v-if="live.length" class="cell hot" data-pop-trigger title="悬停或点击：列出这个矿全部进行中的报警和故障"
@@ -17,16 +17,16 @@
       </div>
       <div v-else>
         <div class="k">进行中</div>
-        <div class="v num two"><span :class="{ red: mine.alarmNow }"><small>报警</small>{{ mine.alarmNow }}</span><span :class="{ org: mine.faultNow }"><small>故障</small>{{ mine.faultNow }}</span></div>
+        <div class="v num two"><span :class="{ red: mine.alarmNow }"><small>报警</small>{{ mine.alarmNow ?? '—' }}</span><span :class="{ org: mine.faultNow }"><small>故障</small>{{ mine.faultNow ?? '—' }}</span></div>
       </div>
       <div>
         <div class="k">甲烷最高</div>
-        <div class="v num" :class="{ over: over(mine.ch4At) }">{{ mine.ch4At ? mine.ch4At.value.toFixed(2) : '—' }}<small>%</small></div>
+        <div class="v num" :class="{ over: over(mine.ch4At) }">{{ mine.ch4At ? mine.ch4At.value.toFixed(2) : '—' }}<small v-if="mine.ch4At">%</small></div>
         <div class="w" :title="where(mine.ch4At, '%')">{{ where(mine.ch4At, '%') }}</div>
       </div>
       <div>
         <div class="k">CO 最高</div>
-        <div class="v num" :class="{ over: over(mine.coAt) }">{{ mine.coAt ? mine.coAt.value : '—' }}<small>ppm</small></div>
+        <div class="v num" :class="{ over: over(mine.coAt) }">{{ mine.coAt ? mine.coAt.value : '—' }}<small v-if="mine.coAt">ppm</small></div>
         <div class="w" :title="where(mine.coAt, 'ppm')">{{ where(mine.coAt, 'ppm') }}</div>
       </div>
     </div>
@@ -39,27 +39,44 @@
       <span class="sa" :title="live[0].address">{{ live[0].address }}</span>
       <span class="sg">{{ live.length > 1 ? `全部 ${live.length} 条 ›` : '明细 ›' }}</span>
     </div>
+    <!-- 离线前还有没恢复的甲烷 / CO 报警（第十一轮 #10、第十二轮第 6 题 5）：红边提示，悬停看位置 -->
+    <div v-else-if="mine.status === 'offline' && before.length" class="sum hot before" :title="before.map((a) => `${what(a)} ${valueText(a)} · ${a.address}`).join('\n')">
+      <span class="sw">离线前未恢复：</span><span class="sw">{{ what(before[0]) }}</span>
+      <b v-if="typeof before[0].value === 'number'" class="sv num">{{ valueText(before[0]) }}</b>
+      <span class="sa">{{ before[0].address }}</span>
+      <span v-if="before.length > 1" class="sg">共 {{ before.length }} 条</span>
+    </div>
+    <div v-else-if="mine.status === 'unknown'" class="sum data">
+      <template v-if="dq && dq.state === 'loading'">数据载入中…</template>
+      <template v-else-if="mine.lastTime != null">报警数据没取到 · 有没有报警暂时不知道</template>
+      <template v-else>数据库连接中断 · 暂时取不到实时数据和报警</template>
+    </div>
+    <div v-else-if="frozen && mine.status !== 'offline'" class="sum data">数据停在 {{ dq.stop }}（{{ dq.label }}）<template v-if="mine.alarmToday != null"> · 今日报警 <b class="num">{{ mine.alarmToday }}</b> 次</template></div>
     <div v-else class="sum" :class="{ off: mine.status === 'offline' }">
       <template v-if="mine.status === 'offline'">矿井离线 · 进行中的报警暂不统计</template>
-      <template v-else>当前无进行中报警 · 今日报警 <b class="num">{{ mine.alarmToday }}</b> 次</template>
+      <template v-else>当前无进行中报警 · 今日报警 <b class="num">{{ mine.alarmToday ?? '—' }}</b> 次</template>
     </div>
     <div class="spark">
-      <div class="k sk"><span title="每小时的最高值">近 24 小时{{ curve.name }}最高</span><span v-if="curve.peak" class="pk">峰值 <b :class="{ over: curve.peak.over }">{{ curve.peak.text }}</b> {{ curve.unit }}<template v-if="curve.peak.hour"> · {{ curve.peak.hour }}时</template></span></div>
+      <div class="k sk"><span title="每小时的最高值">近 24 小时{{ curve.name }}最高</span>
+        <!-- 统计没载入 / 停了（只影响这条曲线，第十二轮第 4 题）：峰值那里写一句 -->
+        <span v-if="statsNote" class="pk" :class="{ dqs: statsNote.data }">{{ statsNote.text }}</span>
+        <span v-else-if="curve.peak" class="pk">峰值 <b :class="{ over: curve.peak.over }">{{ curve.peak.text }}</b> {{ curve.unit }}<template v-if="curve.peak.hour"> · {{ curve.peak.hour }}时</template></span></div>
       <div ref="el" class="chart" />
     </div>
     <div class="ft">
-      <span>最后上传 {{ ago(mine.lastTime, now) }}</span>
-      <span>{{ paused ? '巡视已暂停' : `自动巡视 ${index + 1}/${total}` }}</span>
+      <span v-if="frozen" class="dqs">库停于 {{ dq.stop }}（{{ dq.label }}）</span>
+      <span v-else>最后上传 {{ ago(mine.lastTime, dbNow) }}</span>
+      <span v-if="total > 1">{{ paused ? '巡视已暂停' : `自动巡视 ${index + 1}/${total}` }}</span>
     </div>
-    <!-- 进度条：走满就换下一个矿（每次重新计时 cycle 加一，进度条从头走） -->
-    <div class="bar"><i :key="cycle" :class="{ run: !paused }" :style="{ animationDuration: period + 'ms' }" /></div>
+    <!-- 进度条：走满就换下一个矿（每次重新计时 cycle 加一，进度条从头走）；只看一个矿时不巡视，不画 -->
+    <div v-if="total > 1" class="bar"><i :key="cycle" :class="{ run: !paused }" :style="{ animationDuration: period + 'ms' }" /></div>
   </div>
 </template>
 
 <script setup>
 import { ref, computed } from 'vue'
 import { useChart, tooltipStyle } from '../../utils/echarts'
-import { useNow } from '../../composables/useNow'
+import { useNow, clockSkew } from '../../composables/useNow'
 import { ago, parseTime } from '../../utils/format'
 import { what, valueText, liveOf, isFaultLevel } from '../../utils/alarmText'
 import { T, onIntroAt } from '../../composables/useIntro'
@@ -74,6 +91,7 @@ const props = defineProps({
   period: { type: Number, default: 12000 }, // 这个矿停多久（毫秒）：报警矿 20 秒、其余 12 秒、手动点选后 30 秒
   cycle: { type: Number, default: 0 },
   updateTime: { type: String, default: '' }, // 数据更新时间：曲线最后一个点是这一刻所在的整点（不用浏览器自己的钟，跨整点时差 1 分钟会错 1 小时）
+  db: { type: Object, default: null }, // 这个矿所在库的状态（useDataHealth 的 dbHealth）：曲线载入了没有
 })
 defineEmits(['pop-hover', 'pop-pin', 'pop-leave'])
 const el = ref(null)
@@ -82,11 +100,29 @@ const now = useNow()
 const live = computed(() => (props.mine ? liveOf(props.alarms, props.mines, props.mine.code) : []))
 const hasAlarm = computed(() => live.value.some((a) => !isFaultLevel(a)))
 
-const stText = computed(() => ({ alarm: '报警', fault: '故障', offline: '离线', normal: '正常' })[props.mine?.status] || '')
+const dq = computed(() => props.mine?.dq || null)
+// 有旧数但库滞后 / 中断了（A5）：数照显示、压暗，标"滞后 3 分""停 10:00"
+const frozen = computed(() => !!dq.value && !dq.value.empty && dq.value.state !== 'loading')
+const stText = computed(() => {
+  const m = props.mine
+  if (m?.status === 'unknown') return dq.value?.state === 'loading' ? '载入中' : m.lastTime != null ? '报警数据中断' : '连接中断'
+  return ({ alarm: '报警', fault: '故障', offline: '离线', normal: '正常' })[m?.status] || ''
+})
+const before = computed(() => props.mine?.gasBeforeOffline || [])
+// "最后上传 X 前" = 这个库的此刻 − 最后上传（同一个库的钟，第十二轮 #6；dbOffset 见 useDataHealth）
+const dbNow = computed(() => now.value + clockSkew.value - (props.mine?.dbOffset || 0))
+// 曲线（统计）没载入 / 停了：只在曲线标题那里写
+const statsNote = computed(() => {
+  const st = props.db?.stats
+  if (!st || st === 'ok') return null
+  if (st === 'loading') return { text: '曲线载入中…', data: false }
+  if (st === 'none') return { text: '曲线未载入', data: true }
+  return { text: `曲线${props.db.statsText}`, data: true }
+})
 // 读数是 0 时不写位置（全矿都是 0，说不上哪个最高）
 // 超过这个测点自己的报警值才变红
 const over = (g) => g && g.alarm > 0 && g.value >= g.alarm // 报警值是 0 或空的不判（库里个别测点 ALARM_MAX 填 0）
-const where = (g, unit) => (!g || !g.value || !g.address ? '' : `${g.address} · 报警值 ${g.alarm}${unit}`)
+const where = (g, unit) => (!g || !g.value || !g.address ? '' : g.alarm > 0 ? `${g.address} · 报警值 ${g.alarm}${unit}` : g.address)
 
 // 小曲线画甲烷还是 CO：此刻 CO 有读数、或近 24 小时有过 CO 超限，就画 CO（真实情况甲烷平时很低、
 // 新安和百贯沟的 CO 几乎每天超限，这时 CO 曲线更有用）；否则画甲烷
@@ -157,9 +193,13 @@ const { replay } = useChart(el, () => {
         lineStyle: { color: 'rgba(255, 77, 100, 0.55)', type: [3, 3], width: 1 },
         data: alarm ? [{ yAxis: alarm }] : [],
       },
+    }, {
+      // 前后都是 null 的孤立点（刚恢复只有一个小时有数）连不成线、会看不见：单独画一个小点（第十二轮 #25）
+      type: 'scatter', symbolSize: 4, silent: true, itemStyle: { color: CYAN },
+      data: d.map((v, i) => (v != null && d[i - 1] == null && d[i + 1] == null ? v : null)),
     }],
   }
-}, () => props.mine?.code + curve.value.data.join() + curve.value.alarm)
+}, () => props.mine?.code + curve.value.co + curve.value.data.join() + curve.value.alarm)
 // 入场（⑥）：左翼第 3 块（巡视卡）滑进来时小曲线重画一遍
 onIntroAt(T.wing + 2 * T.wingStep, replay)
 </script>
@@ -175,6 +215,10 @@ onIntroAt(T.wing + 2 * T.wingStep, replay)
 .card.alarm { --st: #ff3d57; }
 .card.fault { --st: #ff9a2e; }
 .card.offline { --st: #5d6d86; }
+/* 不知道（A5）：靛紫虚线竖条 */
+.card.unknown { --st: #959eff; }
+.card.unknown::before { width: 0; border-left: 2px dashed var(--data); background: none; box-shadow: none; }
+.card.dim .grid, .card.dim .spark { opacity: 0.65; }
 .card::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--st); box-shadow: 0 0 8px var(--st); }
 .hd { display: flex; align-items: baseline; justify-content: space-between; }
 .name { font-family: var(--title); font-size: 22px; letter-spacing: 2px; color: #f4faff; }
@@ -183,6 +227,9 @@ onIntroAt(T.wing + 2 * T.wingStep, replay)
 .alarm .st { color: #ff6b7f; }
 .fault .st { color: #ffa24a; }
 .offline .st { color: #8a97ab; }
+.unknown .st { color: var(--data-light); }
+.st .dqt { margin-left: 6px; font-style: normal; font-size: 12px; color: var(--data-light); padding: 0 5px; border: 1px dashed var(--data-border); border-radius: 2px; }
+.dqs { color: var(--data-light); }
 .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px 16px; margin-top: 10px; }
 .k { font-size: 13px; color: #7f9cbd; }
 .v { margin-top: 1px; font-family: var(--num); font-size: 24px; font-weight: 600; color: #f4faff; white-space: nowrap; }
@@ -213,6 +260,8 @@ onIntroAt(T.wing + 2 * T.wingStep, replay)
 }
 .sum .num { font-family: var(--num); font-size: 15px; color: #b9d3ec; margin: 0 2px; }
 .sum.off { color: #aab6c8; border-left-color: rgba(120, 136, 160, 0.6); }
+.sum.data { color: var(--data-light); background: rgba(18, 22, 52, 0.7); border-left: 2px dashed var(--data); }
+.sum.before { cursor: default; }
 .sum.hot { cursor: pointer; color: #e8f3ff; background: rgba(255, 61, 87, 0.14); border-left-color: #ff3d57; transition: background 0.2s; }
 .sum.hot:hover { background: rgba(255, 61, 87, 0.24); }
 .sum.hot.fault { background: rgba(255, 154, 46, 0.14); border-left-color: #ff9a2e; }
@@ -228,6 +277,7 @@ onIntroAt(T.wing + 2 * T.wingStep, replay)
 .sk { display: flex; justify-content: space-between; white-space: nowrap; }
 .pk b { font-family: var(--num); font-size: 15px; font-weight: 600; color: #cfe6ff; }
 .pk b.over { color: #ff6b7f; }
+.pk.dqs { color: var(--data-light); }
 .ft { display: flex; justify-content: space-between; margin-top: 6px; font-size: 13px; color: #6f8aa8; }
 .bar { height: 2px; margin-top: 6px; background: rgba(120, 170, 230, 0.12); overflow: hidden; }
 .bar i { display: block; height: 100%; width: 100%; background: var(--st); transform-origin: left; transform: scaleX(0); }

@@ -6,8 +6,9 @@
       <!-- 第九轮评审：鼠标能移进来（朝点位那边有 24px 看不见的过渡区），点一下 = 切到这个矿，有进行中的再打开这个矿的报警浮框 -->
       <div v-if="mine && at" ref="box" class="tip" :class="[mine.status, { lite: LITE, up: place.up }]" :style="place.style" data-pop-trigger
         @mouseenter="$emit('enter')" @mouseleave="$emit('leave')" @click="$emit('pick', live.length > 0)">
-        <div class="r1"><span class="fn">{{ mine.fullName || mine.name }}</span><span class="st">{{ STATUS[mine.status].name }}</span></div>
-        <div class="r2">测点有数据 <b class="num">{{ mine.sensorsOnline }}</b><span class="num">/{{ mine.sensors }}</span>（{{ pct }}%）</div>
+        <div class="r1"><span class="fn">{{ mine.fullName || mine.name }}</span><span class="st">{{ stName }}</span></div>
+        <div v-if="mine.sensors == null" class="r2">测点有数据 <b class="num">—</b></div>
+        <div v-else class="r2">测点有数据 <b class="num">{{ mine.sensorsOnline }}</b><span class="num">/{{ mine.sensors }}</span>（{{ pct }}%）</div>
         <!-- 有进行中的报警、故障：直接列出前 3 条（排法和实时报警一样），多的写还有几条；没有就写今天的次数 -->
         <template v-if="live.length">
           <div v-for="a in live.slice(0, 3)" :key="a.id" class="r3 hot" :class="a.level">
@@ -18,8 +19,11 @@
           </div>
           <div v-if="live.length > 3" class="more">另有 {{ live.length - 3 }} 条进行中</div>
         </template>
-        <div v-else class="r3">今日报警 <b class="num">{{ mine.alarmToday }}</b> 次 · 故障 <b class="num">{{ mine.faultToday ?? 0 }}</b> 次</div>
-        <div class="r4"><span>最后上传 {{ ago(mine.lastTime, now) }}</span><span class="act" :class="{ hot: live.length, fault: live.length && live.every((a) => a.level === 'fault') }">{{ actText }}</span></div>
+        <!-- 离线前还有没恢复的甲烷 / CO 报警：优先提示（第十二轮第 6 题 10） -->
+        <div v-else-if="mine.status === 'offline' && before.length" class="r3 hot alarm"><span class="w">离线前未恢复：{{ what(before[0]) }}</span><b v-if="typeof before[0].value === 'number'" class="num v">{{ valueText(before[0]) }}</b><em>{{ before[0].address }}</em></div>
+        <div v-else-if="mine.status === 'unknown'" class="r3 dq">{{ mine.lastTime != null ? '报警数据没取到，有没有报警暂时不知道' : '数据库连接中断，暂时取不到这个矿的数据' }}</div>
+        <div v-else class="r3">今日报警 <b class="num">{{ mine.alarmToday ?? '—' }}</b> 次 · 故障 <b class="num">{{ mine.faultToday ?? '—' }}</b> 次</div>
+        <div class="r4"><span v-if="frozen" class="dq">停留在 {{ mine.dq.stop }}（{{ mine.dq.label }}）</span><span v-else>最后上传 {{ ago(mine.lastTime, now + clockSkew - (mine.dbOffset || 0)) }}</span><span class="act" :class="{ hot: live.length, fault: live.length && live.every((a) => a.level === 'fault') }">{{ actText }}</span></div>
       </div>
     </Transition>
   </Teleport>
@@ -27,8 +31,8 @@
 
 <script setup>
 import { ref, computed, onUpdated } from 'vue'
-import { STATUS } from '../../config/dict'
-import { useNow } from '../../composables/useNow'
+import { statusOf } from '../../config/dict'
+import { useNow, clockSkew } from '../../composables/useNow'
 import { ago, duration, parseTime } from '../../utils/format'
 import { what, valueText, liveOf } from '../../utils/alarmText'
 import { LITE } from '../../config/lite'
@@ -73,7 +77,15 @@ const pct = computed(() => {
 })
 // 该矿进行中的报警、故障（标校不算）；离线的矿不写进行中（和地图、名册一样按离线算）
 const live = computed(() => (props.mine ? liveOf(props.alarms, [props.mine], props.mine.code) : []))
-const liveSeconds = (a) => Math.max(0, Math.round((now.value - parseTime(a.start)) / 1000))
+const liveSeconds = (a) => Math.max(0, Math.round((now.value + clockSkew.value - parseTime(a.start)) / 1000)) // 按后端的钟（第十二轮 #26）
+const before = computed(() => props.mine?.gasBeforeOffline || [])
+// 数据新鲜度（A5）：有旧数但库滞后 / 中断
+const frozen = computed(() => !!props.mine?.dq && !props.mine.dq.empty && props.mine.dq.state !== 'loading')
+const stName = computed(() => {
+  const m = props.mine
+  if (m.status === 'unknown') return m.dq?.state === 'loading' ? '载入中' : m.lastTime != null ? '报警数据中断' : '连接中断'
+  return statusOf(m.status).name + (frozen.value ? ` · ${m.dq.state === 'stale' ? '滞后' : '中断'}` : '')
+})
 // 底行右边写点了会怎样（原来写"点击查看"，其实只是左下巡视卡换矿，看不出来）
 const actText = computed(() => (!live.value.length ? '切至巡视卡 ›' : live.value.length > 3 ? `全部 ${live.value.length} 条 ›` : '完整明细 ›'))
 </script>
@@ -105,6 +117,8 @@ const actText = computed(() => (!live.value.length ? '切至巡视卡 ›' : liv
 .tip.alarm { --c: #ff3d57; }
 .tip.fault { --c: #ff9a2e; }
 .tip.offline { --c: #78889f; }
+.tip.unknown { --c: #959eff; border-left-style: dashed; }
+.tip.unknown .st, .dq { color: var(--data-light); }
 .r1 { display: flex; align-items: baseline; gap: 8px; margin-bottom: 3px; line-height: 20px; }
 .fn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 14px; font-weight: 600; color: #f4faff; }
 .st { font-size: 13px; color: var(--c); }

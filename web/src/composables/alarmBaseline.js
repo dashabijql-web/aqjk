@@ -1,0 +1,52 @@
+// 报警时刻（useAlarmMoment）、报警声音（useAlarmSound）共用：防抖键、按库的"首次载入基线"、库恢复（第十二轮 #18、#22）
+import { parseTime } from '../utils/format'
+
+/**
+ * 同一个测点、同一种报警类型算一个键（10 分钟防抖按它）。原来只用"矿|位置"：馈电异常刚结束又来真超限时，
+ * 超限被当成"10 分钟内又报"吞掉了（第十二轮 #22）。真接口的 id 是"测点|类型|开始时间"，演示数据的 id 没有"|"
+ */
+export const keyOf = (a) => `${a.id && a.id.includes('|') ? a.id.split('|')[0] : `${a.mineCode}|${a.address}`}|${a.type}`
+
+/** 库第一次载入（开页那一刻之后才载入）时，开始超过这么久的存量报警只记下、不弹不连响（交给 3 分钟一次的提醒） */
+export const BASELINE_OLD_MS = 2 * 60000
+/** 报警数据的 okAt 一下往前跳了这么多：说明中间断过，这一轮算"库刚恢复" */
+const RECOVER_GAP_MS = 60000
+
+/**
+ * 按库建基线。返回一个函数 split(data, fresh)，把这一轮新出现的报警分成 quiet（只记下）和 loud（照常弹、响），
+ * 再给出这一轮刚恢复的库 recovered 和查矿在哪个库的 dbOf。
+ *   - 开页那一刻已经在报的：全部只记下（第三轮评审用户定的"页面打开时已经在报的不弹"，照旧）
+ *   - 开页时还没载入、后来才载入的库（后端刚启动、开页时那个库连不上）：开始超过 2 分钟的只记下，不到 2 分钟的是真新的、照常
+ *     （原来一个全局的 first：开页第一包里新疆库报警还没载入，2 秒后载入时新疆的存量报警全被当成刚发生，第十二轮 #22）
+ *   - 库断了又恢复：快照和前端记下的都没清，断之前就在报的 id 一样、不会再弹；断的期间新开始、此刻还在报的照常弹、照常响
+ *     （是井下真在发生的，不能漏，第十二轮 #18），怎么合成一次由调用的地方管
+ */
+export function makeBaseline() {
+  const done = new Set()
+  const prevOk = new Map()
+  let first = true
+  return function split(d, fresh) {
+    const db = Object.fromEntries((d.mines || []).map((m) => [m.code, m.db || '*']))
+    const dbOf = (code) => db[code] || '*'
+    const health = d.health || [{ key: '*', alarms: { loaded: true } }] // 没有 health（旧数据）：当成一个库
+    const now = Number.isFinite(parseTime(d.serverTime)) ? parseTime(d.serverTime) : Date.now()
+    const recovered = new Set()
+    for (const h of health) {
+      const t = parseTime(h.alarms?.okAt)
+      if (!Number.isFinite(t)) continue
+      const p = prevOk.get(h.key)
+      if (p != null && t - p > RECOVER_GAP_MS) recovered.add(h.key)
+      prevOk.set(h.key, t)
+    }
+    const quiet = []
+    const loud = []
+    for (const a of fresh) {
+      const k = dbOf(a.mineCode)
+      if (!done.has(k) && (first || now - parseTime(a.start) > BASELINE_OLD_MS)) quiet.push(a)
+      else loud.push(a)
+    }
+    for (const h of health) if (h.alarms?.loaded) done.add(h.key)
+    first = false
+    return { quiet, loud, recovered, dbOf }
+  }
+}

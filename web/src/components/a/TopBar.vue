@@ -9,7 +9,23 @@
     <div class="side left">
       <template v-if="!bare">
       <span v-if="mock" class="demo">演示数据</span>
-      <span class="upd"><i class="dot" />数据更新 <b class="num">{{ updateTime ? updateTime.slice(11) : '--:--:--' }}</b> · 每 {{ refreshSeconds }} 秒刷新</span>
+      <!-- 数据新鲜度（A5，第十二轮第 6 题 1）：全部正常时和原来一样（绿点）；刚开机载入时青点慢闪；有库滞后 / 中断、或和后端连不上时，
+           点变成靛紫空心脉冲，时间后面挂一个靛紫虚线胶囊（悬停列出各库的实时、报警、曲线），全恢复了就收起 -->
+      <span class="upd" :class="dotCls"><i class="dot" />数据更新 <b class="num">{{ updateTime ? updateTime.slice(11) : '--:--:--' }}</b><template v-if="!health && !link"> · 每 {{ refreshSeconds }} 秒刷新</template></span>
+      <span v-if="health && health.state === 'loading' && !link" class="loading">{{ health.text }}</span>
+      <span v-else-if="health && !link" class="dq" tabindex="0">{{ health.text }}
+        <span class="dcard">
+          <span v-for="d in dbs" :key="d.key" class="db" :class="d.state">
+            <b>{{ restricted ? '数据' : d.name }}</b>
+            <span class="r"><i>实时</i><em :class="d.rt">{{ d.rtText }}</em></span>
+            <span class="r"><i>报警</i><em :class="d.al">{{ d.alText }}</em></span>
+            <span class="r"><i>曲线</i><em :class="d.stats === 'ok' ? 'ok' : d.stats === 'loading' ? 'loading' : 'stale'">{{ d.statsText }}</em></span>
+            <!-- 对账久没成功：只在这个库别的都正常时提一句（库已经断了就不用再说） -->
+            <span v-if="d.recon && d.state === 'ok'" class="r note">报警对账久未成功（不影响页面上的数）</span>
+          </span>
+          <span class="foot">时间按平台服务的时钟 · 滞后 90 秒起、中断 5 分钟起</span>
+        </span>
+      </span>
       <!-- 账号（A1a）：放左边——右边日期、时钟、声音提示已经快挤到标题了。点开看账号、退出登录 -->
       <span v-if="user" ref="acctEl" class="acct">
         <button class="who" :class="{ open: menu }" :title="'当前账号：' + user.username" @click="menu = !menu">
@@ -36,9 +52,9 @@
       <template v-if="!bare">
       <span v-if="sound && !audioReady" class="hint">点一下页面才能出声</span>
       <!-- 还没解锁时本来就没出声，不放"静音"（第七轮评审） -->
-      <button v-if="sound && audioReady && ringing" class="mute" title="当前在响的超限报警静音 10 分钟，期间新来的照常响" @click="$emit('snooze')">静音 10 分钟</button>
+      <button v-if="sound && audioReady && ringing" class="mute" title="当前在响的气体报警静音 10 分钟，期间新来的照常响" @click="$emit('snooze')">静音 10 分钟</button>
       <span v-else-if="sound && snoozeLeft" class="muted">静音中 · {{ Math.ceil(snoozeLeft / 60000) }} 分后恢复</span>
-      <button class="btn" :class="{ on: sound, warn: !sound && (ringing || snoozeLeft) }" :title="!sound && (ringing || snoozeLeft) ? '有甲烷 / CO 超限没结束，声音关着' : sound && !voiceReady ? '这台电脑没有中文语音，超限时只响提示音、不念' : sound ? '语音：' + voiceName() : ''" @click="$emit('toggle-sound')">{{ sound ? '声音 开' : '声音 关' }}</button>
+      <button class="btn" :class="{ on: sound, warn: !sound && (ringing || snoozeLeft) }" :title="!sound && (ringing || snoozeLeft) ? '有甲烷 / CO 报警没结束，声音关着' : sound && !voiceReady ? '这台电脑没有中文语音，报警时只响提示音、不念' : sound ? '语音：' + voiceName() : ''" @click="$emit('toggle-sound')">{{ sound ? '声音 开' : '声音 关' }}</button>
       </template>
     </div>
   </header>
@@ -49,13 +65,17 @@ import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { useNow } from '../../composables/useNow'
 import { voiceName } from '../../utils/sound'
 
-defineProps({
+const props = defineProps({
   mock: Boolean, sound: Boolean, bare: Boolean, updateTime: String, refreshSeconds: Number, fx: { type: Object, default: null },
   ringing: { type: Number, default: 0 }, // 在响的超限条数
   snoozeLeft: { type: Number, default: 0 }, // 都静音着时还剩多久（毫秒）
   audioReady: { type: Boolean, default: true },
   voiceReady: { type: Boolean, default: true }, // 这台电脑有没有中文语音（没有就只响提示音）
   user: { type: Object, default: null }, // 登录的账号（/api/auth/me 的 user）；没有就不显示
+  health: { type: Object, default: null }, // 数据新鲜度总入口（useDataHealth 的 top）：全部正常是 null
+  dbs: { type: Array, default: () => [] }, // 各库的状态（详情卡）
+  restricted: Boolean, // 受限账号：不写库名
+  link: { type: Object, default: null }, // 和后端连不上
 })
 defineEmits(['toggle-sound', 'snooze', 'logout'])
 
@@ -74,6 +94,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerdown', close, true)
   window.removeEventListener('keydown', close, true)
 })
+
+const dotCls = computed(() => (props.link || (props.health && props.health.state !== 'loading') ? 'bad' : props.health ? 'loading' : ''))
 
 const now = useNow()
 const p = (n) => String(n).padStart(2, '0')
@@ -163,6 +185,53 @@ h1 {
 .upd { display: flex; align-items: center; gap: 6px; }
 .upd b { color: #d8ecff; font-weight: 500; font-size: 16px; }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: #3ee8a0; box-shadow: 0 0 6px #3ee8a0; }
+/* 数据新鲜度（A5）：载入中青点慢闪；滞后 / 中断、连不上后端：靛紫空心脉冲 */
+.upd.loading .dot { background: var(--cyan); box-shadow: 0 0 6px var(--cyan); animation: blink 1.6s ease-in-out infinite; }
+.upd.bad .dot { width: 9px; height: 9px; background: transparent; border: 1.5px solid var(--data); box-shadow: none; animation: dpulse 1.6s ease-in-out infinite; }
+.upd.bad b { color: var(--data-light); }
+@keyframes blink { 50% { opacity: 0.3; } }
+@keyframes dpulse { 50% { box-shadow: 0 0 0 4px rgba(149, 158, 255, 0.2); opacity: 0.6; } }
+.loading { color: #9fe9ff; font-size: 13px; }
+.dq {
+  position: relative;
+  padding: 1px 10px;
+  font-size: 13px;
+  letter-spacing: 1px;
+  white-space: nowrap;
+  color: var(--data-light);
+  background: rgba(18, 22, 52, 0.7);
+  border: 1px dashed var(--data-border);
+  border-radius: 10px;
+  cursor: default;
+  outline: none;
+}
+.dcard {
+  display: none;
+  position: absolute;
+  left: 0;
+  top: calc(100% + 8px);
+  z-index: 30;
+  min-width: 250px;
+  padding: 10px 14px 8px;
+  flex-direction: column;
+  gap: 8px;
+  letter-spacing: 0;
+  color: #cfe0f4;
+  background: rgba(10, 14, 36, 0.96);
+  border: 1px solid var(--data-border);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  cursor: default;
+}
+.dq:hover .dcard, .dq:focus .dcard { display: flex; }
+.db { display: flex; flex-direction: column; gap: 2px; }
+.db b { font-size: 14px; font-weight: 500; color: #eaf4ff; }
+.db .r { display: flex; justify-content: space-between; gap: 16px; font-size: 13px; }
+.db .r i { font-style: normal; color: #7f9cbd; }
+.db .r em { font-style: normal; color: #9fe9ff; }
+.db .r em.stale, .db .r em.down { color: var(--data-light); }
+.db .r em.loading { color: #9fe9ff; }
+.db .r.note { color: #7d8ba0; font-size: 12px; }
+.dcard .foot { padding-top: 6px; border-top: 1px solid rgba(149, 158, 255, 0.2); font-size: 12px; color: #6f7fa0; }
 .time { font-size: 28px; font-weight: 500; color: #f4faff; letter-spacing: 1px; }
 .btn {
   margin-left: 6px;

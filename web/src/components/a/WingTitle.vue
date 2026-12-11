@@ -3,12 +3,12 @@
   <div class="wt">
     <i class="mark" />
     <span class="t">{{ title }}</span>
-    <span v-if="sub || $slots.sub" class="s"><slot name="sub">{{ sub }}</slot></span>
+    <span v-if="sub || $slots.sub" class="s" :class="subClass" :title="subTitle || null"><slot name="sub">{{ sub }}</slot></span>
   </div>
 </template>
 
 <script setup>
-defineProps({ title: String, sub: String })
+defineProps({ title: String, sub: String, subClass: { type: String, default: '' }, subTitle: { type: String, default: '' } }) // subClass = data：副标题用靛紫（数据没算全，A5）
 </script>
 
 <style scoped>
@@ -45,4 +45,5 @@ defineProps({ title: String, sub: String })
 .mark { width: 7px; height: 7px; background: #4fd8ff; transform: rotate(45deg); box-shadow: 0 0 8px #4fd8ff; }
 .t { position: relative; font-family: var(--title); font-size: 19px; letter-spacing: 2px; color: #eaf6ff; }
 .s { position: relative; margin-left: auto; font-size: 13px; color: #7f9cbd; }
+.s.data { color: var(--data-light); }
 </style>

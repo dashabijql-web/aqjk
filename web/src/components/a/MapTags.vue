@@ -84,6 +84,7 @@ const TONE = {
   alarm: { rgb: '255, 61, 87', light: '#ffa3b0', dark: '40, 8, 18' },
   fault: { rgb: '255, 154, 46', light: '#ffc47e', dark: '40, 22, 6' },
   offline: { rgb: '120, 136, 160', light: '#aab6c8', dark: '16, 22, 32' },
+  unknown: { rgb: '149, 158, 255', light: '#c8cdff', dark: '18, 22, 52' }, // 数据中断（A5，靛紫，虚线框）
   hq: { rgb: '190, 240, 255', light: '#f2fbff', dark: '6, 28, 56' },
 }
 const BADGE = { alarm: '报警', fault: '故障', offline: '离线' }
@@ -108,12 +109,16 @@ const tags = computed(() => {
     const m = byCode[cfg.code]
     const a = props.anchors[cfg.code]
     if (!m || !a) continue
-    const s = m.status
+    const s = TONE[m.status] || m.status === 'normal' ? m.status : 'unknown'
+    // 数据新鲜度（A5，第十二轮第 6 题 9）：不知道的矿虚线靛紫牌"中断 / 载入中"；有旧数但库停了的正常矿套靛紫虚线细框"滞后"，
+    // 报警、故障的照旧红橙（不压掉）
+    const frozen = !!m.dq && !m.dq.empty && m.dq.state !== 'loading'
+    const dataTag = s === 'unknown' || (frozen && s === 'normal')
     out.push({
       key: cfg.code, code: cfg.code, x: a[0], y: a[1], name: m.name, dir: cfg.label, callout: cfg.callout,
       r: s === 'alarm' || s === 'fault' ? 5.5 : 3.5, // 点的半径（MapStage 里报警、故障的点大一号）
-      plain: s === 'normal', cls: s, tone: TONE[s],
-      badge: BADGE[s] || null,
+      plain: s === 'normal' && !frozen, cls: [s, { dq: dataTag }], tone: dataTag ? TONE.unknown : TONE[s],
+      badge: s === 'unknown' ? (m.dq?.state === 'loading' ? '载入中' : '中断') : frozen && s === 'normal' ? '滞后' : BADGE[s] || null,
       count: s === 'alarm' ? m.alarmNow : s === 'fault' ? m.faultNow : null,
     })
   }
@@ -173,6 +178,7 @@ const leaders = computed(() => tags.value.filter((t) => t.L.line).map((t) => {
   box-shadow: 0 0 12px rgba(var(--rgb), 0.22);
 }
 .box.hq { padding-right: 9px; cursor: default; }
+.box.dq { border-style: dashed; border-left-style: dashed; box-shadow: none; }
 .bd {
   display: flex;
   align-items: baseline;
