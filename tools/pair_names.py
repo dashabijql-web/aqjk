@@ -5,10 +5,16 @@ rows=[l.rstrip('\n').split('\t') for l in open(sys.argv[1],encoding='utf-8') if 
 out=[]  # (mine, kind, code, name, problem, suggestion)
 ok=collections.Counter(); tot=collections.Counter()
 
-# ---------- 局扇：一个带"主"、一个带"备" ----------
+# ---------- 局扇：一个是主、一个是备 ----------
+# 12-11 用户纠正：矿上写法不止"主 / 备"，"工作 / 备用""主 / 副"也是主备关系，都认；只有真看不出主备的才列
 FAN_DROP=['掘进工作面','掘进面','掘面','工作面','局部通风机','主局扇','备局扇','局通','局部','局扇','主风机','备风机','副风机','风机','主扇','备扇','主机','备机','工作','备用','前机','后机','一级','二级','开停','主','备','副']
+BEI = r'备|副(?:局部|局扇|风机|机|扇)'      # 备、备用、备机、副风机、副局部通风机
+ZHU = r'主|工作(?!面)'                       # 主、主机、工作（"工作面"不算）
 def fan_role(n):
-    return '备' if '备' in n else '主' if '主' in n else None
+    return '备' if re.search(BEI, n) else '主' if re.search(ZHU, n) else None
+def fill_zhu(roles):
+    # 12-11 用户纠正（夏阔坦主扇"一级1# / 备用一级1#"）：同一地点有带"备"的、没有明写"主"的，不带的就是主
+    return [ro or '主' for ro in roles] if '备' in roles and '主' not in roles else roles
 def fan_loc(n):
     s=re.sub(r'[12一二]号','',n)
     for t in FAN_DROP: s=s.replace(t,'')
@@ -17,7 +23,7 @@ fans=[r for r in rows if r[1]=='1001' or r[1]=='1004']
 g=collections.defaultdict(list)
 for r in fans: g[(r[0],fan_loc(r[3]))].append(r)
 for (m,loc),ms in g.items():
-    roles=[fan_role(r[3]) for r in ms]
+    roles=fill_zhu([fan_role(r[3]) for r in ms])
     tot[(m,'局扇')]+=len(ms)
     good = all(roles) and '主' in roles and '备' in roles
     if good: ok[(m,'局扇')]+=len(ms); continue
@@ -25,9 +31,8 @@ for (m,loc),ms in g.items():
     for r,ro in zip(ms,roles):
         n=r[3]
         if ro is None:
-            if '副' in n: p,s='写的是"副"，看不出是主机还是备机','把"副"改成"备"'
-            elif re.search(r'工作(?!面)',n): p,s='写的是"工作"，看不出是主机还是备机','把"工作"改成"主"'
-            else: p,s='名字里没有"主"或"备"，看不出是主机还是备机','名字里加上"主"或"备"；如果是整个地点的汇总信号，请注明'
+            if '主' in roles and '备' in roles: p,s='同一地点已有主机、备机，这个没写是哪台，像是这个地点的汇总信号','是汇总信号的话请注明"汇总"；是单独一台的话写明主或备'
+            else: p,s='名字里没有"主"或"备"，看不出是主机还是备机','名字里加上"主"或"备"（写"工作 / 备用""主 / 副"也行）；如果是整个地点的汇总信号，请注明'
         elif norole:
             ok[(m,'局扇')]+=1; continue  # 这台写得对，同组别的改好就配上了
         else:
@@ -38,7 +43,7 @@ for (m,loc),ms in g.items():
             s='核对%s机的名字：地点要和这台写得一样，并带"%s"'%(other,other)
         out.append((m,'局扇',r[2],n,p,s))
 
-# ---------- 主扇：同一风井 1号 / 2号 ----------
+# ---------- 主扇：同一风井 1号 / 2号，或者一主一备（12-11 用户纠正：天山俄矿"主扇一级 / 备扇一级"一看就是一对，主 / 备也认） ----------
 MAIN_DROP=['主要通风机','主通风机','通风机','主通','风机','主扇','备扇','主一','主二','备一','备二','开停','一级','二级','一路','二路','前机','后机','电机','备用']
 def main_unit(n):
     m=re.search(r'([12一二])\s*[号#](?!电机)',n)
@@ -58,7 +63,8 @@ for (m,loc),ms in g.items():
     tot[(m,'主扇')]+=len(ms)
     units=[main_unit(r[3]) for r in ms]
     hasbei=any(('备' in r[3] or ('主' in r[3].replace('主要','').replace('主通','').replace('主扇','') )) for r in ms)
-    good = all(units) and set(units)=={'1','2'} and not hasbei
+    roles=fill_zhu(['备' if re.search(BEI,r[3]) else '主' if re.search(ZHU,r[3].replace('主要','').replace('主通','')) else None for r in ms])
+    good = (all(units) and set(units)=={'1','2'} and not hasbei) or (all(roles) and set(roles)=={'主','备'})
     if good and all(names[(r[0],r[3])]==1 for r in ms): ok[(m,'主扇')]+=len(ms); continue
     for r,u in zip(ms,units):
         n=r[3]
@@ -66,7 +72,7 @@ for (m,loc),ms in g.items():
         if names[(r[0],n)]>1 and good: p,s='这个名字下有两个测点、读数一样，看不出两个各是什么信号','两个分别写明是什么信号；如果是重复接的，留一个'
         elif not re.search(r'通风机|风机|主扇|主通',n) and jushan: p,s='类型登记成主扇，名字只有地点；同一地点已有局扇"%s"等%d个，这个像是那里局扇的汇总信号或重复'%(jushan[0],len(jushan)),'核对：是局扇的话类型改成局扇，名字写明是哪一台，或注明"汇总"'
         elif not re.search(r'通风机|风机|主扇|主通',n): p,s='名字只有地点，看不出是哪台主扇','核对类型；是主扇的话写明"1号/2号主扇"'
-        elif hasbei: p,s='这组主扇写的是"主/备"或"备用"；主扇两台轮换用，规则是写"1号/2号"，现在看不出哪两台是一对','统一写成"1号主扇 / 2号主扇"（同一风井；一级、二级电机照旧写在后面）'
+        elif hasbei: p,s='这组主扇有的写"1号/2号"、有的写"备用"，混着写，看不出哪两台是一对','统一一种写法：要么"1号 / 2号"，要么"主 / 备"（同一风井；一级、二级电机照旧写在后面）'
         elif u is None: p,s='名字里没有"1号/2号"，看不出是哪一台','写成"××1号主扇 / ××2号主扇"；如果是两台合在一起的汇总信号，请注明'
         else: p,s='同一风井找不到另一台（%s号的另一台）'%u,'核对另一台的名字：风井写法一致、一个"1号"一个"2号"'
         out.append((m,'主扇',r[2],n,p,s))
