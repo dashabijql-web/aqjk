@@ -124,6 +124,65 @@ class ScreenLiveTest {
                 "最近有读数的测点日表里却查不到");
     }
 
+    /**
+     * 拿某一天的 5 分钟统计（全部模拟量）回放统计判定，看照现在的规则会判出几条（报警值用此刻实时表的，矿上报的用内存里近 35 天的）。
+     * {@code mvn -q test -Dtest=ScreenLiveTest#replayStatsOneDay -Daqjk.live=true -Daqjk.replay.day=2026-12-10}
+     */
+    @Test
+    void replayStatsOneDay() throws Exception {
+        String day = System.getProperty("aqjk.replay.day", "2026-12-10");
+        var props = new AqjkProperties("../../../项目交接-服务器及源码信息.md", Map.of(
+                "xj", new Db("新疆库", null, null, null, "新疆联网（新疆库，aqjk 只读）", "XJLW"),
+                "sg", new Db("陕甘库", null, null, null, "新疆联网（陕甘库，aqjk 只读）", "XKJT"),
+                "tg", new Db("托管库", null, null, null, "托管矿井（aqjk 只读）", "MKTG")), MINES, Fx.rawRules(), List.of());
+        SensorRules rules = new SensorRules(props.rules());
+        CollectProperties cp = CollectProperties.defaults();
+        LocalDateTime from = LocalDateTime.parse(day + "T00:00:00"), to = from.plusDays(1);
+        for (Conn c : new DbSettings(props).all().values()) {
+            List<Mine> mines = MINES.stream().filter(m -> m.db().equals(c.key())).toList();
+            try (OracleDb db = new OracleDb(c, OracleProperties.defaults())) {
+                db.refreshTablesAsync("测试");
+                for (int i = 0; i < 100 && !db.tables().loaded(); i++) Thread.sleep(100);
+                OracleSource src = new OracleSource(db, mines, cp.alarmWindowDays(), rules.gasTypes(mines.stream().map(Mine::code).toList()));
+                var sensors = src.realtime(null).sensors();
+                Map<String, Rows.Sensor> byCode = new java.util.HashMap<>();
+                for (var x : sensors) byCode.put(x.code(), x);
+                AlarmBook book = new AlarmBook();
+                var load = src.alarmsFull(from.minusDays(1));
+                book.replaceAll(load.rows());
+                var events = book.events(byCode::get, rules);
+                List<Rows.Stat> rows = new ArrayList<>();
+                for (LocalDateTime h = from; h.isBefore(to); h = h.plusHours(1)) rows.addAll(src.stats(h, h.plusHours(1), false));
+                int[] lookups = {0};
+                StatDetector det = new StatDetector(c.key(), rules, DetectProperties.defaults());
+                var out = det.cycle(to.plusHours(1), rows, byCode, events, new StatDetector.Lookup() {
+                    @Override
+                    public List<Rows.Reading> readings(String sensor, LocalDateTime f, LocalDateTime t) {
+                        lookups[0]++;
+                        return src.readings(sensor, f, t);
+                    }
+
+                    @Override
+                    public List<RealtimeDetector.Derived> nearby(String sensor, LocalDateTime f, LocalDateTime t) {
+                        return List.of();
+                    }
+                });
+                long over = rows.stream().filter(r -> {
+                    var x = byCode.get(r.sensor());
+                    return x != null && r.max() != null && x.alarmMax() != null && x.alarmMax() > 0 && r.max() >= x.alarmMax();
+                }).count();
+                System.out.printf("%n===== %s %s 统计 %d 行，最大值 ≥ 报警值 %d 行，查日表 %d 次，判出 %d 条%n", c.name(), day, rows.size(), over, lookups[0], out.size());
+                for (var d : out) {
+                    var cal = events.stream().filter(e -> e.sensor().equals(d.sensor) && Codes.T_CALIBRATE.equals(e.type())
+                            && !e.start().isAfter(d.start) && !e.until(to.plusHours(1)).isBefore(d.start)).findFirst();
+                    System.out.printf("   %s %s %s %s 峰值 %s（报警值 %s）矿上标的时段 %s～%s ×%d %s%s｜极值时刻在矿上标校记录里：%s%n", d.mine, d.address, d.dir,
+                            DbTime.fmt(d.start), d.peak, d.threshold, DbTime.fmt(d.slotStart), DbTime.fmt(d.slotEnd), d.repeat, d.ycbj,
+                            d.meta == null ? "" : " " + d.meta, cal.map(e -> "是（" + DbTime.fmt(e.start()) + " 起）").orElse("否"));
+                }
+            }
+        }
+    }
+
     private static long ms(long a, long b) {
         return (b - a) / 1_000_000;
     }

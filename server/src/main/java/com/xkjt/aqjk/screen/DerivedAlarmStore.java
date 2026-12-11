@@ -24,8 +24,8 @@ final class DerivedAlarmStore {
             INSERT INTO derived_alarm (event_uid, db_key, mine_code, source_kind, target_kind, sensor_code, sensor_type, address, unit,
               alarm_type, level, limit_dir, threshold_val, dis_threshold, peak_value, peak_time, last_value, start_time, end_time,
               last_seen_time, start_ms, end_ms, repeat_count, state, close_reason, ycbj_match_state, matched_ycbj_key, matched_at,
-              rule_version, backfilled, created_at, updated_at)
-            VALUES (?, ?, ?, ?, 'SENSOR', ?, ?, ?, ?, ?, 'ALARM', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              rule_version, backfilled, slot_start, slot_end, duration_estimated, meta_json, created_at, updated_at)
+            VALUES (?, ?, ?, ?, 'SENSOR', ?, ?, ?, ?, ?, 'ALARM', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(event_uid) DO UPDATE SET
               address = excluded.address, unit = excluded.unit, peak_value = excluded.peak_value, peak_time = excluded.peak_time,
               last_value = excluded.last_value, end_time = excluded.end_time, last_seen_time = excluded.last_seen_time,
@@ -52,10 +52,16 @@ final class DerivedAlarmStore {
                         d.dir.name(), d.threshold, d.disThreshold, d.peak, fmt(d.peakTime), d.lastValue, DbTime.fmt(d.start), fmt(d.end),
                         fmt(d.lastSeen), ms(d.start), d.end == null ? null : ms(d.end), d.repeat, d.active ? "ACTIVE" : "ENDED",
                         d.closeReason, d.ycbj, d.matchedKey, d.matchedAt == null ? null : ms(d.matchedAt), ruleVersion,
-                        d.backfilled ? 1 : 0, nowMs, nowMs);
+                        d.backfilled ? 1 : 0, fmt(d.slotStart), fmt(d.slotEnd), d.estimated ? 1 : 0, d.meta, nowMs, nowMs);
                 if (d.id == null) d.id = jdbc.queryForObject("SELECT id FROM derived_alarm WHERE event_uid = ?", Long.class, d.uid);
             }
         });
+    }
+
+    /** 这个测点 [from, to] 里有过的平台判出的（实时的、统计的；统计判的看要不要另算） */
+    List<Derived> overlapping(String sensor, LocalDateTime from, LocalDateTime to, SensorRules rules) {
+        return jdbc.query("SELECT * FROM derived_alarm WHERE sensor_code = ? AND start_ms <= ? AND (end_ms IS NULL OR end_ms >= ?)",
+                (rs, i) -> row(rs, rules), sensor, ms(to), ms(from));
     }
 
     /** 重启时接回来：这个库的实时判出的、还没结束的，和结束了但还在等矿上报警记录的。 */
@@ -86,6 +92,12 @@ final class DerivedAlarmStore {
         d.ycbj = rs.getString("ycbj_match_state");
         d.matchedKey = rs.getString("matched_ycbj_key");
         d.backfilled = rs.getInt("backfilled") == 1;
+        String src = rs.getString("source_kind");
+        if ("STAT_EXTREME".equals(src)) d.source = src;
+        d.slotStart = DbTime.parse(rs.getString("slot_start"));
+        d.slotEnd = DbTime.parse(rs.getString("slot_end"));
+        d.estimated = rs.getInt("duration_estimated") == 1;
+        d.meta = rs.getString("meta_json");
         return d;
     }
 

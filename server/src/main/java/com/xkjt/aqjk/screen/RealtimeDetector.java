@@ -68,6 +68,12 @@ final class RealtimeDetector {
         /** 判出来时库的时钟（等矿上的报警记录从这算） */
         final LocalDateTime detectedAt;
         boolean backfilled;
+        /** 来源：null = 实时（按 dir 是 REALTIME_VALUE / REALTIME_STATUS）；STAT_EXTREME = 5 分钟统计判的 */
+        String source;
+        /** 统计判的：矿上标的统计时段（原样）、起止都取极值时刻（页面写"<1分"）、备注（如"极值时刻加了 100 万秒"） */
+        LocalDateTime slotStart, slotEnd;
+        boolean estimated;
+        String meta;
         /** 开的时候矿上这个测点已经结束了的报警（矿上结束后读数还超才另开的这条，不能再拿它们来"对上"） */
         Set<String> knownEnded = Set.of();
         /** 上次写本地库时库的时钟；null = 还没写过 */
@@ -90,7 +96,13 @@ final class RealtimeDetector {
         }
 
         String sourceKind() {
+            if (source != null) return source;
             return dir == Dir.STATUS ? "REALTIME_STATUS" : "REALTIME_VALUE";
+        }
+
+        /** [start, until(now)] 和 [from, to] 有没有重叠 */
+        boolean overlaps(LocalDateTime from, LocalDateTime to, LocalDateTime now) {
+            return !start.isAfter(to) && !until(now).isBefore(from);
         }
 
         /** 持续到什么时候：结束了是结束时间，没结束是 now */
@@ -283,9 +295,13 @@ final class RealtimeDetector {
         return k != SensorKind.FAN_LOCAL && k != SensorKind.FAN_MAIN;
     }
 
-    /** 下限报警：这几类、ALARM_MIN &gt; 0、比上限小；甲烷、CO 不看下限（零漂、断线都是 0） */
     private boolean lowEnabled(Sensor s) {
-        if (!LOW_TYPES.contains(s.type()) || !positive(s.alarmMin())) return false;
+        return lowEnabled(rules, s);
+    }
+
+    /** 下限报警：这几类、ALARM_MIN &gt; 0、比上限小；甲烷、CO 不看下限（零漂、断线都是 0） */
+    static boolean lowEnabled(SensorRules rules, Sensor s) {
+        if (s.type() == null || !LOW_TYPES.contains(s.type()) || !positive(s.alarmMin())) return false;
         if (rules.isGasType(s.mine(), s.type())) return false;
         return !positive(s.alarmMax()) || s.alarmMin() < s.alarmMax();
     }
@@ -377,7 +393,7 @@ final class RealtimeDetector {
         }
     }
 
-    private static boolean positive(Double v) {
+    static boolean positive(Double v) {
         return v != null && v > 0;
     }
 

@@ -68,6 +68,7 @@ final class DbCollector {
     private final StatusHistory statuses = new StatusHistory();
     /** 实时值判报警（没开是 null）、判出来的写本机库（null = 只在内存里） */
     private final RealtimeDetector detector;
+    private final StatDetector statDetector;
     private final DetectProperties detectProps;
     private final DerivedAlarmStore store;
     /** 重启后本机库里没结束的已经接回来了 */
@@ -103,6 +104,7 @@ final class DbCollector {
     DbCollector(String db, String name, List<Mine> mines, Source src, SensorRules rules, CollectProperties p, DetectProperties detect,
             DerivedAlarmStore store, Clock clock, Executor next, Consumer<DbSnapshot> publish) {
         this.detector = detect != null && detect.enabled() ? new RealtimeDetector(db, rules, detect) : null;
+        this.statDetector = detector == null ? null : new StatDetector(db, rules, detect);
         this.detectProps = detect;
         this.store = store;
         this.db = db;
@@ -205,6 +207,44 @@ final class DbCollector {
         } catch (RuntimeException e) {
             log.warn("{} 实时值判报警出错（采集照常，下一轮再写）：{}", name, e.toString());
         }
+    }
+
+    /** 每次取到 5 分钟统计后跑一次统计判定（计划 3.6）；出错只记日志。 */
+    private void detectStats(LocalDateTime now, List<Stat> rows) {
+        if (statDetector == null || !alarms.loaded() || sensors == null) return;
+        try {
+            Map<String, Sensor> byCode = new HashMap<>();
+            for (Sensor s : sensors) byCode.put(s.code(), s);
+            List<AlarmEvent> events = alarms.events(byCode::get, rules);
+            List<Derived> dirty = statDetector.cycle(now, rows, byCode, events, new StatDetector.Lookup() {
+                @Override
+                public List<Reading> readings(String sensor, LocalDateTime from, LocalDateTime to) {
+                    return src.readings(sensor, from, to);
+                }
+
+                @Override
+                public List<Derived> nearby(String sensor, LocalDateTime from, LocalDateTime to) {
+                    List<Derived> out = new ArrayList<>();
+                    Set<String> uids = new HashSet<>();
+                    for (Derived d : detector.current())
+                        if (d.sensor.equals(sensor) && d.overlaps(from, to, now) && uids.add(d.uid)) out.add(d);
+                    if (store != null) for (Derived d : store.overlapping(sensor, from, to, rules)) if (uids.add(d.uid)) out.add(d);
+                    return out;
+                }
+            });
+            if (dirty.isEmpty()) return;
+            List<Derived> fresh = dirty.stream().filter(d -> d.writtenAt == null && d.id == null).toList();
+            if (store != null) store.save(dirty, clock.millis());
+            detector.saved(dirty, now);
+            for (Derived d : fresh) log.info("{} 统计判出：{}", name, d);
+        } catch (RuntimeException e) {
+            log.warn("{} 统计判报警出错（采集照常）：{}", name, e.toString());
+        }
+    }
+
+    /** 统计判定（测试看）。 */
+    StatDetector statDetector() {
+        return statDetector;
     }
 
     /** 离线的矿：按库的时钟 mineOfflineMinutes 内没看到它有新数据（和快照里的离线一样算） */
@@ -338,6 +378,7 @@ final class DbCollector {
             stats.merge(gasOnly(rows));
             stats.prune(trendStart(now).minusMinutes(10));
             pStats = pStats.ok(t);
+            detectStats(now, rows);
         } catch (DbException e) {
             pStats = pStats.fail(t, e);
             log.warn("{} 5 分钟统计失败：{}", name, e.getMessage());

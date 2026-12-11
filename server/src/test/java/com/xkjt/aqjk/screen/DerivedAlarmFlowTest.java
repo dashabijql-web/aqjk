@@ -119,6 +119,25 @@ class DerivedAlarmFlowTest {
     }
 
     @Test
+    void 统计判出的写本机库_开始结束都是极值时刻_矿上标的时段留着() {
+        DbCollector c = collector();
+        clock.plus(Duration.ofMinutes(10)); // 库的时钟 10:10:30
+        reading(0.2, 0);
+        src.stats.add(new Rows.Stat(CH4, GJH, t("2026-12-11 10:05:00"), t("2026-12-11 10:09:59"), 1.6, t("2026-12-11 10:02:30"), 0.2,
+                t("2026-12-11 10:00:10"), 0.5)); // 玉华那样标晚一个 5 分钟
+        c.realtimeCycle();
+        c.statsCycle(); // 启动：先补 24 小时曲线（只取甲烷 CO），不判
+        assertThat(local.jdbc().queryForObject("SELECT COUNT(*) FROM derived_alarm", Integer.class)).isZero();
+        c.statsCycle(); // 之后每 5 分钟回看：判
+        assertThat(row()).containsEntry("source_kind", "STAT_EXTREME").containsEntry("state", "ENDED").containsEntry("close_reason", "STAT_POINT")
+                .containsEntry("start_time", "2026-12-11 10:02:30").containsEntry("end_time", "2026-12-11 10:02:30")
+                .containsEntry("duration_estimated", 1).containsEntry("slot_start", "2026-12-11 10:05:00").containsEntry("peak_value", 1.6)
+                .containsEntry("ycbj_match_state", "UNREPORTED");
+        c.statsCycle(); // 再回看一次：不重复写
+        assertThat(local.jdbc().queryForObject("SELECT COUNT(*) FROM derived_alarm", Integer.class)).isEqualTo(1);
+    }
+
+    @Test
     void 没开就不判() {
         DetectProperties off = new DetectProperties(false, Duration.ofSeconds(90), Duration.ofMinutes(3), Duration.ofMinutes(30),
                 Duration.ofMinutes(6), Duration.ofMinutes(2), Duration.ofSeconds(90), Duration.ofSeconds(60), "R1");
