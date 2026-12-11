@@ -94,17 +94,12 @@ final class SnapshotBuilder {
             latest.computeIfAbsent(e.sensor(), k -> new HashMap<>())
                     .merge(e.type(), e, (a, b) -> b.start().isAfter(a.start()) ? b : a);
 
-        Map<String, Sensor> byCode = new HashMap<>();
-        for (Sensor s : sensors) byCode.put(s.code(), s);
-        // 标校引起的报警、故障（用户 12-11 定"标校不当报警"）：不进行中、不进报警列表（今日报警、逐小时、CO 超限次数都从列表算）
-        Set<String> calCaused = calibrationCaused(events, latest, byCode, now);
-
         // ---- 进行中（不管矿在不在线先算出来）----
         List<LiveAlarm> live = new ArrayList<>();
         Set<String> overSensors = new HashSet<>(); // 正在超限的测点（标校刚结束时也照样算最高值）
         Set<String> breakSensors = new HashSet<>(); // 正在断线的测点（曲线遮到现在）
         for (Sensor s : sensors) {
-            LiveAlarm a = liveOf(s, latest.get(s.code()), calCaused);
+            LiveAlarm a = liveOf(s, latest.get(s.code()));
             if (a == null) continue;
             live.add(a);
             if (Codes.T_OVER.equals(a.event().type())) overSensors.add(s.code());
@@ -137,6 +132,8 @@ final class SnapshotBuilder {
         GasAt ch4At = offline ? null : gasAt(ch4Max), coAt = offline ? null : gasAt(coMax);
 
         // ---- 曲线 ----
+        Map<String, Sensor> byCode = new HashMap<>();
+        for (Sensor s : sensors) byCode.put(s.code(), s);
         LocalDateTime trendFrom = now.truncatedTo(ChronoUnit.HOURS).minusHours(p.trendHours() - 1);
         Map<String, List<Span>> masks = masks(events, latest, byCode, breakSensors, trendFrom, now);
         boolean fill = rtLoaded && !offline;
@@ -160,8 +157,8 @@ final class SnapshotBuilder {
             recent = new ArrayList<>();
             // eventHours 内开始的、进行中的，加上 eventHours 内结束的（持续两天多的长报警刚恢复，也要进"最近恢复"，第十二轮 #9）
             for (AlarmEvent e : events)
-                if (!calCaused.contains(e.key()) && (!e.start().isBefore(eventsFrom) || liveKeys.contains(e.key())
-                        || (e.ended() && e.end() != null && !e.end().isBefore(eventsFrom)))) recent.add(e);
+                if (!e.start().isBefore(eventsFrom) || liveKeys.contains(e.key())
+                        || (e.ended() && e.end() != null && !e.end().isBefore(eventsFrom))) recent.add(e);
             recent = List.copyOf(recent);
             if (rtLoaded) {
                 ongoing = offline ? List.of() : List.copyOf(live);
@@ -177,15 +174,16 @@ final class SnapshotBuilder {
     /**
      * 一个测点此刻进行中的报警（#6、#7）：先找和实时表报警状态完全对上的那条（这种类型最新的一条、没结束），
      * 同一测点开始时间相差 SAME_INCIDENT 以内、也没结束的别的类型算同一事件；主报警有超限就用超限（报警时刻、声音只认超限），
-     * 其余放伴生类型。只要报警、故障、预警三档（标校不算进行中；标校引起的 calCaused 也不算）。
+     * 其余放伴生类型。只要报警、故障、预警三档（标校 007 不算进行中；标校期间报的超限、馈电异常等照算，用户 12-11 定：
+     * 类型不一样，出了 001 就是超限，不管是不是标校操作不当引起的）。
      */
-    private static LiveAlarm liveOf(Sensor s, Map<String, AlarmEvent> byType, Set<String> calCaused) {
+    private static LiveAlarm liveOf(Sensor s, Map<String, AlarmEvent> byType) {
         if (s.warn() == null || byType == null || !counts(s.warn())) return null;
         AlarmEvent hit = byType.get(s.warn());
-        if (hit == null || hit.ended() || calCaused.contains(hit.key())) return null;
+        if (hit == null || hit.ended()) return null;
         List<AlarmEvent> group = new ArrayList<>(List.of(hit));
         for (AlarmEvent o : byType.values())
-            if (o != hit && !o.ended() && counts(o.type()) && !calCaused.contains(o.key())
+            if (o != hit && !o.ended() && counts(o.type())
                     && Duration.between(o.start(), hit.start()).abs().compareTo(SAME_INCIDENT) <= 0) group.add(o);
         AlarmEvent main = group.stream().filter(e -> Codes.T_OVER.equals(e.type())).findFirst().orElse(hit);
         List<String> comp = group.stream().filter(e -> e != main).map(AlarmEvent::type).sorted().toList();
@@ -204,14 +202,16 @@ final class SnapshotBuilder {
 
     /**
      * 正在标校（#8、#17）：状态位是标校；或者这个测点最新的标校记录没结束、而且是 CALIBRATE_OPEN_MAX 内开始的；
-     * 或者标校刚结束不到 CALIBRATE_TAIL、此刻又没在超限（读数可能还没回落）。实时表报警状态是 007 不单独算（会卡住）。
+     * 或者标校刚结束不到 CALIBRATE_TAIL（读数可能还没回落）。实时表报警状态是 007 不单独算（会卡住）。
+     * 此刻正在超限的一律不算标校（用户 12-11 定：标校时出了超限也是超限报警；最高值跟着算，不然全屏在报、"最高"里却没有它）。
      */
     static boolean calibrating(Sensor s, Map<String, AlarmEvent> byType, boolean overNow, LocalDateTime now) {
+        if (overNow) return false;
         if ((s.status() & Codes.ST_CALIBRATE) != 0) return true;
         AlarmEvent c = byType == null ? null : byType.get(Codes.T_CALIBRATE);
         if (c == null) return false;
         if (!c.ended()) return !c.start().isBefore(now.minus(CALIBRATE_OPEN_MAX));
-        return !overNow && !c.until(now).isBefore(now.minus(CALIBRATE_TAIL));
+        return !c.until(now).isBefore(now.minus(CALIBRATE_TAIL));
     }
 
     /** 有数据：近 onlineWindowMinutes 有实时值，状态位不是分站故障、不巡检、暂停、传感器故障（断线的测点照样在更新时间）。 */
@@ -246,68 +246,22 @@ final class SnapshotBuilder {
             Map<String, Sensor> byCode, Set<String> breakSensors, LocalDateTime trendFrom, LocalDateTime now) {
         Map<String, List<Span>> out = new HashMap<>();
         for (AlarmEvent e : events) {
-            Span sp;
-            if (Codes.T_CALIBRATE.equals(e.type())) {
-                sp = calSpan(e, latest, byCode, now);
-            } else if (Codes.T_BREAK.equals(e.type())) {
-                LocalDateTime to;
-                if (e.ended()) {
-                    to = e.end() == null ? e.start() : e.end();
-                } else {
-                    boolean newest = latest.get(e.sensor()).get(e.type()) == e;
-                    Sensor s = byCode.get(e.sensor());
-                    boolean going = newest
-                            && (breakSensors.contains(e.sensor()) || (s != null && (s.status() & Codes.ST_SENSOR_FAULT) != 0));
-                    to = going ? now : e.start().plus(ORPHAN_BREAK);
-                }
-                sp = new Span(e.start(), to);
+            boolean cal = Codes.T_CALIBRATE.equals(e.type());
+            if (!cal && !Codes.T_BREAK.equals(e.type())) continue;
+            LocalDateTime from = cal ? e.start().minus(CALIBRATE_HEAD) : e.start();
+            LocalDateTime to;
+            if (e.ended()) {
+                to = (e.end() == null ? e.start() : e.end()).plus(cal ? CALIBRATE_TAIL : Duration.ZERO);
             } else {
-                continue;
+                boolean newest = latest.get(e.sensor()).get(e.type()) == e;
+                Sensor s = byCode.get(e.sensor());
+                boolean going = newest && (cal
+                        ? (s != null && (s.status() & Codes.ST_CALIBRATE) != 0) || !e.start().isBefore(now.minus(CALIBRATE_OPEN_MAX))
+                        : breakSensors.contains(e.sensor()) || (s != null && (s.status() & Codes.ST_SENSOR_FAULT) != 0));
+                to = going ? now : e.start().plus(cal ? ORPHAN_CALIBRATE : ORPHAN_BREAK);
             }
-            if (sp.to().isBefore(trendFrom)) continue;
-            out.computeIfAbsent(e.sensor(), k -> new ArrayList<>()).add(sp);
-        }
-        return out;
-    }
-
-    /**
-     * 一次标校占的时段 [开始 − 30 秒, 结束 + 2 分钟]（曲线遮挡、标校引起的报警共用）。没结束的：确实还在标（是这个测点最新的一条标校，
-     * 状态位是标校或 2 小时内开始）到现在，否则是孤儿，最多 15 分钟。
-     */
-    private static Span calSpan(AlarmEvent c, Map<String, Map<String, AlarmEvent>> latest, Map<String, Sensor> byCode,
-            LocalDateTime now) {
-        LocalDateTime from = c.start().minus(CALIBRATE_HEAD);
-        if (c.ended()) return new Span(from, (c.end() == null ? c.start() : c.end()).plus(CALIBRATE_TAIL));
-        boolean newest = latest.get(c.sensor()).get(c.type()) == c;
-        Sensor s = byCode.get(c.sensor());
-        boolean going = newest
-                && ((s != null && (s.status() & Codes.ST_CALIBRATE) != 0) || !c.start().isBefore(now.minus(CALIBRATE_OPEN_MAX)));
-        return new Span(from, going ? now : c.start().plus(ORPHAN_CALIBRATE));
-    }
-
-    /**
-     * 标校引起的报警、故障（用户 12-11 定"标校不当报警"；接入标准的状态位里这叫"标校报警"，调校时数据不是真实情况）：
-     * 同一测点、开始在一次标校的时段里（{@link #calSpan}），而且到此刻为止也没超出这个时段（已经结束的看结束时间、
-     * 没结束的看现在）。标校时段过了还没恢复的照真报警，不藏真超限。12-11 查库：近 30 天三个库十几条，
-     * 甲烷馈电异常和标校分秒不差的就有 6 条（不排掉会全屏、念出来）。
-     */
-    static Set<String> calibrationCaused(List<AlarmEvent> events, Map<String, Map<String, AlarmEvent>> latest,
-            Map<String, Sensor> byCode, LocalDateTime now) {
-        Map<String, List<Span>> spans = new HashMap<>();
-        for (AlarmEvent c : events)
-            if (Codes.T_CALIBRATE.equals(c.type()))
-                spans.computeIfAbsent(c.sensor(), k -> new ArrayList<>()).add(calSpan(c, latest, byCode, now));
-        if (spans.isEmpty()) return Set.of();
-        Set<String> out = new HashSet<>();
-        for (AlarmEvent e : events) {
-            List<Span> ss = spans.get(e.sensor());
-            if (ss == null || Codes.T_CALIBRATE.equals(e.type()) || !counts(e.type())) continue;
-            LocalDateTime until = e.until(now);
-            for (Span sp : ss)
-                if (!e.start().isBefore(sp.from()) && !e.start().isAfter(sp.to()) && !until.isAfter(sp.to())) {
-                    out.add(e.key());
-                    break;
-                }
+            if (to.isBefore(trendFrom)) continue;
+            out.computeIfAbsent(e.sensor(), k -> new ArrayList<>()).add(new Span(from, to));
         }
         return out;
     }
