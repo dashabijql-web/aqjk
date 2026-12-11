@@ -13,9 +13,25 @@ import com.xkjt.aqjk.screen.Codes.Level;
  * @param end        结束时间；没结束、或结束时间读不出来时是 null（看 {@link #ended}）
  * @param maxValue   报警期间最大值（MAX_VALUE；开关量是空的）
  * @param alarmValue 这个测点自己的报警值（实时表此刻的 ALARM_MAX；实时表里没有这个测点时是 null）
+ * @param source     哪来的：{@link #MINE} 矿上报的（报警表）、{@link #REALTIME} 平台按实时值判出的、{@link #STAT} 平台按 5 分钟统计判出的
+ *                   （平台判的只给没对上矿上报警记录的；计划"实时值判出的报警也算"3.7）
  */
 public record AlarmEvent(String key, String mine, String sensor, String sensorType, SensorKind gas, String type,
-        LocalDateTime start, LocalDateTime end, boolean ended, String address, String unit, Double maxValue, Double alarmValue) {
+        LocalDateTime start, LocalDateTime end, boolean ended, String address, String unit, Double maxValue, Double alarmValue,
+        String source) {
+
+    public static final String MINE = "MINE", REALTIME = "REALTIME", STAT = "STAT";
+
+    /** 矿上报的 */
+    public AlarmEvent(String key, String mine, String sensor, String sensorType, SensorKind gas, String type, LocalDateTime start,
+            LocalDateTime end, boolean ended, String address, String unit, Double maxValue, Double alarmValue) {
+        this(key, mine, sensor, sensorType, gas, type, start, end, ended, address, unit, maxValue, alarmValue, MINE);
+    }
+
+    /** 矿上报的（不是平台判的） */
+    public boolean fromMine() {
+        return MINE.equals(source);
+    }
 
     /** 报警档、故障档……（分站电源 4002 的"超限"算故障，见 {@link Codes#FAULT_SENSOR_TYPES}） */
     public Level level() {

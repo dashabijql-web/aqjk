@@ -88,10 +88,10 @@ final class SnapshotBuilder {
         // 实时一次都没取到时不算离线（不知道），A5 按库的状态标"连接中断"
         boolean offline = rtLoaded && (lastSeen == null || lastSeen.isBefore(now.minusMinutes(rules.mineOfflineMinutes())));
 
-        // 每个测点每种报警类型最新的一条
+        // 每个测点每种报警类型最新的一条（只看矿上报的：判进行中、遮曲线都按矿上的；平台判的另外并进计数，见 DbCollector.derivedEvents）
         Map<String, Map<String, AlarmEvent>> latest = new HashMap<>();
         for (AlarmEvent e : events)
-            latest.computeIfAbsent(e.sensor(), k -> new HashMap<>())
+            if (e.fromMine()) latest.computeIfAbsent(e.sensor(), k -> new HashMap<>())
                     .merge(e.type(), e, (a, b) -> b.start().isAfter(a.start()) ? b : a);
 
         // ---- 进行中（不管矿在不在线先算出来）----

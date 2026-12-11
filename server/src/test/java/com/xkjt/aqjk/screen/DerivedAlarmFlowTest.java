@@ -138,6 +138,43 @@ class DerivedAlarmFlowTest {
     }
 
     @Test
+    void 平台判的并进今日报警_矿上后来报了就只算矿上那条() {
+        DbCollector c = collector();
+        reading(1.5, 0);
+        c.realtimeCycle();
+        DbSnapshot s1 = snap.get();
+        assertThat(s1.mines().get(GJH).events()).anyMatch(e -> e.source().equals(AlarmEvent.REALTIME) && e.sensor().equals(CH4) && !e.ended());
+        assertThat(AlarmTally.day(s1.mines().get(GJH).events(), s1.now()).alarmToday()).isEqualTo(1);
+
+        // 矿上的报警记录 40 秒后到了：对上（MERGED），计数只剩矿上那条
+        src.changes.add(Fx.alarm("9001", CH4, Codes.T_OVER, "2026-12-11 10:00:40", null, "2026-12-11 10:00:45"));
+        clock.plus(Duration.ofSeconds(20));
+        c.realtimeCycle();
+        DbSnapshot s2 = snap.get();
+        assertThat(row()).containsEntry("ycbj_match_state", "MERGED");
+        assertThat(s2.mines().get(GJH).events()).noneMatch(e -> !e.fromMine());
+        assertThat(AlarmTally.day(s2.mines().get(GJH).events(), s2.now()).alarmToday()).isEqualTo(1);
+    }
+
+    @Test
+    void 矿上第二天补传的_对账时改成后来补的() {
+        DbCollector c = collector();
+        reading(1.5, 0);
+        c.realtimeCycle();
+        clock.plus(Duration.ofSeconds(100));
+        reading(0.2, 0);
+        c.realtimeCycle(); // 等够 90 秒没有：矿上没传；读数也恢复了
+        clock.plus(Duration.ofMinutes(10));
+        c.realtimeCycle(); // 结束 3 分钟后不再放内存
+        assertThat(row()).containsEntry("ycbj_match_state", "UNREPORTED").containsEntry("state", "ENDED");
+        assertThat(c.detector().current()).isEmpty();
+        src.full.add(Fx.alarm("9002", CH4, Codes.T_OVER, "2026-12-11 10:00:25", "2026-12-11 10:01:30", "2026-12-12 09:00:00"));
+        c.reconcile();
+        assertThat(row()).containsEntry("ycbj_match_state", "LATE_MERGED").containsEntry("matched_ycbj_key", CH4 + "|001|2026-12-11 10:00:25");
+        assertThat(snap.get().mines().get(GJH).events()).noneMatch(e -> !e.fromMine());
+    }
+
+    @Test
     void 没开就不判() {
         DetectProperties off = new DetectProperties(false, Duration.ofSeconds(90), Duration.ofMinutes(3), Duration.ofMinutes(30),
                 Duration.ofMinutes(6), Duration.ofMinutes(2), Duration.ofSeconds(90), Duration.ofSeconds(60), "R1");

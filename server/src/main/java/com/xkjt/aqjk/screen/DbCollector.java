@@ -73,6 +73,8 @@ final class DbCollector {
     private final DerivedAlarmStore store;
     /** 重启后本机库里没结束的已经接回来了 */
     private boolean restored;
+    /** 本机库里近 eventHours 的平台判出的（启动、每次对账载入；内存里判定器手上的更新，并的时候以内存为准） */
+    private final Map<String, Derived> recentDerived = new HashMap<>();
     /** 内存里看不出标校起点、查日表查到的：测点 → 起点（标校位掉了就扔掉） */
     private final Map<String, LocalDateTime> calSince = new HashMap<>();
     private List<Sensor> sensors;
@@ -189,6 +191,7 @@ final class DbCollector {
                 List<Derived> back = store.loadOpen(db, rules);
                 detector.restore(back);
                 if (!back.isEmpty()) log.info("{} 接回本机库里没结束的平台判出报警 {} 条", name, back.size());
+                loadDerived(now);
             }
             restored = true;
             Map<String, Sensor> byCode = new HashMap<>();
@@ -338,7 +341,62 @@ final class DbCollector {
     /** 每 30 分钟对账：整个重新载入（补增量漏掉的、库里删掉的、旧系统把 UPDATETIME 写坏的）。 */
     void reconcile() {
         loadAlarms("对账");
+        if (detector != null && restored) {
+            try {
+                loadDerived(estimatedDbNow());
+                lateMerge(estimatedDbNow());
+            } catch (RuntimeException e) {
+                log.warn("{} 平台判出的报警对账出错：{}", name, e.toString());
+            }
+        }
         rebuild();
+    }
+
+    /** 从本机库载入近 eventHours 的平台判出的（并进计数用） */
+    private void loadDerived(LocalDateTime now) {
+        if (store == null) return;
+        recentDerived.clear();
+        for (Derived d : store.loadSince(db, now.minusHours(p.eventHours()), rules)) recentDerived.put(d.uid, d);
+    }
+
+    /**
+     * 矿上后来补传了报警记录（第二天整批重传等）：本机库里"矿上没传"的（内存里判定器手上的它们自己会对），对上了改成"后来补的"。
+     * 只认开始不早于平台那条 2 分钟以前的矿上记录（矿上结束后读数还超才另开的那种，不能拿之前那条来对）。
+     */
+    private void lateMerge(LocalDateTime now) {
+        if (store == null || !alarms.loaded()) return;
+        Set<String> inMemory = new HashSet<>();
+        for (Derived d : detector.current()) inMemory.add(d.uid);
+        for (Derived d : statDetector.recent()) inMemory.add(d.uid);
+        Map<String, List<AlarmEvent>> alarmsOf = new HashMap<>();
+        for (AlarmEvent e : alarms.events(code -> null, rules))
+            if (e.level() == Codes.Level.ALARM) alarmsOf.computeIfAbsent(e.sensor(), k -> new ArrayList<>(2)).add(e);
+        List<Derived> changed = new ArrayList<>();
+        for (Derived d : recentDerived.values()) {
+            if (!"UNREPORTED".equals(d.ycbj) || d.active || inMemory.contains(d.uid)) continue;
+            for (AlarmEvent e : alarmsOf.getOrDefault(d.sensor, List.of())) {
+                if (e.start().isBefore(d.start.minus(detectProps.matchSlack())) || e.start().isAfter(d.end.plus(detectProps.matchSlack()))) continue;
+                d.ycbj = "LATE_MERGED";
+                d.matchedKey = e.key();
+                d.matchedAt = now;
+                changed.add(d);
+                break;
+            }
+        }
+        if (changed.isEmpty()) return;
+        store.save(changed, clock.millis());
+        log.info("{} 矿上后来补传、对上了平台判出的 {} 条", name, changed.size());
+    }
+
+    /** 平台判出、没对上矿上报警记录的（近 eventHours 开始的和还在进行的），转成报警事件并进计数 */
+    private List<AlarmEvent> derivedEvents(LocalDateTime now) {
+        Map<String, Derived> all = new HashMap<>(recentDerived);
+        for (Derived d : detector.current()) all.put(d.uid, d);
+        for (Derived d : statDetector.recent()) all.put(d.uid, d);
+        LocalDateTime from = now.minusHours(p.eventHours());
+        List<AlarmEvent> out = new ArrayList<>();
+        for (Derived d : all.values()) if (d.unmatched() && (d.active || !d.start.isBefore(from))) out.add(d.toEvent());
+        return out;
     }
 
     private void loadAlarms(String why) {
@@ -446,6 +504,11 @@ final class DbCollector {
         Map<String, Sensor> byCode = new HashMap<>();
         if (sensors != null) for (Sensor s : sensors) byCode.put(s.code(), s);
         List<AlarmEvent> events = alarms.loaded() ? alarms.events(byCode::get, rules) : null;
+        if (events != null && detector != null) {
+            events = new ArrayList<>(events);
+            events.addAll(derivedEvents(now));
+            events.sort(java.util.Comparator.comparing(AlarmEvent::start).reversed().thenComparing(AlarmEvent::key)); // 和 AlarmBook 一样新的在前
+        }
         return builder.build(new SnapshotBuilder.Input(db, name, ++version, t, now, mines, sensors, lastUpload, Map.copyOf(lastSeen),
                 events, stats, pReal, pAlarm, pReconcile, pStats));
     }

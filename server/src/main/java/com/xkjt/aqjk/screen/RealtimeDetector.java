@@ -100,6 +100,17 @@ final class RealtimeDetector {
             return dir == Dir.STATUS ? "REALTIME_STATUS" : "REALTIME_VALUE";
         }
 
+        /** 没对上矿上的报警记录（还在等、或等过了没有）：这种才单独算一条报警 */
+        boolean unmatched() {
+            return "PENDING".equals(ycbj) || "UNREPORTED".equals(ycbj);
+        }
+
+        /** 转成报警事件（并进今日报警等计数；key 用 event_uid，和矿上的不会重） */
+        AlarmEvent toEvent() {
+            return new AlarmEvent(uid, mine, sensor, sensorType, gas, alarmType, start, end, !active, address, unit, peak, threshold,
+                    "STAT_EXTREME".equals(sourceKind()) ? AlarmEvent.STAT : AlarmEvent.REALTIME);
+        }
+
         /** [start, until(now)] 和 [from, to] 有没有重叠 */
         boolean overlaps(LocalDateTime from, LocalDateTime to, LocalDateTime now) {
             return !start.isAfter(to) && !until(now).isBefore(from);

@@ -58,6 +58,12 @@ final class DerivedAlarmStore {
         });
     }
 
+    /** 这个库近期的（start 不早于 from 的，和还没结束的）：并进计数、对账时用 */
+    List<Derived> loadSince(String dbKey, LocalDateTime from, SensorRules rules) {
+        return jdbc.query("SELECT * FROM derived_alarm WHERE db_key = ? AND (state = 'ACTIVE' OR start_ms >= ?)", (rs, i) -> row(rs, rules),
+                dbKey, ms(from));
+    }
+
     /** 这个测点 [from, to] 里有过的平台判出的（实时的、统计的；统计判的看要不要另算） */
     List<Derived> overlapping(String sensor, LocalDateTime from, LocalDateTime to, SensorRules rules) {
         return jdbc.query("SELECT * FROM derived_alarm WHERE sensor_code = ? AND start_ms <= ? AND (end_ms IS NULL OR end_ms >= ?)",
