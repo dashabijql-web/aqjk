@@ -35,7 +35,19 @@ export function dbHealth(h, now, up) {
   const rt = partState(h.realtime, now, up)
   const al = partState(h.alarms, now, up)
   const state = worse(rt, al)
-  const scope = rt !== 'ok' && al !== 'ok' ? 'all' : rt !== 'ok' ? 'realtime' : 'alarms'
+  const scope = rt === 'ok' && al === 'ok' ? 'all' : rt !== 'ok' && al !== 'ok' ? 'all' : rt !== 'ok' ? 'realtime' : 'alarms'
+  // 实时、报警各自的状态和字（第十三轮 #4、#10：只有报警坏了时不能把实时的数压暗、换掉"最后上传"；
+  // 实时滞后 + 报警中断时，实时那边要写"滞后"不是"中断"）
+  const piece = (st, q) => {
+    const e = !q || !q.loaded
+    const lg = lagOf(q, now)
+    const sp = hhmm(q && q.okAt)
+    const lb = st === 'ok' ? '' : st === 'loading' ? '载入中' : st === 'stale' ? lagText(lg) : e || !sp ? '中断' : `停 ${sp}`
+    // frozen：有旧数、但停住了（滞后或中断）
+    return { state: st, empty: e, lag: lg, stop: sp, label: lb, frozen: !e && (st === 'stale' || st === 'down') }
+  }
+  const rtP = piece(rt, h.realtime)
+  const alP = piece(al, h.alarms)
   const p = scope === 'alarms' ? h.alarms : scope === 'realtime' ? h.realtime : SEV[rt] >= SEV[al] ? h.realtime : h.alarms
   const empty = !p || !p.loaded
   const lag = lagOf(p, now)
@@ -56,7 +68,7 @@ export function dbHealth(h, now, up) {
   const text = (st, q) => (st === 'ok' ? '正常' : st === 'loading' ? '载入中' : st === 'stale' ? lagText(lagOf(q, now)) : q && q.loaded && q.okAt ? `中断 · 停在 ${hhmm(q.okAt)}` : '中断')
   const statsText = stats === 'ok' ? '正常' : stats === 'loading' ? '载入中' : stats === 'none' ? '未载入' : `${lagText(statsLag)}`
   return {
-    key: h.key, name: h.name, state, scope, empty, lag, stop, label, rt, al, stats, statsLag, recon, dataTime: h.dataTime,
+    key: h.key, name: h.name, state, scope, empty, lag, stop, label, rt, al, rtP, alP, stats, statsLag, recon, dataTime: h.dataTime,
     rtText: text(rt, h.realtime), alText: text(al, h.alarms), statsText,
   }
 }
@@ -88,18 +100,22 @@ export function useDataHealth(data, restricted = () => false) {
   })
   const byDb = computed(() => Object.fromEntries(dbs.value.map((x) => [x.key, x])))
 
-  /** 一个矿的数据状态：所在库正常、这个矿也知道是什么状态时是 null */
+  /**
+   * 一个矿的数据状态：所在库正常、这个矿也知道是什么状态时是 null。
+   * rtFrozen / alFrozen：实时 / 报警有旧数但停住了（各组件按它们分开标：实时停了才压暗读数、换掉"最后上传"）
+   */
   function mineDq(m) {
     const d = byDb.value[m.db]
-    if (!d) return m.status === 'unknown' ? { state: 'down', empty: true, label: '中断', scope: 'all' } : null
+    if (!d) return m.status === 'unknown' ? { state: 'down', empty: true, label: '中断', scope: 'all', rtKnown: m.lastTime != null } : null
     if (d.state === 'ok' && m.status !== 'unknown') return null
+    const parts = { rtFrozen: d.rtP.frozen, alFrozen: d.alP.frozen }
     if (m.status === 'unknown') {
       // 什么都不知道（实时没取到），或报警不知道（实时好的）
       const state = d.state === 'ok' ? 'loading' : d.state === 'stale' ? 'down' : d.state
       const label = state === 'loading' ? '载入中' : '中断'
-      return { ...d, state, label, empty: true, rtKnown: m.lastTime != null }
+      return { ...d, ...parts, state, label, empty: true, rtKnown: m.lastTime != null }
     }
-    return { ...d, empty: false, rtKnown: true }
+    return { ...d, ...parts, empty: false, rtKnown: true }
   }
 
   const view = computed(() => {
@@ -116,7 +132,8 @@ export function useDataHealth(data, restricted = () => false) {
       const ms = mines.filter((m) => m.region === r.key)
       let dq = null
       for (const m of ms) if (m.dq && (!dq || SEV[m.dq.state] > SEV[dq.state])) dq = m.dq
-      return { ...r, dq: dq && { ...dq, rtEmpty: r.online == null, alEmpty: r.alarmNow == null } }
+      // rtEmpty：实时没取到（在线数是 null）；alEmpty：报警表没取到（今日报警是 null）；liveEmpty：进行中不知道（实时或报警有一个没取到）
+      return { ...r, dq: dq && { ...dq, rtEmpty: r.online == null, alEmpty: r.alarmToday == null, liveEmpty: r.alarmNow == null } }
     })
     return { ...d, mines, regions }
   })
@@ -141,21 +158,22 @@ export function useDataHealth(data, restricted = () => false) {
     return { state: allStale ? 'stale' : 'down', text, title }
   })
 
-  /** 这类数（rt 实时 / al 报警）哪几个片区没算进来或停住了：[{ key, short, empty, label }] */
+  /**
+   * 这类数哪几个片区没算进来或停住了：[{ key, short, empty, state, label }]。
+   * kind：rt 实时（在线、测点）；al 报警表（今日报警、曲线）；live 进行中的报警（实时、报警两张表都要有）
+   */
   function notIn(kind) {
     const v = view.value
     if (!v) return []
     const out = []
     for (const r of v.regions) {
       const dq = r.dq
-      if (!dq || dq.state === 'loading') {
-        if (dq && (kind === 'rt' ? dq.rtEmpty : dq.alEmpty)) out.push({ key: r.key, short: REGIONS[r.key]?.short || r.name, empty: true, label: '载入中' })
-        continue
-      }
-      const empty = kind === 'rt' ? dq.rtEmpty : dq.alEmpty
-      if (kind === 'rt' && dq.scope === 'alarms') continue // 只有报警坏了：实时的数没问题
-      if (kind === 'al' && dq.scope === 'realtime' && !empty) continue
-      out.push({ key: r.key, short: REGIONS[r.key]?.short || r.name, empty, label: empty ? '中断' : dq.label })
+      if (!dq || !dq.rtP) continue
+      const p = kind === 'rt' ? dq.rtP : kind === 'al' ? dq.alP : SEV[dq.rtP.state] >= SEV[dq.alP.state] ? dq.rtP : dq.alP
+      const empty = kind === 'rt' ? dq.rtEmpty : kind === 'al' ? dq.alEmpty : dq.liveEmpty
+      if (p.state === 'ok' && !empty) continue
+      const state = empty && p.state === 'ok' ? 'loading' : p.state
+      out.push({ key: r.key, short: REGIONS[r.key]?.short || r.name, empty, state, label: empty ? (state === 'loading' ? '载入中' : '中断') : p.label })
     }
     return out
   }

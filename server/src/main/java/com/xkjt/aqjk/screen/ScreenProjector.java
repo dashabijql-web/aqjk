@@ -418,6 +418,8 @@ public class ScreenProjector {
         } else if (e.gas() != null && e.level() == Level.ALARM) {
             value = a.value();
         }
+        // 甲烷 / CO 读数有负的零漂（-0.02）：归 0，免得页面和语音出现"百分之负零点零二"（第十三轮 #7）
+        if (e.gas() != null && value instanceof Double d && d < 0) value = 0.0;
         return row(m, e, a.companions(), value, null, null, true);
     }
 

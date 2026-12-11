@@ -60,8 +60,9 @@ export function useAlarmMoment(data, { seconds, operating, onStart }) {
     const fresh = gasLive.value.filter((a) => !seen.has(a.id))
     fresh.forEach((a) => seen.add(a.id))
     const now = Date.now()
-    const { quiet, loud: cand } = baseline(d, fresh)
-    quiet.forEach((a) => last.set(keyOf(a), now)) // 开页时已经在报的、后来才载入的库里早就在报的：只记下
+    // 开页时已经在报的、后来才载入的库里早就在报的：只记进 seen（不弹），不进 10 分钟防抖表——
+    // 它恢复后同一测点再报是新的一次，要弹（第十三轮 #6）
+    const { loud: cand } = baseline(d, fresh)
     // 横幅上那条恢复了：横幅立刻退
     if (moment.value && !alarm.value) end()
     const loud = cand.filter((a) => !(now - (last.get(keyOf(a)) ?? -Infinity) < DEBOUNCE_MS))

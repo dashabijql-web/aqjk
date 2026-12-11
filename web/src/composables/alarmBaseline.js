@@ -9,7 +9,7 @@ export const keyOf = (a) => `${a.id && a.id.includes('|') ? a.id.split('|')[0] :
 
 /** 库第一次载入（开页那一刻之后才载入）时，开始超过这么久的存量报警只记下、不弹不连响（交给 3 分钟一次的提醒） */
 export const BASELINE_OLD_MS = 2 * 60000
-/** 报警数据的 okAt 一下往前跳了这么多：说明中间断过，这一轮算"库刚恢复" */
+/** 上一轮时报警数据已经停了这么久、这一轮又往前走了：算"库刚恢复" */
 const RECOVER_GAP_MS = 60000
 
 /**
@@ -24,20 +24,24 @@ const RECOVER_GAP_MS = 60000
 export function makeBaseline() {
   const done = new Set()
   const prevOk = new Map()
+  let prevNow = null
   let first = true
   return function split(d, fresh) {
     const db = Object.fromEntries((d.mines || []).map((m) => [m.code, m.db || '*']))
     const dbOf = (code) => db[code] || '*'
     const health = d.health || [{ key: '*', alarms: { loaded: true } }] // 没有 health（旧数据）：当成一个库
     const now = Number.isFinite(parseTime(d.serverTime)) ? parseTime(d.serverTime) : Date.now()
+    // 刚恢复：上一轮时这个库的报警就已经停了 60 秒以上（上一轮的"现在"减上一轮的 okAt），这一轮 okAt 往前走了。
+    // 只看 okAt 跳了多少不行：标签页在后台时浏览器一分钟才取一次，okAt 本来就跳 60 秒以上（第十三轮 #13）
     const recovered = new Set()
     for (const h of health) {
       const t = parseTime(h.alarms?.okAt)
       if (!Number.isFinite(t)) continue
       const p = prevOk.get(h.key)
-      if (p != null && t - p > RECOVER_GAP_MS) recovered.add(h.key)
+      if (p != null && prevNow != null && prevNow - p > RECOVER_GAP_MS && t > p) recovered.add(h.key)
       prevOk.set(h.key, t)
     }
+    prevNow = now
     const quiet = []
     const loud = []
     for (const a of fresh) {

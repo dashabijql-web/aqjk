@@ -62,7 +62,8 @@ export const moreLine = (n) => (n <= MORE_MAX ? `另有${n}处` : '另有多处'
 // 甲烷超限 / 断电 > CO 超限 / 断电 > 甲烷馈电异常 > CO 馈电异常；同一档按超限倍数（读数 / 报警值）从高到低
 const tier = (a) => (a.type === '003' ? 2 : 0) + (isCh4(a) ? 0 : 1)
 export function rank(list) {
-  const ratio = (a) => (num(a.value) ?? 0) / (num(a.alarmValue) || 1)
+  // 没有报警值（或是 0）的按常见报警值算：甲烷 1%、CO 24ppm（第十三轮 #7：原来按 1 算，CO 30ppm 会排到 289ppm 前面）
+  const ratio = (a) => (num(a.value) ?? 0) / (num(a.alarmValue) > 0 ? num(a.alarmValue) : isCh4(a) ? 1 : 24)
   return [...list].sort((a, b) => (tier(a) - tier(b)) || (ratio(b) - ratio(a)))
 }
 
@@ -88,7 +89,9 @@ export function sayParts(list, demo = false) {
   rank(list).slice(0, 3).forEach((a, i) => {
     const ch4 = isCh4(a)
     const t = typeWord(a)
-    out.push({ key: placeLine(a.mineName, a.address, ch4, t), alt: genericLine(a.mineName, ch4, t), gap: i ? GAP_LONG : GAP_SHORT })
+    // 断电、馈电异常：语音包（12-09 生成）里没有这类句子，直接整句退回本机语音，不去白取两段（第十三轮 #7）
+    if (t !== '超限') out.push({ key: null, gap: i ? GAP_LONG : GAP_SHORT })
+    else out.push({ key: placeLine(a.mineName, a.address, ch4, t), alt: genericLine(a.mineName, ch4, t), gap: i ? GAP_LONG : GAP_SHORT })
     const r = readingLine(a.value, ch4)
     if (r !== null) out.push({ key: r || null, gap: GAP_SHORT }) // key 为 null：语音包里没有这个读数，整句退回本机语音
   })

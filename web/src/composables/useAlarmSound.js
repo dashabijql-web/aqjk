@@ -48,56 +48,71 @@ export function useAlarmSound(data, enabled, demo = () => false, ready = () => t
   })
 
   const seen = new Set()
-  const lastBurst = new Map() // 测点|类型 → 上次连响的时刻
+  const lastBurst = new Map() // 测点|类型 → 上次连响的时刻（只记真连响过的，开页存量不记，第十三轮 #6）
+  const heard = new Set() // 念过至少一遍的报警 id
   const baseline = makeBaseline()
   let lastBurstAt = -Infinity // 上一次开始连响的时刻
   let lastRing = 0 // 上一次响完（念完）的时刻；浏览器拦着没响出来的不算，解锁后马上补响
-  let busy = false // 正在响或念：定时提醒不插进来，下一次连响等这句念完（12-09 用户：没念完就被新的"嘀嘀"打断、从头再念）
+  let busy = false // 正在响或念
   let gen = 0 // 静音、关声音时加一：正在进行的连响就此打住
-  let bursting = false
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
   const can = () => enabled() && ready()
 
-  // 响一次 = 一组提示音 + 1.8 秒后念；念完才 resolve。返回 false = 这次没响出来
+  // 响一次 = 一组提示音 + 1.8 秒后念；念完才 resolve。返回 false = 这次没响出来。只由下面的队列调用，不会两个同时开口
   async function announce(g) {
-    if (!can() || !ringing.value.length || g !== gen) return false
+    if (busy || !can() || !ringing.value.length || g !== gen) return false
     preloadAlarm(ringing.value, demo()) // 提示音响的这 1.8 秒里先把语音包的几段取好、解码好
     if (!alarmTone()) return false
     busy = true
     try {
       await sleep(SAY_DELAY_MS)
-      if (can() && ringing.value.length && g === gen) await speakAlarm(ringing.value, demo())
+      const list = ringing.value
+      if (can() && list.length && g === gen) {
+        await speakAlarm(list, demo())
+        list.forEach((a) => heard.add(a.id))
+      }
     } finally {
       busy = false
       lastRing = Date.now()
     }
     return true
   }
-  // 刚超限：连响 2 次，第 2 次在第 1 次念完 3 秒后。已经在连响时又来新的：不另起一轮（下一次念的时候会把新的一起念进去）；
-  // 正在念定时提醒时，等它念完再连响
-  async function burst() {
-    if (bursting) return
-    bursting = true
-    lastBurstAt = Date.now()
+
+  // 一条队列串行念（第十三轮 #2：原来连响中来的新报警被丢掉、两个"只念一次"会同时开口）。
+  // 要念的事合成一件排着：ids 是这次因为哪几条要念，times 念几遍（刚超限 2 遍，错峰恢复、定时提醒 1 遍）；
+  // 轮到它时这几条如果已经在前面那次里念过了，少念一遍
+  let pend = null
+  let running = false
+  function request(ids, times) {
+    if (!pend) pend = { ids: new Set(), times: 0 }
+    ids.forEach((id) => pend.ids.add(id))
+    pend.times = Math.max(pend.times, times)
+    pump()
+  }
+  async function pump() {
+    if (running) return
+    running = true
     try {
-      while (busy) await sleep(300)
-      const g = gen
-      for (let i = 0; i < BURST_TIMES; i++) {
-        if (i) await sleep(BURST_GAP_MS)
-        if (!(await announce(g))) break
+      while (pend) {
+        const job = pend
+        pend = null
+        const g = gen
+        const already = job.ids.size > 0 && [...job.ids].every((id) => heard.has(id))
+        const times = Math.max(1, job.times - (already ? 1 : 0))
+        if (job.times >= BURST_TIMES) lastBurstAt = Date.now()
+        for (let i = 0; i < times; i++) {
+          if (i) await sleep(BURST_GAP_MS)
+          if (g !== gen || !(await announce(g))) break
+        }
       }
     } finally {
-      bursting = false
+      running = false
     }
   }
-  // 只念一次：等正在念的、正在连响的完了再开口
-  async function once() {
-    while (busy || bursting) await sleep(300)
-    await announce(gen)
-  }
-  // 静音、关声音：正在进行的连响打住，提示音和语音马上停
+  // 静音、关声音：正在进行的连响打住、排着的不念了，提示音和语音马上停
   function hush() {
     gen++
+    pend = null
     stopTone()
     stopSpeak()
   }
@@ -107,26 +122,31 @@ export function useAlarmSound(data, enabled, demo = () => false, ready = () => t
     const t = Date.now()
     const fresh = live.value.filter((a) => !seen.has(a.id))
     fresh.forEach((a) => seen.add(a.id))
-    // 结束了的从静音表里去掉；静音期间变严重了的，解除静音、马上响
     const ids = new Set(live.value.map((a) => a.id))
+    for (const id of heard) if (!ids.has(id)) heard.delete(id)
+    // 结束了的从静音表里去掉；静音期间变严重了的，解除静音、马上响。
+    // 那条报警所在的库此刻实时或报警没载入（后端刚重启）：列表里没有它不等于结束了，静音留着（第十三轮 #3）
+    const loadedDb = new Set((d.health || []).filter((h) => h.realtime?.loaded && h.alarms?.loaded).map((h) => h.key))
     let woke = false
     const m = new Map()
     for (const [id, snap] of snoozed.value) {
-      if (!ids.has(id)) continue
+      if (!ids.has(id)) {
+        if (d.health && snap.db && !loadedDb.has(snap.db)) m.set(id, snap)
+        continue
+      }
       const a = live.value.find((x) => x.id === id)
       if (snap.until > t && worse(a, snap)) { woke = true; continue }
       m.set(id, snap)
     }
     if (m.size !== snoozed.value.size) snoozed.value = m
-    // 打开页面时已经在报的、后来才载入的库里早就在报的：不连响，交给定时提醒（入场动画走完就来第一次）
-    const { quiet, loud: cand, recovered, dbOf } = baseline(d, fresh)
-    quiet.forEach((a) => lastBurst.set(keyOf(a), t))
+    // 打开页面时已经在报的、后来才载入的库里早就在报的：不连响，交给定时提醒（入场动画走完就来第一次）；也不进防抖表
+    const { loud: cand, recovered, dbOf } = baseline(d, fresh)
     const loud = cand.filter((a) => !(t - (lastBurst.get(keyOf(a)) ?? -Infinity) < BURST_DEBOUNCE_MS))
     loud.forEach((a) => lastBurst.set(keyOf(a), t))
     if (!loud.length && !woke) return
-    // 几个库错开几秒恢复：这一批都来自刚恢复的库、30 秒内刚连响过 → 只追加念一次（等上一句念完），不再连响
-    if (!woke && loud.every((a) => recovered.has(dbOf(a.mineCode))) && t - lastBurstAt < RELAY_SOUND_MS) once()
-    else burst()
+    // 几个库错开几秒恢复：这一批都来自刚恢复的库、30 秒内刚连响过 → 只追加念一次，不再连响
+    const relay = !woke && loud.every((a) => recovered.has(dbOf(a.mineCode))) && t - lastBurstAt < RELAY_SOUND_MS
+    request(loud.map((a) => a.id), relay ? 1 : BURST_TIMES)
   }, { immediate: true })
 
   watch(enabled, (on) => { if (!on) hush() })
@@ -134,7 +154,7 @@ export function useAlarmSound(data, enabled, demo = () => false, ready = () => t
   // 每秒看一次：有在响的超限、没在响或念、离上次响完过了 3 分钟（或者还从没响出来过），就响一次
   const tick = setInterval(() => {
     now.value = Date.now()
-    if (!busy && !bursting && ringing.value.length && now.value - lastRing >= REPEAT_MS) announce(gen)
+    if (!running && !busy && ringing.value.length && now.value - lastRing >= REPEAT_MS) request([], 1)
   }, 1000)
   onBeforeUnmount(() => {
     clearInterval(tick)
@@ -149,7 +169,8 @@ export function useAlarmSound(data, enabled, demo = () => false, ready = () => t
     snooze() {
       const until = Date.now() + SNOOZE_MS
       const m = new Map(snoozed.value)
-      for (const a of ringing.value) m.set(a.id, { until, value: a.value })
+      const dbOf = (code) => (data.value?.mines || []).find((x) => x.code === code)?.db || null
+      for (const a of ringing.value) m.set(a.id, { until, value: a.value, db: dbOf(a.mineCode) })
       snoozed.value = m
       hush()
       now.value = Date.now()

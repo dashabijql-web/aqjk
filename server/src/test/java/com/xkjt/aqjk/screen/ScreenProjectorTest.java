@@ -297,6 +297,12 @@ class ScreenProjectorTest {
         assertThat(live.unit()).isEqualTo("%CH4");
         assertThat(ended.ongoing()).isFalse();
         assertThat(ended.value()).isNull(); // 已结束的馈电异常：MAX_VALUE 查库全是 0，没意义
+
+        // 负的零漂归 0（第十三轮 #7）
+        Sensor neg = sensor(XINAN, "0001", "M2", "回风甲烷2", -0.02, "003", 0, NOW.minusSeconds(20), 1.0);
+        ScreenView w = view(List.of(snap("sg", 1, NOW, List.of(neg),
+                List.of(alarm("3", neg.code(), "003", "2026-12-11 00:58:00", null, "x", 0.0)))), only(XINAN));
+        assertThat(w.alarms().get(0).value()).isEqualTo(0.0);
         assertThat(v.mines().get(0).status()).isEqualTo("alarm");
     }
 

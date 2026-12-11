@@ -172,6 +172,7 @@ export const voiceName = () => (wantPack && packInfo ? `离线语音包（${pack
 let speakGen = 0
 let active = null // { finish }
 let pendingTimer = null
+let pendingResolve = null // 那 150ms 等待的 resolve：静音时要让它马上结束
 
 // 用语音包念：几段都取到、解码好才开始，首尾相接排好时间一起放；念完（或被停掉）时 resolve。
 // 缺段、取不到、解码失败：resolve { ok: false }，由 speakAlarm 退回本机语音
@@ -261,7 +262,9 @@ export async function speakAlarm(list, demo = false) {
   const ss = window.speechSynthesis
   if (ss.speaking || ss.pending) {
     ss.cancel()
-    await new Promise((r) => { pendingTimer = setTimeout(r, 150) })
+    // 等它停下来再念；这 150ms 里被静音、关声音时 stopSpeak 会让这里马上结束（第十三轮 #1：原来只清定时器、这里永远等着，整页不再出声）
+    await new Promise((r) => { pendingResolve = r; pendingTimer = setTimeout(r, 150) })
+    pendingResolve = null
     if (g !== speakGen) return null // 这 150ms 里被静音、关声音了
   }
   const r = await say(sayText(list, demo))
@@ -272,6 +275,7 @@ export async function speakAlarm(list, demo = false) {
 export function stopSpeak() {
   speakGen++
   clearTimeout(pendingTimer)
+  if (pendingResolve) { pendingResolve(); pendingResolve = null }
   if ('speechSynthesis' in window) window.speechSynthesis.cancel()
   if (active) active.finish(false, 'stopped')
   active = null
