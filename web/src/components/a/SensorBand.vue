@@ -44,12 +44,14 @@ const props = defineProps({
 })
 const RULE = '有效测点里近 30 分钟有数据、状态不是故障类的算在线。局扇、主扇、设备开停数的是开停传感器个数，不是风机台数。"未载入"是数据库连不上、没取到；"未接入"是这个矿没有这类测点'
 const dqOf = (code) => props.mines.find((m) => m.code === code)?.dq || null
-// 悬停明细里矿名后面：（滞后）（中断）（载入中），和（离线）分开
+// 悬停明细里矿名后面：（滞后）（中断）（载入中），和（离线）分开。
+// 在线只看实时表：只有报警没载入 / 停住时不标、不压暗（第十三轮 #5）
+const rtState = (dq) => (!dq ? 'ok' : dq.rtP ? dq.rtP.state : dq.state)
 const tag = (code) => {
-  const dq = dqOf(code)
-  return !dq ? '' : dq.state === 'loading' ? '载入中' : dq.state === 'stale' ? '滞后' : '中断'
+  const st = rtState(dqOf(code))
+  return st === 'ok' ? '' : st === 'loading' ? '载入中' : st === 'stale' ? '滞后' : '中断'
 }
-const frozenRegion = (key) => props.mines.some((m) => m.region === key && m.dq && !m.dq.empty && m.dq.state !== 'loading')
+const frozenRegion = (key) => props.mines.some((m) => m.region === key && m.dq?.rtFrozen)
 // ?skind=ch4 让某一格一打开就弹着（截图用）
 const hover = ref(new URLSearchParams(location.search).get('skind'))
 // 只看部分矿的账号：没有矿的片区不画（第十二轮 #24）

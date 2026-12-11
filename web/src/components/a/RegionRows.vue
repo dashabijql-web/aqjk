@@ -8,8 +8,8 @@
       <span>今日报警</span>
     </div>
     <!-- 数据新鲜度（A5，第十二轮第 6 题 3）：没取到的数写"—"（靛紫，不变橙）；有问题的片区在名字下面一行靛紫小字（连接中断 / 滞后 3 分 / 停 10:00），
-         停住的旧数压暗 -->
-    <div v-for="r in regions" :key="r.key" class="row" :class="{ stale: r.dq && !r.dq.empty && r.dq.state !== 'loading' }">
+         停住的旧数压暗：实时停了压暗在线、在线率，报警停了压暗当前报警、今日报警（第十三轮 #4、#10） -->
+    <div v-for="r in regions" :key="r.key" class="row" :class="{ rts: r.dq?.rtFrozen, als: r.dq?.alFrozen }">
       <span class="name">{{ r.name }}<em v-if="r.dq" class="dq" :title="dqTitle(r.dq)">{{ dqText(r.dq) }}</em></span>
       <span v-if="r.online == null" class="num na">—<i>/{{ r.total }}</i></span>
       <span v-else class="num" :class="{ warn: r.online < r.total }">{{ r.online }}<i>/{{ r.total }}</i></span>
@@ -25,13 +25,27 @@
 <script setup>
 defineProps({ regions: { type: Array, required: true } })
 const rate = (r) => (r.sensors ? ((r.sensorsOnline / r.sensors) * 100).toFixed(1) : '—')
-// 名字下面那行：只有报警坏了写"报警…"
+// 名字下面那行（第十三轮 #10）：只有实时坏了写"实时…"，只有报警坏了写"报警…"，两类都坏了写重的那个
+// （一样重、都没载入过写"连接中断"）。rtP / alP 是这个库实时、报警各自的状态（useDataHealth）
+const SEV = { ok: 0, loading: 1, stale: 2, down: 3 }
+const partText = (p) => (p.empty && p.state !== 'loading' ? '中断' : p.label)
 function dqText(dq) {
+  if (!dq.rtP) return dq.label || '连接中断'
+  const r = dq.rtP
+  const a = dq.alP
   if (dq.state === 'loading') return '载入中'
-  if (dq.empty) return dq.scope === 'alarms' ? '报警数据中断' : '连接中断'
-  return (dq.scope === 'alarms' ? '报警' : '') + dq.label
+  if (r.state === 'ok') return '报警' + partText(a)
+  if (a.state === 'ok') return '实时' + partText(r)
+  if (r.empty && a.empty) return r.state === 'loading' && a.state === 'loading' ? '载入中' : '连接中断'
+  if (SEV[r.state] === SEV[a.state]) {
+    if (r.empty || a.empty) return (r.empty ? '实时' : '报警') + '中断' // 一个没载入过、一个停住：没载入过的更要紧
+    return partText(r.lag >= a.lag ? r : a) // 都停住：写停得早的那个
+  }
+  return SEV[r.state] > SEV[a.state] ? '实时' + partText(r) : '报警' + partText(a)
 }
-const dqTitle = (dq) => (dq.stop && !dq.empty ? `数据停在 ${dq.stop}，下面是那一刻的数` : '')
+// 悬停：实时、报警各一行
+const line = (what, p) => `${what}：${p.state === 'ok' ? '正常' : p.state === 'loading' ? '载入中' : p.empty ? '中断（没取到）' : p.state === 'stale' ? `${p.label}（停在 ${p.stop}）` : `中断 · 停在 ${p.stop}`}`
+const dqTitle = (dq) => (dq.rtP ? `${line('实时数据', dq.rtP)}\n${line('报警数据', dq.alP)}\n停住的数是停住那一刻的` : '')
 </script>
 
 <style scoped>
@@ -74,5 +88,5 @@ const dqTitle = (dq) => (dq.stop && !dq.empty ? `数据停在 ${dq.stop}，下�
 .name { position: relative; }
 .name .dq { position: absolute; left: 0; top: 21px; font-style: normal; font-size: 11px; letter-spacing: 0; line-height: 14px; white-space: nowrap; color: var(--data-light); }
 .row .num.na { color: #8f96c8; }
-.row.stale > .num, .row.stale .now { opacity: 0.62; }
+.row.rts > span:nth-child(2), .row.rts > span:nth-child(3), .row.rts .now, .row.als .now, .row.als > span:nth-child(5) { opacity: 0.62; }
 </style>

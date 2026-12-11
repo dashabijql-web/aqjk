@@ -11,10 +11,12 @@
       <span v-if="mock" class="demo">演示数据</span>
       <!-- 数据新鲜度（A5，第十二轮第 6 题 1）：全部正常时和原来一样（绿点）；刚开机载入时青点慢闪；有库滞后 / 中断、或和后端连不上时，
            点变成靛紫空心脉冲，时间后面挂一个靛紫虚线胶囊（悬停列出各库的实时、报警、曲线），全恢复了就收起 -->
-      <span class="upd" :class="dotCls"><i class="dot" />数据更新 <b class="num">{{ updateTime ? updateTime.slice(11) : '--:--:--' }}</b><template v-if="!health && !link"> · 每 {{ refreshSeconds }} 秒刷新</template></span>
-      <span v-if="health && health.state === 'loading' && !link" class="loading">{{ health.text }}</span>
-      <span v-else-if="health && !link" class="dq" tabindex="0">{{ health.text }}
-        <span class="dcard">
+      <!-- 各库详情卡挂在"数据更新"和胶囊两处的悬停下（第十三轮 #14：全都正常时也能看，对账久未成功的灰注才看得到） -->
+      <span class="dqbox" :tabindex="dbs.length ? 0 : null">
+        <span class="upd" :class="dotCls"><i class="dot" />数据更新 <b class="num">{{ updateTime ? updateTime.slice(11) : '--:--:--' }}</b><template v-if="!health && !link"> · 每 {{ refreshSeconds }} 秒刷新</template></span>
+        <span v-if="health && health.state === 'loading' && !link" class="loading">{{ health.text }}</span>
+        <span v-else-if="health && !link" class="dq">{{ health.text }}</span>
+        <span v-if="dbs.length" class="dcard">
           <span v-for="d in dbs" :key="d.key" class="db" :class="d.state">
             <b>{{ restricted ? '数据' : d.name }}</b>
             <span class="r"><i>实时</i><em :class="d.rt">{{ d.rtText }}</em></span>
@@ -182,7 +184,8 @@ h1 {
   font-size: 13px;
   letter-spacing: 2px;
 }
-.upd { display: flex; align-items: center; gap: 6px; }
+.dqbox { position: relative; display: flex; align-items: center; gap: 14px; outline: none; }
+.upd { display: flex; align-items: center; gap: 6px; cursor: default; }
 .upd b { color: #d8ecff; font-weight: 500; font-size: 16px; }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: #3ee8a0; box-shadow: 0 0 6px #3ee8a0; }
 /* 数据新鲜度（A5）：载入中青点慢闪；滞后 / 中断、连不上后端：靛紫空心脉冲 */
@@ -193,7 +196,6 @@ h1 {
 @keyframes dpulse { 50% { box-shadow: 0 0 0 4px rgba(149, 158, 255, 0.2); opacity: 0.6; } }
 .loading { color: #9fe9ff; font-size: 13px; }
 .dq {
-  position: relative;
   padding: 1px 10px;
   font-size: 13px;
   letter-spacing: 1px;
@@ -222,7 +224,7 @@ h1 {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
   cursor: default;
 }
-.dq:hover .dcard, .dq:focus .dcard { display: flex; }
+.dqbox:hover .dcard, .dqbox:focus .dcard { display: flex; }
 .db { display: flex; flex-direction: column; gap: 2px; }
 .db b { font-size: 14px; font-weight: 500; color: #eaf4ff; }
 .db .r { display: flex; justify-content: space-between; gap: 16px; font-size: 13px; }

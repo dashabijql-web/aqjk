@@ -13,15 +13,15 @@
         </div>
       </div>
     </div>
-    <div class="k" :class="{ data: kpi.sensors == null }">
+    <div class="k" :class="{ data: kpi.sensors == null || allOut(rtOut) }">
       <svg class="ico" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" class="ring" /><g transform="translate(4 4)"><circle cx="12" cy="16" r="1.4" /><path d="M8.6 12.6 a4.8 4.8 0 0 1 6.8 0 M5.8 9.8 a8.8 8.8 0 0 1 12.4 0" /></g></svg>
       <div class="body">
         <div class="label">测点在线率</div>
         <div class="v"><CountUp :value="onlineRate" :digits="1" :delay="roll(1)" /><small>%</small></div>
         <div class="sub">
           <template v-if="kpi.sensors == null"><span class="dq">暂无数据</span></template>
-          <!-- 有片区没取到：去掉"个测点有数据"几个字，给"不含××"让位（副行宽度有限，第十二轮第 6 题 2） -->
-          <template v-else-if="rtEmpty"><span class="num">{{ fmt(kpi.sensorsOnline) }} / {{ fmt(kpi.sensors) }}</span><span class="dq"> · 不含{{ rtEmpty }}</span></template>
+          <!-- 有片区没取到 / 停住了：去掉"个测点有数据"几个字，给"不含××""新疆停 10:00"让位（副行宽度有限，第十二轮第 6 题 2、第十三轮 #8） -->
+          <template v-else-if="rtNote"><span class="num">{{ fmt(kpi.sensorsOnline) }} / {{ fmt(kpi.sensors) }}</span><span class="dq" :title="rtNote.title"> · {{ rtNote.text }}</span></template>
           <template v-else><span class="num">{{ fmt(kpi.sensorsOnline) }} / {{ fmt(kpi.sensors) }}</span> 个测点有数据</template>
         </div>
       </div>
@@ -33,20 +33,20 @@
       <div class="body">
         <div class="label">当前报警</div>
         <div class="v"><CountUp :value="kpi.alarmNow" :delay="roll(2)" /><small>条</small></div>
-        <div v-if="kpi.alarmNow == null" class="sub"><span class="dq">报警数据{{ alLoading ? '载入中' : '连接中断' }}</span></div>
-        <div v-else-if="alOut.length" class="sub" :class="{ link: kpi.faultNow > 0 }" @click.stop="kpi.faultNow > 0 ? $emit('open-alarms', 'fault') : live && $emit('open-alarms', 'all')">故障 <span class="num">{{ kpi.faultNow ?? '—' }}</span> 条<span class="dq" :title="alOutTitle"> · {{ alOutText }}</span></div>
+        <div v-if="kpi.alarmNow == null" class="sub"><span class="dq">报警数据{{ liveLoading ? '载入中' : '连接中断' }}</span></div>
+        <div v-else-if="liveOut.length" class="sub" :class="{ link: kpi.faultNow > 0 }" @click.stop="kpi.faultNow > 0 ? $emit('open-alarms', 'fault') : live && $emit('open-alarms', 'all')">故障 <span class="num">{{ kpi.faultNow ?? '—' }}</span> 条<span class="dq" :title="liveOutTitle"> · {{ liveOutText }}</span></div>
         <div v-else class="sub" :class="{ link: kpi.faultNow > 0 }" @click.stop="kpi.faultNow > 0 ? $emit('open-alarms', 'fault') : live && $emit('open-alarms', 'all')">另有故障 <span class="num">{{ kpi.faultNow }}</span> 条进行中</div>
       </div>
     </div>
-    <div class="k" :class="{ data: kpi.alarmToday == null }">
+    <div class="k" :class="{ data: kpi.alarmToday == null || allOut(alOut) }">
       <svg class="ico" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" class="ring" /><g transform="translate(4 4)"><circle cx="12" cy="12" r="7" /><path d="M12 8 V12 L14.8 13.8" /></g></svg>
       <div class="body">
         <div class="label">今日报警</div>
         <div class="v"><CountUp :value="kpi.alarmToday" :delay="roll(3)" /><small>次</small></div>
         <div v-if="kpi.alarmToday == null" class="sub"><span class="dq">报警数据{{ alLoading ? '载入中' : '连接中断' }}</span></div>
         <div v-else class="sub">
-          <!-- 有片区的报警没取到：较昨日的百分比不准，不写，写"不含××" -->
-          <template v-if="alEmpty.length"><span class="dq">不含{{ alEmpty }}</span> · </template>
+          <!-- 有片区的报警没取到或停住了：较昨日的百分比不准，不写，写"不含××""陕甘停 10:00"（第十三轮 #8） -->
+          <template v-if="alNote"><span class="dq" :title="alNote.title">{{ alNote.text }}</span> · </template>
           <template v-else-if="diff != null">较昨日同时 <span class="num">{{ diff > 0 ? '↑' : diff < 0 ? '↓' : '' }}{{ Math.abs(diff) }}%</span> · </template>
           故障 <span class="num">{{ kpi.faultToday ?? '—' }}</span> 次
         </div>
@@ -66,7 +66,8 @@ const props = defineProps({
   regions: { type: Array, default: () => [] },
   mines: { type: Array, default: () => [] },
   rtOut: { type: Array, default: () => [] }, // 实时没算进来 / 停住的片区（useDataHealth.notIn('rt')）
-  alOut: { type: Array, default: () => [] }, // 报警没算进来 / 停住的片区
+  alOut: { type: Array, default: () => [] }, // 报警没算进来 / 停住的片区（今日报警）
+  liveOut: { type: Array, default: () => [] }, // 进行中的报警没算进来 / 停住的片区（当前报警：实时、报警两张表都要有，notIn('live')）
 })
 defineEmits(['open-alarms'])
 const live = computed(() => (props.kpi.alarmNow ?? 0) + (props.kpi.faultNow ?? 0) > 0)
@@ -75,22 +76,39 @@ const roll = (i) => T.kpi + i * T.kpiStep + 0.1
 const fmt = (n) => (n == null ? '—' : n.toLocaleString('en-US'))
 const onlineRate = computed(() => (props.kpi.sensors ? (props.kpi.sensorsOnline / props.kpi.sensors) * 100 : props.kpi.sensors === 0 ? 0 : null))
 const offline = computed(() => props.mines.some((m) => m.status === 'offline'))
-// 副行各片区在线几座：没取到的写"新疆 —"，停住的写"新疆 5*"（悬停看停在几点），都用靛紫
+// 副行各片区在线几座：没取到的写"新疆 —"，实时停住的写"新疆 5*"（悬停看停在几点），都用靛紫。只有报警停了不标（在线只看实时）
 const regionParts = computed(() => props.regions.map((r) => {
   const short = REGIONS[r.key]?.short || r.name.replace('片区', '').replace('矿井', '')
-  const dq = r.dq && r.dq.state !== 'loading' && r.dq.scope !== 'alarms' ? r.dq : null
+  const p = r.dq?.rtFrozen ? r.dq.rtP : null
   if (r.online == null) return { key: r.key, text: `${short} —`, dq: true, title: r.dq?.state === 'loading' ? '数据载入中' : '这个片区的数据没取到（连接中断）' }
-  if (dq) return { key: r.key, text: `${short} ${r.online}*`, dq: true, title: dq.state === 'stale' ? `数据${dq.label}` : `数据停在 ${dq.stop}` }
+  if (p) return { key: r.key, text: `${short} ${r.online}*`, dq: true, title: p.state === 'stale' ? `实时数据${p.label}` : `实时数据停在 ${p.stop}` }
   return { key: r.key, text: `${short} ${r.online}`, dq: false, title: null }
 }))
 const names = (list) => list.map((x) => x.short).join('、')
-const rtEmpty = computed(() => names(props.rtOut.filter((x) => x.empty)))
-const alEmpty = computed(() => names(props.alOut.filter((x) => x.empty)))
+// 这一格的数全是停住或没取到的（所有片区都在 out 里）：整格靛紫
+const allOut = (out) => out.length > 0 && props.regions.length > 0 && out.length >= props.regions.length
+// 副行的靛紫一句（第十三轮 #8）：有没取到的写"不含新疆、陕甘"，超过 2 个片区放不下，写"3 片区未载入"（悬停看是哪几个）；
+// 没有没取到的、但有停住的写"新疆停 10:00""陕甘滞后 3 分"，两个以上写"2 片区停住"。都没有是 null
+function note(out, what) {
+  const empty = out.filter((x) => x.empty)
+  if (empty.length) {
+    const loading = empty.every((x) => x.state === 'loading')
+    const text = empty.length > 2 ? `${empty.length} 片区${loading ? '载入中' : '未载入'}` : loading ? `${names(empty)}载入中` : `不含${names(empty)}`
+    return { text, title: `这几个片区的${what}${loading ? '还在载入' : '没取到'}，上面的数没算它们：\n${names(empty)}` }
+  }
+  const stuck = out.filter((x) => x.state === 'stale' || x.state === 'down')
+  if (!stuck.length) return null
+  const text = stuck.length === 1 ? `${stuck[0].short}${stuck[0].label}` : `${stuck.length} 片区${stuck.every((x) => x.state === 'stale') ? '滞后' : '停住'}`
+  return { text, title: `这几个片区的${what}停住了，上面的数是停住那一刻的：\n${stuck.map((x) => x.short + x.label).join('\n')}` }
+}
+const rtNote = computed(() => note(props.rtOut, '实时数据'))
+const alNote = computed(() => note(props.alOut, '报警数据'))
 const alLoading = computed(() => props.alOut.length > 0 && props.alOut.every((x) => x.label === '载入中'))
-// 一个片区："新疆未知""新疆停 10:00""陕甘滞后 3 分"；两个以上放不下，写"N 片区不全"，悬停看各片区
-const outItem = (x) => (x.empty ? `${x.short}未知` : `${x.short}${x.label}`)
-const alOutText = computed(() => (props.alOut.length === 1 ? outItem(props.alOut[0]) : `${props.alOut.length} 片区不全`))
-const alOutTitle = computed(() => `这几个片区的报警数据没取到（未知）或停住了，当前报警里没算它们、或是停住那一刻的：\n${props.alOut.map(outItem).join('\n')}`)
+const liveLoading = computed(() => props.liveOut.length > 0 && props.liveOut.every((x) => x.label === '载入中'))
+// 当前报警：一个片区写"新疆未知""新疆停 10:00""陕甘滞后 3 分"；两个以上放不下，写"N 片区不全"，悬停看各片区
+const outItem = (x) => (x.empty ? `${x.short}${x.state === 'loading' ? '载入中' : '未知'}` : `${x.short}${x.label}`)
+const liveOutText = computed(() => (props.liveOut.length === 1 ? outItem(props.liveOut[0]) : `${props.liveOut.length} 片区不全`))
+const liveOutTitle = computed(() => `这几个片区的报警数据没取到（未知）或停住了，当前报警里没算它们、或是停住那一刻的：\n${props.liveOut.map(outItem).join('\n')}`)
 // 今日报警和昨天同一时刻比（报警口径相同：只算超限、断电、馈电异常）
 const diff = computed(() => {
   const y = props.kpi.alarmYesterday

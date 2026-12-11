@@ -110,15 +110,15 @@ const tags = computed(() => {
     const a = props.anchors[cfg.code]
     if (!m || !a) continue
     const s = TONE[m.status] || m.status === 'normal' ? m.status : 'unknown'
-    // 数据新鲜度（A5，第十二轮第 6 题 9）：不知道的矿虚线靛紫牌"中断 / 载入中"；有旧数但库停了的正常矿套靛紫虚线细框"滞后"，
-    // 报警、故障的照旧红橙（不压掉）
-    const frozen = !!m.dq && !m.dq.empty && m.dq.state !== 'loading'
+    // 数据新鲜度（A5，第十二轮第 6 题 9）：不知道的矿虚线靛紫牌"中断 / 载入中"；有旧数但停住了的正常矿套靛紫虚线细框
+    // "滞后"或"中断"（中断 5 分钟起，和顶栏、片区一致，第十三轮 #8），报警、故障的照旧红橙（不压掉）
+    const frozen = !!m.dq && !m.dq.empty && (m.dq.rtFrozen || m.dq.alFrozen)
     const dataTag = s === 'unknown' || (frozen && s === 'normal')
     out.push({
       key: cfg.code, code: cfg.code, x: a[0], y: a[1], name: m.name, dir: cfg.label, callout: cfg.callout,
       r: s === 'alarm' || s === 'fault' ? 5.5 : 3.5, // 点的半径（MapStage 里报警、故障的点大一号）
       plain: s === 'normal' && !frozen, cls: [s, { dq: dataTag }], tone: dataTag ? TONE.unknown : TONE[s],
-      badge: s === 'unknown' ? (m.dq?.state === 'loading' ? '载入中' : '中断') : frozen && s === 'normal' ? '滞后' : BADGE[s] || null,
+      badge: s === 'unknown' ? (m.dq?.state === 'loading' ? '载入中' : '中断') : frozen && s === 'normal' ? (m.dq.state === 'down' ? '中断' : '滞后') : BADGE[s] || null,
       count: s === 'alarm' ? m.alarmNow : s === 'fault' ? m.faultNow : null,
     })
   }

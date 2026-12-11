@@ -74,7 +74,7 @@ const { replay } = useChart(el, () => ({
         symbolSize: 7,
         itemStyle: { color: '#e9fbff', shadowColor: '#22e4ff', shadowBlur: 8 },
         label: { show: false },
-        data: props.trend[props.trend.length - 1].alarm == null ? [] : [{ coord: [props.trend.length - 1, props.trend[props.trend.length - 1].alarm] }],
+        data: props.trend.at(-1)?.alarm == null ? [] : [{ coord: [props.trend.length - 1, props.trend.at(-1).alarm] }], // 空数组也不抛错（第十三轮 #14）
       },
     },
   ],

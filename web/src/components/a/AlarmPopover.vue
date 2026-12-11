@@ -49,7 +49,7 @@
 
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onUpdated, onBeforeUnmount } from 'vue'
-import { useNow, clockSkew } from '../../composables/useNow'
+import { useNow, serverNow } from '../../composables/useNow'
 import { parseTime, duration, hhmmss } from '../../utils/format'
 import { what, full, valueText, unitText, liveOf, isFaultLevel } from '../../utils/alarmText'
 import { isGasAlert } from '../../config/dict'
@@ -64,7 +64,7 @@ const props = defineProps({
   tab: { type: String, default: 'all' }, // 一打开看哪一页：all / alarm / fault
   at: { type: Array, default: null }, // 地图打开的：矿点像素坐标 [x, y]（1920×1080 里）
   banner: Boolean, // 报警时刻的横幅在：右上打开的往下让开（横幅 y 194～238）
-  partial: Boolean, // 有库的报警没取到 / 停住（A5）：底栏加一句"不含中断库"
+  partial: { type: String, default: '' }, // 有片区的进行中没算进来（A5，第十三轮 #11）：empty 有没载入的、stale 只是停住了、'' 都正常
 })
 const emit = defineEmits(['close', 'pin', 'select', 'enter', 'leave'])
 const now = useNow()
@@ -141,11 +141,11 @@ const shownRows = computed(() => {
 
 const mineName = computed(() => (props.code ? props.mines.find((m) => m.code === props.code)?.name || '' : ''))
 const title = computed(() => (props.code ? `${mineName.value} · 进行中` : '实时报警 · 进行中'))
-const footText = computed(() => (props.code ? '仅显示当前进行中 · 点一行在左下巡视卡查看' : '仅显示当前进行中 · 点一行定位到该矿') + (props.partial && !props.code ? '（不含中断库）' : ''))
+const footText = computed(() => (props.code ? '仅显示当前进行中 · 点一行在左下巡视卡查看' : '仅显示当前进行中 · 点一行定位到该矿') + (props.code ? '' : props.partial === 'empty' ? '（不含未载入片区）' : props.partial === 'stale' ? '（含滞后数据）' : ''))
 
-const liveSeconds = (a) => Math.max(0, Math.round((now.value + clockSkew.value - parseTime(a.start)) / 1000)) // 按后端的钟（第十二轮 #26）
+const liveSeconds = (a) => Math.max(0, Math.round((serverNow(now.value) - parseTime(a.start)) / 1000)) // 按后端的钟（第十二轮 #26），连不上时停住（第十三轮 #9）
 // 第二行右边：模拟量写报警值，都写几点开始
-const basis = (a) => `${typeof a.value === 'number' && a.alarmValue ? `报警值 ${a.alarmValue}${unitText(a.unit)} · ` : ''}${hhmmss(a.start)} 开始`
+const basis = (a) => `${typeof a.value === 'number' && a.alarmValue > 0 ? `报警值 ${a.alarmValue}${unitText(a.unit)} · ` : ''}${hhmmss(a.start)} 开始`
 // 恢复了的行：已结束的列表里找得到就写几点恢复
 function goneText(id) {
   const e = props.alarms.find((x) => x.id === id && !x.ongoing)

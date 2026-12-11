@@ -1,8 +1,8 @@
 <template>
-  <div class="card" v-if="mine" :class="[mine.status, { dim: frozen }]">
+  <div class="card" v-if="mine" :class="[mine.status, { dim: rtFrozen }]">
     <div class="hd">
       <div class="name">{{ mine.name }}<span class="full">{{ mine.fullName }}</span></div>
-      <span class="st">{{ stText }}<em v-if="frozen" class="dqt">{{ dq.label }}</em></span>
+      <span class="st">{{ stText }}<em v-if="badge" class="dqt" :title="badge.title">{{ badge.text }}</em></span>
     </div>
     <div class="grid">
       <div>
@@ -51,7 +51,9 @@
       <template v-else-if="mine.lastTime != null">报警数据没取到 · 有没有报警暂时不知道</template>
       <template v-else>数据库连接中断 · 暂时取不到实时数据和报警</template>
     </div>
-    <div v-else-if="frozen && mine.status !== 'offline'" class="sum data">数据停在 {{ dq.stop }}（{{ dq.label }}）<template v-if="mine.alarmToday != null"> · 今日报警 <b class="num">{{ mine.alarmToday }}</b> 次</template></div>
+    <div v-else-if="rtFrozen && mine.status !== 'offline'" class="sum data">数据停在 {{ dq.rtP.stop }}（{{ lagText(dq.rtP.lag) }}）<template v-if="mine.alarmToday != null"> · 今日报警 <b class="num">{{ mine.alarmToday }}</b> 次</template></div>
+    <!-- 只有报警停住（实时正常）：实时的数照常亮、"最后上传"照常走，只在这里说报警停在几点（第十三轮 #4） -->
+    <div v-else-if="alFrozen && mine.status !== 'offline'" class="sum data">报警数据停在 {{ dq.alP.stop }}（{{ lagText(dq.alP.lag) }}）</div>
     <div v-else class="sum" :class="{ off: mine.status === 'offline' }">
       <template v-if="mine.status === 'offline'">矿井离线 · 进行中的报警暂不统计</template>
       <template v-else>当前无进行中报警 · 今日报警 <b class="num">{{ mine.alarmToday ?? '—' }}</b> 次</template>
@@ -64,7 +66,7 @@
       <div ref="el" class="chart" />
     </div>
     <div class="ft">
-      <span v-if="frozen" class="dqs">库停于 {{ dq.stop }}（{{ dq.label }}）</span>
+      <span v-if="rtFrozen" class="dqs">数据停于 {{ dq.rtP.stop }}（{{ lagText(dq.rtP.lag) }}）</span>
       <span v-else>最后上传 {{ ago(mine.lastTime, dbNow) }}</span>
       <span v-if="total > 1">{{ paused ? '巡视已暂停' : `自动巡视 ${index + 1}/${total}` }}</span>
     </div>
@@ -76,7 +78,8 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { useChart, tooltipStyle } from '../../utils/echarts'
-import { useNow, clockSkew } from '../../composables/useNow'
+import { useNow, serverNow } from '../../composables/useNow'
+import { lagText } from '../../composables/useDataHealth'
 import { ago, parseTime } from '../../utils/format'
 import { what, valueText, liveOf, isFaultLevel } from '../../utils/alarmText'
 import { T, onIntroAt } from '../../composables/useIntro'
@@ -101,16 +104,27 @@ const live = computed(() => (props.mine ? liveOf(props.alarms, props.mines, prop
 const hasAlarm = computed(() => live.value.some((a) => !isFaultLevel(a)))
 
 const dq = computed(() => props.mine?.dq || null)
-// 有旧数但库滞后 / 中断了（A5）：数照显示、压暗，标"滞后 3 分""停 10:00"
-const frozen = computed(() => !!dq.value && !dq.value.empty && dq.value.state !== 'loading')
+// 有旧数但滞后 / 中断了（A5）：数照显示，标"滞后 3 分""停 10:00"。实时、报警分开看（第十三轮 #4）：
+// 实时停了才压暗读数、把"最后上传"换成"数据停于"；只有报警停了，实时的数照常亮
+const rtFrozen = computed(() => !!dq.value?.rtFrozen)
+const alFrozen = computed(() => !!dq.value?.alFrozen)
+// 状态后面的小角标：实时停了写实时的（"滞后 3 分""停 10:00"）；只有报警停了写"报警滞后 3 分"
+const badge = computed(() => {
+  const d = dq.value
+  if (!d || (!rtFrozen.value && (!alFrozen.value || d.empty))) return null // 不知道的矿状态已经写了"报警数据中断"
+  const p = rtFrozen.value ? d.rtP : d.alP
+  const both = rtFrozen.value && alFrozen.value
+  const title = both ? `实时、报警数据都停住了：实时${d.rtP.label}，报警${d.alP.label}` : `${rtFrozen.value ? '实时' : '报警'}数据${p.state === 'stale' ? p.label : `停在 ${p.stop}`}`
+  return { text: (rtFrozen.value ? '' : '报警') + p.label, title }
+})
 const stText = computed(() => {
   const m = props.mine
   if (m?.status === 'unknown') return dq.value?.state === 'loading' ? '载入中' : m.lastTime != null ? '报警数据中断' : '连接中断'
   return ({ alarm: '报警', fault: '故障', offline: '离线', normal: '正常' })[m?.status] || ''
 })
 const before = computed(() => props.mine?.gasBeforeOffline || [])
-// "最后上传 X 前" = 这个库的此刻 − 最后上传（同一个库的钟，第十二轮 #6；dbOffset 见 useDataHealth）
-const dbNow = computed(() => now.value + clockSkew.value - (props.mine?.dbOffset || 0))
+// "最后上传 X 前" = 这个库的此刻 − 最后上传（同一个库的钟，第十二轮 #6；dbOffset 见 useDataHealth）；和后端连不上时停住（第十三轮 #9）
+const dbNow = computed(() => serverNow(now.value) - (props.mine?.dbOffset || 0))
 // 曲线（统计）没载入 / 停了：只在曲线标题那里写
 const statsNote = computed(() => {
   const st = props.db?.stats
@@ -194,9 +208,10 @@ const { replay } = useChart(el, () => {
         data: alarm ? [{ yAxis: alarm }] : [],
       },
     }, {
-      // 前后都是 null 的孤立点（刚恢复只有一个小时有数）连不成线、会看不见：单独画一个小点（第十二轮 #25）
-      type: 'scatter', symbolSize: 4, silent: true, itemStyle: { color: CYAN },
-      data: d.map((v, i) => (v != null && d[i - 1] == null && d[i + 1] == null ? v : null)),
+      // 前后都是 null 的孤立点（刚恢复只有一个小时有数）连不成线、会看不见：单独画一个小点（第十二轮 #25）。
+      // visualMap 只管折线，孤立点超了报警值自己画红（第十三轮 #12）
+      type: 'scatter', symbolSize: 4, silent: true,
+      data: d.map((v, i) => (v != null && d[i - 1] == null && d[i + 1] == null ? { value: v, itemStyle: { color: alarm != null && v >= alarm ? RED : CYAN } } : null)),
     }],
   }
 }, () => props.mine?.code + curve.value.co + curve.value.data.join() + curve.value.alarm)
@@ -261,11 +276,13 @@ onIntroAt(T.wing + 2 * T.wingStep, replay)
 .sum .num { font-family: var(--num); font-size: 15px; color: #b9d3ec; margin: 0 2px; }
 .sum.off { color: #aab6c8; border-left-color: rgba(120, 136, 160, 0.6); }
 .sum.data { color: var(--data-light); background: rgba(18, 22, 52, 0.7); border-left: 2px dashed var(--data); }
-.sum.before { cursor: default; }
 .sum.hot { cursor: pointer; color: #e8f3ff; background: rgba(255, 61, 87, 0.14); border-left-color: #ff3d57; transition: background 0.2s; }
 .sum.hot:hover { background: rgba(255, 61, 87, 0.24); }
 .sum.hot.fault { background: rgba(255, 154, 46, 0.14); border-left-color: #ff9a2e; }
 .sum.hot.fault:hover { background: rgba(255, 154, 46, 0.24); }
+/* 离线前未恢复：点不了，不出手型、悬停不变亮（要写在 .sum.hot 后面才压得住，第十三轮 #12） */
+.sum.before { cursor: default; }
+.sum.before:hover { background: rgba(255, 61, 87, 0.14); }
 .sum .sw { flex: none; color: #ffb3bd; }
 .sum.fault .sw { color: #ffc47e; }
 .sum .sv { flex: none; font-family: var(--num); font-size: 15px; font-weight: 600; color: #ff8091; }

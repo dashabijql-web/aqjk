@@ -19,7 +19,7 @@
     </div>
 
     <template v-if="data">
-      <KpiRow class="kpi" :kpi="data.kpi" :regions="data.regions" :mines="data.mines" :rt-out="H.notIn('rt')" :al-out="H.notIn('al')" @open-alarms="(tab) => popPin('kpi', null, tab)" />
+      <KpiRow class="kpi" :kpi="data.kpi" :regions="data.regions" :mines="data.mines" :rt-out="H.notIn('rt')" :al-out="H.notIn('al')" :live-out="H.notIn('live')" @open-alarms="(tab) => popPin('kpi', null, tab)" />
 
       <!-- 左翼：片区概况、近 24 小时趋势、巡视卡 -->
       <aside class="wing left">
@@ -49,7 +49,7 @@
                 @mouseenter="liveCount > 2 && popHover('feed', null, 150)" @mouseleave="popLeave" @click="liveCount && popPin('feed')">{{ liveSub }}<span v-if="liveNote" class="dqn">{{ liveNote }}</span></button>
             </template>
           </WingTitle>
-          <AlarmFeed :alarms="data.alarms" :mines="data.mines" :fresh="fx && fx.id" :al-out="H.notIn('al')" :restricted="restricted()" @select="select"
+          <AlarmFeed :alarms="data.alarms" :mines="data.mines" :fresh="fx && fx.id" :al-out="H.notIn('live')" :restricted="restricted()" @select="select"
             @pop-hover="(ms) => popHover('feed', null, ms)" @pop-pin="popPin('feed')" @pop-leave="popLeave" />
         </section>
         <section style="--i: 1" @mouseenter="hoverRoster = true" @mouseleave="hoverRoster = false">
@@ -70,7 +70,7 @@
     <!-- 报警浮框（第九轮评审）：全页只有一个，压在两翼、顶栏上面，报警时刻下面 -->
     <div class="pop-layer">
       <Transition name="apop">
-        <AlarmPopover v-if="pop && data" :key="popKey" :alarms="data.alarms" :mines="data.mines" :partial="H.notIn('al').length > 0" :src="pop.src" :code="pop.code" :pinned="pop.pinned" :tab="pop.tab" :at="pop.at" :banner="bannerOn"
+        <AlarmPopover v-if="pop && data" :key="popKey" :alarms="data.alarms" :mines="data.mines" :partial="popPartial" :src="pop.src" :code="pop.code" :pinned="pop.pinned" :tab="pop.tab" :at="pop.at" :banner="bannerOn"
           @enter="popEnter" @leave="popLeave" @close="popClose" @pin="(on) => (pop.pinned = on)" @select="popSelect" />
       </Transition>
     </div>
@@ -128,7 +128,9 @@ const liveSub = computed(() => {
   const k = data.value?.kpi
   if (!k) return ''
   if (k.alarmNow == null) return '报警数据未载入'
-  return k.alarmNow + (k.faultNow ?? 0) ? `进行中 报警 ${k.alarmNow} · 故障 ${k.faultNow ?? '—'}` : '当前无进行中的报警'
+  if (k.alarmNow + (k.faultNow ?? 0)) return `进行中 报警 ${k.alarmNow} · 故障 ${k.faultNow ?? '—'}`
+  // 有片区的进行中没算进来 / 停住：不能说"当前无"，和下面框里"已知矿井无报警"一致（第十三轮 #8）
+  return H.notIn('live').length ? '已知矿无进行中报警' : '当前无进行中的报警'
 })
 const liveCount = computed(() => (data.value ? liveOf(data.value.alarms, data.value.mines).length : 0))
 // 有进行中的、同时有库的报警没取到 / 停住：计数旁边一个靛紫小字"· 1库中断"（第十二轮第 6 题 7；没有进行中的由 AlarmFeed 自己写）
@@ -139,13 +141,21 @@ const liveNote = computed(() => {
   const word = bad.every((d) => d.al === 'stale') ? '滞后' : bad.every((d) => d.al === 'down') ? '中断' : '异常'
   return restricted() ? ` · 数据${word}` : ` · ${bad.length}库${word}`
 })
-// 近 24 小时曲线的副标题：有片区的报警没算进来时轻标（第 6 题 4）
+// 近 24 小时曲线的副标题：有片区的报警没算进来时轻标（第 6 题 4）。
+// 一个点都没有（报警全没载入）时曲线自己写"未载入"，副标题照常（第十三轮 #10：原来看 alarmNow，实时没载入时也会误判）
 const trendSub = computed(() => {
   const out = H.notIn('al')
-  if (!out.length || data.value?.kpi.alarmNow == null) return { text: '超限、断电、馈电异常', cls: '', title: '' }
+  const tr = data.value?.trend24h || []
+  if (!out.length || tr.every((t) => t.alarm == null)) return { text: '超限、断电、馈电异常', cls: '', title: '' }
   const item = (x) => (x.empty ? `不含${x.short}` : `${x.short}${x.label}`)
   // 一个片区写出来；两个以上标题放不下（会把"近 24 小时报警"挤成两行），写"N 片区不全"，悬停看
   return { text: out.length === 1 ? item(out[0]) : `${out.length} 片区数据不全`, cls: 'data', title: out.map(item).join('\n') }
+})
+
+// 报警浮框底栏（第十三轮 #11）：有片区的进行中没载入写"（不含未载入片区）"，只是停住了写"（含滞后数据）"
+const popPartial = computed(() => {
+  const out = H.notIn('live')
+  return out.some((x) => x.empty) ? 'empty' : out.length ? 'stale' : ''
 })
 
 // ---- 报警浮框（第九轮评审，2026-12-10）：全页一个，从哪儿打开都是它 ----
@@ -239,7 +249,7 @@ watch(() => props.data, (d) => {
   if (!d || focus.value) return
   const want = Q.get('focus')
   const pm = POP_Q && POP_Q !== 'all' && d.mines.find((m) => m.name === POP_Q || m.code === POP_Q)
-  focus.value = (pm && pm.code) || (want && d.mines.find((m) => m.name === want || m.code === want)?.code) || d.mines[0].code
+  focus.value = (pm && pm.code) || (want && d.mines.find((m) => m.name === want || m.code === want)?.code) || d.mines[0]?.code || null
   if (POP_Q) pop.value = { src: pm ? 'patrol' : 'feed', code: pm ? pm.code : null, pinned: true, tab: 'all', at: null }
 }, { immediate: true })
 

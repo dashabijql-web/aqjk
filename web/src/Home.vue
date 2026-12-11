@@ -12,7 +12,7 @@ import { fetchScreen, useMock, mockFireAt, AuthLost } from './api'
 import { state, Offline } from './api/auth'
 import { stopSpeak } from './utils/sound'
 import { parseTime } from './utils/format'
-import { clockSkew } from './composables/useNow'
+import { clockSkew, linkDown, lastOkAt } from './composables/useNow'
 import LayoutA from './layouts/LayoutA.vue'
 
 const props = defineProps({
@@ -29,12 +29,17 @@ const MOCK = useMock(props.auth)
 
 // ---- 数据 ----
 const data = ref(null)
-// 和后端连不上（第十二轮第 4、5 题）：第 1 次失败先不吭声（换 jar 重启那几秒），连续 2 次（≥ 10 秒）才出提示；
+// 和后端连不上（第十二轮第 4、5 题）：第 1 次失败先不吭声（换 jar 重启那几秒），连续失败 2 次、而且离第一次失败已经 8 秒以上
+// 才出提示（第十三轮 #9：切回标签页时会马上补取一次，两次失败可能只隔 1 秒，不能就这样算"连不上"）；
 // 提示是顶栏下面一条靛紫虚线细条（原来页面中间那条红底条去掉了：红色只留给安全报警）
 const fails = ref(0)
+let firstFailAt = 0 // 这一串失败里第一次失败的时刻（浏览器的钟）
+const down = ref(false)
 const failKind = ref('offline') // offline 连不上 / error 别的错
 const lastOk = ref(null) // 最后一次取到数据时数据的时刻（serverTime，没有用 updateTime）
-const link = computed(() => (fails.value >= 2 ? { kind: failKind.value, since: lastOk.value } : null))
+const link = computed(() => (down.value ? { kind: failKind.value, since: lastOk.value } : null))
+// 连不上时"最后上传""已持续"停住（useNow 的 serverNow）
+watch(down, (v) => (linkDown.value = v), { immediate: true })
 let timer
 let fireTimers = []
 let lost = false
@@ -53,13 +58,16 @@ async function load() {
     if (lost) return
     data.value = d
     lastOk.value = d.serverTime || d.updateTime || null
+    lastOkAt.value = Date.now()
     if (d.serverTime) clockSkew.value = parseTime(d.serverTime) - Date.now() // 后端的钟和浏览器差多少（"已持续"用）
     fails.value = 0
+    down.value = false
   } catch (e) {
     if (e instanceof AuthLost) return goLost(e.code)
     // 网络断了、服务在重启：不退出登录，提示连接中断，10 秒后接着试（第八轮第 4 题）
     failKind.value = e instanceof Offline ? 'offline' : 'error'
-    fails.value++
+    if (++fails.value === 1) firstFailAt = Date.now()
+    if (fails.value >= 2 && Date.now() - firstFailAt >= 8000) down.value = true
     if (!(e instanceof Offline)) console.warn('[首页数据] 获取失败：', e)
   } finally {
     inFlight = false
@@ -94,6 +102,7 @@ onMounted(async () => {
 // 卸载（退出、回登录页）后不再取数：不然到点的定时器还会问一次登录状态、拿到 401 又报一次"被退回"（第十轮 6-5）
 onBeforeUnmount(() => {
   lost = true
+  linkDown.value = false
   clearInterval(timer)
   fireTimers.forEach(clearTimeout)
   document.removeEventListener('visibilitychange', onVis)

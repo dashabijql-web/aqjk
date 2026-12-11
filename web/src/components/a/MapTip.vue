@@ -21,9 +21,9 @@
         </template>
         <!-- 离线前还有没恢复的甲烷 / CO 报警：优先提示（第十二轮第 6 题 10） -->
         <div v-else-if="mine.status === 'offline' && before.length" class="r3 hot alarm"><span class="w">离线前未恢复：{{ what(before[0]) }}</span><b v-if="typeof before[0].value === 'number'" class="num v">{{ valueText(before[0]) }}</b><em>{{ before[0].address }}</em></div>
-        <div v-else-if="mine.status === 'unknown'" class="r3 dq">{{ mine.lastTime != null ? '报警数据没取到，有没有报警暂时不知道' : '数据库连接中断，暂时取不到这个矿的数据' }}</div>
+        <div v-else-if="mine.status === 'unknown'" class="r3 dq">{{ mine.dq?.state === 'loading' ? '数据载入中…' : mine.lastTime != null ? '报警数据没取到，有没有报警暂时不知道' : '数据库连接中断，暂时取不到这个矿的数据' }}</div>
         <div v-else class="r3">今日报警 <b class="num">{{ mine.alarmToday ?? '—' }}</b> 次 · 故障 <b class="num">{{ mine.faultToday ?? '—' }}</b> 次</div>
-        <div class="r4"><span v-if="frozen" class="dq">停留在 {{ mine.dq.stop }}（{{ mine.dq.label }}）</span><span v-else>最后上传 {{ ago(mine.lastTime, now + clockSkew - (mine.dbOffset || 0)) }}</span><span class="act" :class="{ hot: live.length, fault: live.length && live.every((a) => a.level === 'fault') }">{{ actText }}</span></div>
+        <div class="r4"><span v-if="rtFrozen" class="dq">数据停在 {{ mine.dq.rtP.stop }}（{{ lagText(mine.dq.rtP.lag) }}）</span><span v-else>最后上传 {{ ago(mine.lastTime, serverNow(now) - (mine.dbOffset || 0)) }}</span><span class="act" :class="{ hot: live.length, fault: live.length && live.every((a) => a.level === 'fault') }">{{ actText }}</span></div>
       </div>
     </Transition>
   </Teleport>
@@ -32,7 +32,8 @@
 <script setup>
 import { ref, computed, onUpdated } from 'vue'
 import { statusOf } from '../../config/dict'
-import { useNow, clockSkew } from '../../composables/useNow'
+import { useNow, serverNow } from '../../composables/useNow'
+import { lagText } from '../../composables/useDataHealth'
 import { ago, duration, parseTime } from '../../utils/format'
 import { what, valueText, liveOf } from '../../utils/alarmText'
 import { LITE } from '../../config/lite'
@@ -77,14 +78,17 @@ const pct = computed(() => {
 })
 // 该矿进行中的报警、故障（标校不算）；离线的矿不写进行中（和地图、名册一样按离线算）
 const live = computed(() => (props.mine ? liveOf(props.alarms, [props.mine], props.mine.code) : []))
-const liveSeconds = (a) => Math.max(0, Math.round((now.value + clockSkew.value - parseTime(a.start)) / 1000)) // 按后端的钟（第十二轮 #26）
+const liveSeconds = (a) => Math.max(0, Math.round((serverNow(now.value) - parseTime(a.start)) / 1000)) // 按后端的钟（第十二轮 #26），连不上时停住（第十三轮 #9）
 const before = computed(() => props.mine?.gasBeforeOffline || [])
-// 数据新鲜度（A5）：有旧数但库滞后 / 中断
-const frozen = computed(() => !!props.mine?.dq && !props.mine.dq.empty && props.mine.dq.state !== 'loading')
+// 数据新鲜度（A5）：有旧数但滞后 / 中断。实时、报警分开看（第十三轮 #4）：实时停了才把"最后上传"换成"数据停在"
+const rtFrozen = computed(() => !!props.mine?.dq?.rtFrozen)
 const stName = computed(() => {
   const m = props.mine
   if (m.status === 'unknown') return m.dq?.state === 'loading' ? '载入中' : m.lastTime != null ? '报警数据中断' : '连接中断'
-  return statusOf(m.status).name + (frozen.value ? ` · ${m.dq.state === 'stale' ? '滞后' : '中断'}` : '')
+  const d = m.dq
+  const word = (p) => (p.state === 'stale' ? '滞后' : '中断')
+  const tail = !d ? '' : d.rtFrozen ? ` · ${word(d.rtP)}` : d.alFrozen ? ` · 报警${word(d.alP)}` : ''
+  return statusOf(m.status).name + tail
 })
 // 底行右边写点了会怎样（原来写"点击查看"，其实只是左下巡视卡换矿，看不出来）
 const actText = computed(() => (!live.value.length ? '切至巡视卡 ›' : live.value.length > 3 ? `全部 ${live.value.length} 条 ›` : '完整明细 ›'))

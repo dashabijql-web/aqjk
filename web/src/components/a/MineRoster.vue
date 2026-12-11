@@ -9,7 +9,7 @@
     </div>
     <template v-for="g in groups" :key="g.key">
       <div class="group">{{ g.name }}</div>
-      <div v-for="m in g.mines" :key="m.code" class="row" :class="[m.status, { focus: m.code === focus, frozen: frozen(m) }]" :title="dqTitle(m)" @click="$emit('select', m.code)">
+      <div v-for="m in g.mines" :key="m.code" class="row" :class="[m.status, { focus: m.code === focus, frozen: m.dq?.rtFrozen }]" :title="dqTitle(m)" @click="$emit('select', m.code)">
         <i v-if="fx && fx.code === m.code" :key="fx.key" class="flash" />
         <!-- 状态变坏（正常→报警/故障/离线，或报警、故障条数增加）时整行泛一下；恢复不闪（每天两三百条开关量恢复，闪起来右翼会花）。报警时刻那一行已经在闪，不重复 -->
         <i v-else-if="worse[m.code]" :key="'w' + worse[m.code].key" class="worse" :class="worse[m.code].st" />
@@ -17,7 +17,7 @@
         <span class="num" :class="{ over: over(m.ch4At), zero: !m.ch4At?.value }">{{ m.ch4At ? m.ch4At.value.toFixed(2) : '—' }}</span>
         <span class="num" :class="{ over: over(m.coAt), zero: !m.coAt?.value }">{{ m.coAt ? m.coAt.value : '—' }}</span>
         <span class="num today" :class="{ zero: !m.alarmToday }">{{ m.alarmToday ?? '—' }}</span>
-        <span class="st">{{ stText(m) }}<em v-if="m.status === 'alarm' && m.faultNow" class="fc" :title="`另有 ${m.faultNow} 条故障进行中`">故{{ m.faultNow }}</em><em v-if="frozen(m)" class="dqt">滞</em></span>
+        <span class="st">{{ stText(m) }}<em v-if="m.status === 'alarm' && m.faultNow" class="fc" :title="`另有 ${m.faultNow} 条故障进行中`">故{{ m.faultNow }}</em><em v-if="frozen(m)" class="dqt">{{ m.dq.state === 'down' ? '断' : '滞' }}</em></span>
       </div>
     </template>
   </div>
@@ -34,9 +34,16 @@ const GAS_TIP = '井下环境测点此刻的最高值（不含抽采管道、正
 // 名册顺序固定（按片区），不随状态跳来跳去，领导找自己关心的矿位置不变；出问题的行靠颜色区分
 // 只看部分矿的账号：没有矿的片区不画标题（第十二轮 #24）
 const groups = computed(() => Object.entries(REGIONS).map(([key, r]) => ({ key, name: r.name, mines: props.mines.filter((m) => m.region === key) })).filter((g) => g.mines.length))
-// 数据新鲜度（A5）：有旧数但库滞后 / 中断的行压暗、状态后面一个"滞"（悬停看停在几点）
-const frozen = (m) => !!m.dq && !m.dq.empty && m.dq.state !== 'loading'
-const dqTitle = (m) => (!m.dq ? null : frozen(m) ? `数据${m.dq.state === 'stale' ? m.dq.label : `停在 ${m.dq.stop}`}` : m.dq.state === 'loading' ? '数据载入中' : m.lastTime != null ? '报警数据没取到' : '数据库连接中断，取不到这个矿的数据')
+// 数据新鲜度（A5）：有旧数但滞后 / 中断的，状态后面一个"滞"或"断"（中断 5 分钟起，和顶栏一致，第十三轮 #8），悬停看停在几点。
+// 实时停了才压暗整行（甲烷、CO 是实时的数）；只有报警停了只挂角标（第十三轮 #4）
+const frozen = (m) => !!m.dq && !m.dq.empty && (m.dq.rtFrozen || m.dq.alFrozen) // 不知道的矿（empty）状态已经写了"中断"，不再挂
+const partTitle = (what, p) => `${what}${p.state === 'stale' ? p.label : `停在 ${p.stop}`}`
+const dqTitle = (m) => {
+  const d = m.dq
+  if (!d) return null
+  if (frozen(m)) return [d.rtFrozen && partTitle('实时数据', d.rtP), d.alFrozen && partTitle('报警数据', d.alP)].filter(Boolean).join('；')
+  return d.state === 'loading' ? '数据载入中' : m.lastTime != null ? '报警数据没取到' : '数据库连接中断，取不到这个矿的数据'
+}
 const over = (g) => g && g.alarm > 0 && g.value >= g.alarm // 报警值是 0 或空的不判（库里个别测点 ALARM_MAX 填 0）
 
 // 名册状态变化轻闪（第 10 项；第四轮评审：只在变坏时闪）
@@ -81,7 +88,7 @@ function stText(m) {
 .head, .row {
   display: grid;
   /* 状态列放宽（第九轮评审）：报警的矿同时有故障时写"报警 2 故1"；总宽不变，矿名列不受影响 */
-  grid-template-columns: 1fr 62px 62px 66px 92px;
+  grid-template-columns: 1fr 62px 62px 66px 98px; /* 状态列：两位数报警 + "故3" + "滞"同时出现也放得下（第十三轮 #14） */
   align-items: center;
   text-align: right;
 }

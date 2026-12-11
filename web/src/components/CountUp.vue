@@ -3,7 +3,7 @@
 </template>
 
 <script setup>
-import { ref, watch, onMounted, computed } from 'vue'
+import { ref, watch, onMounted, onBeforeUnmount, computed } from 'vue'
 import { onIntroAt, useIntroState } from '../composables/useIntro'
 
 // 数字变化时滚动过去，而不是直接跳。value 是 null（没取到，A6）时显示"—"，不滚成 0
@@ -37,7 +37,12 @@ const intro = useIntroState()
 let held = !!intro && intro.phase !== 'done'
 if (held) onIntroAt(props.delay, () => { held = false; animate(0, props.value || 0) })
 onMounted(() => held || animate(0, props.value || 0))
-watch(() => props.value, (v, old) => held || animate(old || 0, v || 0))
+// 变成 null（没取到）时停掉正在滚的动画，显示"—"；卸载时也停掉（第十三轮 #14）
+watch(() => props.value, (v, old) => {
+  if (v == null) return cancelAnimationFrame(raf)
+  held || animate(old || 0, v)
+})
+onBeforeUnmount(() => cancelAnimationFrame(raf))
 
 const text = computed(() => {
   if (props.value == null) return '—'
