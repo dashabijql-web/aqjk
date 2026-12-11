@@ -115,6 +115,12 @@ aqjk:
   detect:
     enabled: true
 
+  # 首页报警计数的口径（3.7b）：同一测点、同一档（报警 / 故障）上一条结束到下一条开始不到 merge-gap-seconds 秒的算一次（今日报警、较昨日、逐小时、CO 超限次数同一口径；
+  # 原始条数另给页面悬停）。0 = 不合并（按矿上原始条数）。merge-exclude-gas: true = 井下甲烷 / CO 的报警不合并。合不合、合几分钟要问领导（计划"待确认"第一条）
+  tally:
+    merge-gap-seconds: 180
+    merge-exclude-gas: false
+
   # 三个 Oracle 库的取数（A2）：只读、限时、限流。默认值见 oracle/OracleProperties.java（改版计划 A2 定的），一般不用写。
   # 例：某个库慢，要把实时表的限时放宽到 5 秒，就在 config/application.yml 里写 aqjk.oracle.realtime-timeout: 5s
   oracle:

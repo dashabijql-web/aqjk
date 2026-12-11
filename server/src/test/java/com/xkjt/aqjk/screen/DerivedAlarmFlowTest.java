@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.xkjt.aqjk.local.LocalDb;
+import com.xkjt.aqjk.screen.AlarmTally.Merge;
 import com.xkjt.aqjk.screen.DbCollectorTest.FakeSource;
 import com.xkjt.aqjk.screen.DbCollectorTest.TestClock;
 import com.xkjt.aqjk.screen.Rows.Reading;
@@ -161,7 +162,7 @@ class DerivedAlarmFlowTest {
         c.realtimeCycle();
         DbSnapshot s1 = snap.get();
         assertThat(s1.mines().get(GJH).events()).anyMatch(e -> e.source().equals(AlarmEvent.REALTIME) && e.sensor().equals(CH4) && !e.ended());
-        assertThat(AlarmTally.day(s1.mines().get(GJH).events(), s1.now()).alarmToday()).isEqualTo(1);
+        assertThat(AlarmTally.day(s1.mines().get(GJH).events(), s1.now(), Merge.NONE).alarmToday()).isEqualTo(1);
 
         // 矿上的报警记录 40 秒后到了：对上（MERGED），计数只剩矿上那条
         src.changes.add(Fx.alarm("9001", CH4, Codes.T_OVER, "2026-12-11 10:00:40", null, "2026-12-11 10:00:45"));
@@ -170,7 +171,7 @@ class DerivedAlarmFlowTest {
         DbSnapshot s2 = snap.get();
         assertThat(row()).containsEntry("ycbj_match_state", "MERGED");
         assertThat(s2.mines().get(GJH).events()).noneMatch(e -> !e.fromMine());
-        assertThat(AlarmTally.day(s2.mines().get(GJH).events(), s2.now()).alarmToday()).isEqualTo(1);
+        assertThat(AlarmTally.day(s2.mines().get(GJH).events(), s2.now(), Merge.NONE).alarmToday()).isEqualTo(1);
     }
 
     @Test

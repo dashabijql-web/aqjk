@@ -338,6 +338,45 @@ class ScreenProjectorTest {
     }
 
     @Test
+    void 反复报的按配置合并_KPI带原始条数_填0回到原口径_3点7b() {
+        String fan = code(ZHANG, "1001", "B1"), fan2 = code(XINAN, "1001", "B2");
+        List<Alarm> al = List.of(alarm("1", fan, "001", "2026-12-11 00:20:00", "2026-12-11 00:20:10", "x"),
+                alarm("2", fan, "001", "2026-12-11 00:21:00", "2026-12-11 00:21:10", "x"),
+                alarm("3", fan, "001", "2026-12-11 00:22:00", "2026-12-11 00:22:10", "x"),
+                alarm("4", fan, "004", "2026-12-11 00:30:00", "2026-12-11 00:30:10", "x"),
+                alarm("5", fan, "004", "2026-12-11 00:31:00", "2026-12-11 00:31:10", "x"),
+                alarm("6", fan2, "001", "2026-12-11 00:21:30", "2026-12-11 00:21:40", "x")); // 别的测点不并
+        List<DbSnapshot> snaps = List.of(snap("sg", 1, NOW, List.of(), al));
+        Set<String> codes = Set.of(ZHANG, XINAN);
+        Clock clock = Clock.systemDefaultZone();
+
+        ScreenView v = new ScreenProjector(() -> snaps, PROPS, clock, TallyProperties.defaults()).build(snaps, codes);
+        assertThat(v.kpi().alarmToday()).isEqualTo(2);
+        assertThat(v.kpi().alarmTodayRaw()).isEqualTo(4);
+        assertThat(v.kpi().faultToday()).isEqualTo(1);
+        assertThat(v.kpi().faultTodayRaw()).isEqualTo(2);
+        assertThat(v.mines()).extracting(MineRow::alarmToday).containsExactly(1, 1); // 新安、张双楼各一次
+        assertThat(v.regions().stream().mapToInt(ScreenView.RegionRow::alarmToday).sum()).isEqualTo(2);
+        assertThat(v.trend24h().stream().mapToInt(ScreenView.HourRow::alarm).sum()).isEqualTo(2);
+        assertThat(v.alarms()).hasSize(6); // 列表一条不少（合成一行写"反复 N 次"是 3.10）
+
+        ScreenView off = new ScreenProjector(() -> snaps, PROPS, clock, new TallyProperties(0, false)).build(snaps, codes);
+        assertThat(off.kpi().alarmToday()).isEqualTo(4);
+        assertThat(off.kpi().alarmTodayRaw()).isEqualTo(4);
+        assertThat(off.kpi().faultToday()).isEqualTo(2);
+        assertThat(off.trend24h().stream().mapToInt(ScreenView.HourRow::alarm).sum()).isEqualTo(4);
+    }
+
+    @Test
+    void 报警没载入_原始条数也是null() {
+        List<DbSnapshot> snaps = List.of(snap("sg", 1, NOW, List.of(), null));
+        ScreenView v = view(snaps, only(XINAN));
+        assertThat(v.kpi().alarmToday()).isNull();
+        assertThat(v.kpi().alarmTodayRaw()).isNull();
+        assertThat(v.kpi().faultTodayRaw()).isNull();
+    }
+
+    @Test
     void 持续两天多的长报警刚恢复_进最近恢复_不算今天的() {
         String c = code(XINAN, "1001", "F1");
         List<Alarm> al = List.of(alarm("1", c, "004", "2026-12-08 08:00:00", "2026-12-11 00:30:00", "x"));

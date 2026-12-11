@@ -21,6 +21,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 import com.xkjt.aqjk.config.AqjkProperties.Mine;
+import com.xkjt.aqjk.screen.AlarmTally.Merge;
 import com.xkjt.aqjk.screen.DbSnapshot.Part;
 import com.xkjt.aqjk.screen.MineFacts.KindCount;
 import com.xkjt.aqjk.screen.MineFacts.LiveAlarm;
@@ -219,7 +220,7 @@ class SnapshotTest {
         MineFacts m = build(Fx.SG_MINES, s, sg(), al, null).mines().get(XINAN);
         assertThat(m.ongoing()).hasSize(1);
         assertThat(m.ongoing().get(0).event().type()).isEqualTo("001");
-        assertThat(AlarmTally.day(m.events(), NOW).alarmToday()).isEqualTo(2);
+        assertThat(AlarmTally.day(m.events(), NOW, Merge.NONE).alarmToday()).isEqualTo(2);
         assertThat(m.ch4At().sensor()).isEqualTo(ch4);
         assertThat(m.ch4At().value()).isEqualTo(1.6);
     }

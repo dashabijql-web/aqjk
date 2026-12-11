@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 
 import com.xkjt.aqjk.screen.AlarmTally.Day;
 import com.xkjt.aqjk.screen.AlarmTally.Hour;
+import com.xkjt.aqjk.screen.AlarmTally.Merge;
 import com.xkjt.aqjk.screen.Rows.Alarm;
 
 class AlarmTallyTest {
@@ -40,7 +41,7 @@ class AlarmTallyTest {
                 // 昨天：16:00 之前的算进"较昨日"，之后的不算
                 alarm("6", FAN, "001", "2026-12-09 15:00:00", "2026-12-09 15:10:00", "x"),
                 alarm("7", FAN, "001", "2026-12-09 23:00:00", "2026-12-09 23:10:00", "x"));
-        Day d = AlarmTally.day(ev, t("2026-12-10 22:00:00"));
+        Day d = AlarmTally.day(ev, t("2026-12-10 22:00:00"), Merge.NONE);
         assertThat(d.alarmToday()).isEqualTo(2);
         assertThat(d.faultToday()).isEqualTo(1);
         assertThat(d.alarmYesterday()).isEqualTo(1); // 23:00 那条在"昨天此刻（22:00）"之后
@@ -50,7 +51,7 @@ class AlarmTallyTest {
     void 零点一过今天从零算() {
         List<AlarmEvent> ev = events(alarm("1", FAN, "001", "2026-12-10 23:59:50", null, "x"),
                 alarm("2", FAN, "001", "2026-12-11 00:00:05", null, "x"));
-        Day d = AlarmTally.day(ev, t("2026-12-11 00:00:10"));
+        Day d = AlarmTally.day(ev, t("2026-12-11 00:00:10"), Merge.NONE);
         assertThat(d.alarmToday()).isEqualTo(1);
         assertThat(d.alarmYesterday()).isZero(); // "较昨日"比的是昨天 0 点到 00:00:10，23:59:50 那条不在里面
     }
@@ -68,7 +69,7 @@ class AlarmTallyTest {
                 alarm("7", FAN, "001", "2026-12-09 21:20:00", null, "x"), // 和 5 是重复行
                 alarm("8", FAN, "001", "2026-12-09 22:30:00", null, "x"), // 24 小时窗口的第一个小时（昨天 22 时），算实线
                 alarm("9", FAN, "001", "2026-12-10 21:40:00", null, "x")); // 开始时间比此刻晚 10 分钟：超过 5 分钟容差，不算
-        List<Hour> h = AlarmTally.hourly(ev, now, 24);
+        List<Hour> h = AlarmTally.hourly(ev, now, 24, Merge.NONE);
         assertThat(h).hasSize(24);
         Hour cur = h.get(23);
         assertThat(cur.start()).isEqualTo(t("2026-12-10 21:00:00"));
@@ -87,15 +88,15 @@ class AlarmTallyTest {
         LocalDateTime now = t("2026-12-10 21:59:10");
         List<AlarmEvent> ev = events(alarm("1", CO, "001", "2026-12-10 22:00:20", null, "x"), // 哈密那样快 70 秒
                 alarm("2", CO, "001", "2026-12-10 22:20:00", null, "x")); // 快了 20 分钟：时钟错乱，先不算
-        assertThat(AlarmTally.day(ev, now).alarmToday()).isEqualTo(1);
-        List<Hour> h = AlarmTally.hourly(ev, now, 24);
+        assertThat(AlarmTally.day(ev, now, Merge.NONE).alarmToday()).isEqualTo(1);
+        List<Hour> h = AlarmTally.hourly(ev, now, 24, Merge.NONE);
         assertThat(h.get(23).start()).isEqualTo(t("2026-12-10 21:00:00"));
         assertThat(h.get(23).alarm()).isEqualTo(1);
         assertThat(h.stream().mapToInt(Hour::alarm).sum()).isEqualTo(1);
-        assertThat(AlarmTally.gasOver(ev, SensorKind.CO, now, 24)).isEqualTo(1);
+        assertThat(AlarmTally.gasOver(ev, SensorKind.CO, now, 24, Merge.NONE)).isEqualTo(1);
         // 23:59:10 时开始在次日 00:00:20 的：算今天
         List<AlarmEvent> ev2 = events(alarm("3", CO, "001", "2026-12-11 00:00:20", null, "x"));
-        assertThat(AlarmTally.day(ev2, t("2026-12-10 23:59:10")).alarmToday()).isEqualTo(1);
+        assertThat(AlarmTally.day(ev2, t("2026-12-10 23:59:10"), Merge.NONE).alarmToday()).isEqualTo(1);
     }
 
     @Test
@@ -105,7 +106,7 @@ class AlarmTallyTest {
                 alarm("2", CO, "001", "2026-12-09 21:10:00", "2026-12-09 21:20:00", "x"), // 24 小时以前
                 alarm("3", CO, "007", "2026-12-10 10:00:00", "2026-12-10 10:03:00", "x"),
                 alarm("4", FAN, "001", "2026-12-10 21:00:00", null, "x")));
-        assertThat(AlarmTally.gasOver(ev, SensorKind.CO, t("2026-12-10 22:00:00"), 24)).isEqualTo(1);
-        assertThat(AlarmTally.gasOver(ev, SensorKind.CH4, t("2026-12-10 22:00:00"), 24)).isZero();
+        assertThat(AlarmTally.gasOver(ev, SensorKind.CO, t("2026-12-10 22:00:00"), 24, Merge.NONE)).isEqualTo(1);
+        assertThat(AlarmTally.gasOver(ev, SensorKind.CH4, t("2026-12-10 22:00:00"), 24, Merge.NONE)).isZero();
     }
 }

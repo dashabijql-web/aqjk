@@ -29,6 +29,7 @@ import com.xkjt.aqjk.config.AqjkProperties.Region;
 import com.xkjt.aqjk.oracle.DbTime;
 import com.xkjt.aqjk.screen.AlarmTally.Day;
 import com.xkjt.aqjk.screen.AlarmTally.Hour;
+import com.xkjt.aqjk.screen.AlarmTally.Merge;
 import com.xkjt.aqjk.screen.Codes.Level;
 import com.xkjt.aqjk.screen.DbSnapshot.Part;
 import com.xkjt.aqjk.screen.MineFacts.GasAt;
@@ -76,13 +77,15 @@ public class ScreenProjector {
     private final List<Mine> mines;
     private final List<Region> regions;
     private final Clock clock;
+    /** 短时间反复报的怎么合（aqjk.tally.*，3.7b） */
+    private final Merge merge;
     /** 后端启动的时刻（这个 bean 随服务启动建一次）。 */
     private final String startedAt;
     private final AtomicReference<Gen> cache = new AtomicReference<>(new Gen(List.of(), new ConcurrentHashMap<>()));
 
     @Autowired
-    public ScreenProjector(ScreenCache cache, AqjkProperties props) {
-        this(cache::snapshots, props);
+    public ScreenProjector(ScreenCache cache, AqjkProperties props, TallyProperties tally) {
+        this(cache::snapshots, props, Clock.system(DbTime.ZONE), tally);
     }
 
     ScreenProjector(SnapshotSource source, AqjkProperties props) {
@@ -90,8 +93,13 @@ public class ScreenProjector {
     }
 
     ScreenProjector(SnapshotSource source, AqjkProperties props, Clock clock) {
+        this(source, props, clock, TallyProperties.defaults());
+    }
+
+    ScreenProjector(SnapshotSource source, AqjkProperties props, Clock clock, TallyProperties tally) {
         this.source = source;
         this.clock = clock;
+        this.merge = tally.merge();
         this.startedAt = clockNow(clock);
         this.mines = props.mines() == null ? List.of() : List.copyOf(props.mines());
         this.regions = props.regions() == null ? List.of() : List.copyOf(props.regions());
@@ -169,7 +177,7 @@ public class ScreenProjector {
         for (Mine m : chosen) {
             MineFacts f = factsOf.get(m.code());
             DbSnapshot s = snapOf.get(m.code());
-            Day day = f == null || f.events() == null ? null : AlarmTally.day(f.events(), now);
+            Day day = f == null || f.events() == null ? null : AlarmTally.day(f.events(), now, merge);
             picked.add(new Picked(m, f, s, day, mineRow(m, f, s, day, now)));
         }
 
@@ -178,7 +186,7 @@ public class ScreenProjector {
 
         boolean anyAlarms = picked.stream().anyMatch(p -> p.f() != null && p.f().events() != null);
         return new ScreenView(DbTime.fmt(now), null, startedAt, kpi(picked), regionRows(picked),
-                picked.stream().map(Picked::row).toList(), kinds(picked), alarms(picked, now), hours(events, now, anyAlarms),
+                picked.stream().map(Picked::row).toList(), kinds(picked), alarms(picked, now), hours(events, now, anyAlarms, merge),
                 health(used));
     }
 
@@ -224,7 +232,7 @@ public class ScreenProjector {
                 known ? f.sensors() : null, known ? f.sensorsOnline() : null, known ? f.stations() : null,
                 alarmNow, faultNow, day == null ? null : day.alarmToday(), day == null ? null : day.faultToday(), ch4, co,
                 f == null ? nulls() : align(f.ch4Trend(), s.now(), now), f == null ? nulls() : align(f.coTrend(), s.now(), now),
-                events == null ? null : AlarmTally.gasOver(events, SensorKind.CO, now, HOURS), coLine, before);
+                events == null ? null : AlarmTally.gasOver(events, SensorKind.CO, now, HOURS, merge), coLine, before);
     }
 
     private static Double positive(Double v) {
@@ -301,11 +309,19 @@ public class ScreenProjector {
 
     private static Kpi kpi(List<Picked> picked) {
         List<MineRow> rows = picked.stream().map(Picked::row).toList();
-        Integer yesterday = null; // 较昨日：各矿"昨天同一时刻为止"相加（各矿那一行里不放）
-        for (Picked p : picked) if (p.day() != null) yesterday = (yesterday == null ? 0 : yesterday) + p.day().alarmYesterday();
+        // 较昨日：各矿"昨天同一时刻为止"相加；原始条数（不合并）：各矿相加（这三个各矿那一行里都不放）
+        Integer yesterday = daySum(picked, Day::alarmYesterday), alarmRaw = daySum(picked, Day::alarmTodayRaw),
+                faultRaw = daySum(picked, Day::faultTodayRaw);
         return new Kpi(rows.size(), online(picked), sum(rows, MineRow::sensors), sum(rows, MineRow::sensorsOnline),
                 sum(rows, MineRow::stations), sum(rows, MineRow::alarmNow), sum(rows, MineRow::faultNow),
-                sum(rows, MineRow::alarmToday), sum(rows, MineRow::faultToday), yesterday);
+                sum(rows, MineRow::alarmToday), sum(rows, MineRow::faultToday), yesterday, alarmRaw, faultRaw);
+    }
+
+    /** 同 {@link #sum}：报警载入了的矿相加，一个都没有是 null。 */
+    private static Integer daySum(List<Picked> picked, Function<Day, Integer> f) {
+        Integer s = null;
+        for (Picked p : picked) if (p.day() != null) s = (s == null ? 0 : s) + f.apply(p.day());
+        return s;
     }
 
     private List<RegionRow> regionRows(List<Picked> picked) {
@@ -454,9 +470,9 @@ public class ScreenProjector {
     // ---- 逐小时、库的状态 ----
 
     /** 近 24 小时逐小时；授权的矿报警一个都没载入过时，小时照给、数全是 null（不画成一条贴地的 0，第十二轮 #4）。 */
-    private static List<HourRow> hours(List<AlarmEvent> events, LocalDateTime now, boolean loaded) {
+    private static List<HourRow> hours(List<AlarmEvent> events, LocalDateTime now, boolean loaded, Merge merge) {
         List<HourRow> out = new ArrayList<>(HOURS);
-        for (Hour h : AlarmTally.hourly(events, now, HOURS)) {
+        for (Hour h : AlarmTally.hourly(events, now, HOURS, merge)) {
             String label = String.format("%02d时", h.start().getHour());
             out.add(loaded ? new HourRow(label, h.alarm(), h.fault(), h.info(), h.alarmPrev(), h.faultPrev())
                     : new HourRow(label, null, null, null, null, null));

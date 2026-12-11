@@ -19,9 +19,13 @@ public record ScreenView(String updateTime, String serverTime, String startedAt,
         return new ScreenView(updateTime, t, startedAt, kpi, regions, mines, sensorKinds, alarms, trend24h, health);
     }
 
-    /** minesOnline：实时取到了、没离线的矿（报警没载入不扣，第十二轮 #5）；一个矿的实时都没取到是 null。 */
+    /**
+     * minesOnline：实时取到了、没离线的矿（报警没载入不扣，第十二轮 #5）；一个矿的实时都没取到是 null。
+     * alarmToday / faultToday / alarmYesterday 是短时间反复报的合并后的次数（aqjk.tally.*，3.7b）；alarmTodayRaw / faultTodayRaw 是不合并的原始条数（页面悬停写）。
+     */
     public record Kpi(int minesTotal, Integer minesOnline, Integer sensors, Integer sensorsOnline, Integer stations,
-            Integer alarmNow, Integer faultNow, Integer alarmToday, Integer faultToday, Integer alarmYesterday) {}
+            Integer alarmNow, Integer faultNow, Integer alarmToday, Integer faultToday, Integer alarmYesterday, Integer alarmTodayRaw,
+            Integer faultTodayRaw) {}
 
     public record RegionRow(String key, String name, int total, Integer online, Integer sensors, Integer sensorsOnline,
             Integer alarmNow, Integer faultNow, Integer alarmToday, Integer faultToday) {}

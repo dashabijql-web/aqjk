@@ -22,6 +22,7 @@ import com.xkjt.aqjk.oracle.DbTime;
 import com.xkjt.aqjk.oracle.OracleDb;
 import com.xkjt.aqjk.oracle.OracleProperties;
 import com.xkjt.aqjk.screen.AlarmTally.Day;
+import com.xkjt.aqjk.screen.AlarmTally.Merge;
 import com.xkjt.aqjk.screen.MineFacts.LiveAlarm;
 
 /**
@@ -183,6 +184,63 @@ class ScreenLiveTest {
         }
     }
 
+    /**
+     * 矿上报的反复报警按不同间隔合并，某一天（到某一刻）今日报警 / 故障各是多少（3.7b 和 12-11 手写 SQL 的五档对照表对数；给领导的表也用它）。
+     * {@code mvn -q test -Dtest=ScreenLiveTest#replayMergeOneDay -Daqjk.live=true -Daqjk.replay.day=2026-12-10 -Daqjk.replay.until=23:59:59}
+     * （间隔可用 {@code -Daqjk.replay.gaps=0,30,60,120,180,300} 换）
+     */
+    @Test
+    void replayMergeOneDay() throws Exception {
+        String day = System.getProperty("aqjk.replay.day", "2026-12-10");
+        String until = System.getProperty("aqjk.replay.until", "23:59:59");
+        var props = new AqjkProperties("../../../项目交接-服务器及源码信息.md", Map.of(
+                "xj", new Db("新疆库", null, null, null, "新疆联网（新疆库，aqjk 只读）", "XJLW"),
+                "sg", new Db("陕甘库", null, null, null, "新疆联网（陕甘库，aqjk 只读）", "XKJT"),
+                "tg", new Db("托管库", null, null, null, "托管矿井（aqjk 只读）", "MKTG")), MINES, Fx.rawRules(), List.of());
+        SensorRules rules = new SensorRules(props.rules());
+        CollectProperties cp = CollectProperties.defaults();
+        LocalDateTime from = LocalDateTime.parse(day + "T00:00:00"), now = LocalDateTime.parse(day + "T" + until);
+        int[] gaps = java.util.Arrays.stream(System.getProperty("aqjk.replay.gaps", "0,30,60,120,180,300").split(",")).mapToInt(Integer::parseInt).toArray();
+        int[] alarmAll = new int[gaps.length], faultAll = new int[gaps.length];
+        int[] gasApart = new int[2];
+        Map<String, String> perMine = new java.util.LinkedHashMap<>();
+        for (Conn c : new DbSettings(props).all().values()) {
+            List<Mine> mines = MINES.stream().filter(m -> m.db().equals(c.key())).toList();
+            try (OracleDb db = new OracleDb(c, OracleProperties.defaults())) {
+                db.refreshTablesAsync("测试");
+                for (int i = 0; i < 100 && !db.tables().loaded(); i++) Thread.sleep(100);
+                OracleSource src = new OracleSource(db, mines, cp.alarmWindowDays(), rules.gasTypes(mines.stream().map(Mine::code).toList()));
+                Map<String, Rows.Sensor> byCode = new java.util.HashMap<>();
+                for (var x : src.realtime(null).sensors()) byCode.put(x.code(), x);
+                AlarmBook book = new AlarmBook();
+                book.replaceAll(src.alarmsFull(from.minusDays(1)).rows());
+                // 只要到 until 为止开始的（比 until 晚 5 分钟以内的也不要：AlarmTally 会把它们当"现在"）
+                List<AlarmEvent> events = book.events(byCode::get, rules).stream().filter(e -> !e.start().isAfter(now)).toList();
+                for (Mine m : mines) {
+                    List<AlarmEvent> ev = events.stream().filter(e -> e.mine().equals(m.code())).toList();
+                    StringBuilder sb = new StringBuilder();
+                    for (int g : gaps) {
+                        Day d = AlarmTally.day(ev, now, new Merge(java.time.Duration.ofSeconds(g), false));
+                        sb.append(String.format("%5d/%-4d", d.alarmToday(), d.faultToday()));
+                    }
+                    perMine.put(m.name(), sb.toString());
+                }
+                for (int i = 0; i < gaps.length; i++) {
+                    Day d = AlarmTally.day(events, now, new Merge(java.time.Duration.ofSeconds(gaps[i]), false));
+                    alarmAll[i] += d.alarmToday();
+                    faultAll[i] += d.faultToday();
+                }
+                Day g = AlarmTally.day(events, now, new Merge(java.time.Duration.ofSeconds(180), true));
+                gasApart[0] += g.alarmToday();
+                gasApart[1] += g.faultToday();
+            }
+        }
+        System.out.printf("%n===== %s 00:00～%s 矿上报的：今日报警 / 故障（间隔 %s 秒）%n", day, until, java.util.Arrays.toString(gaps));
+        perMine.forEach((k, v) -> System.out.printf("   %-6s %s%n", k, v));
+        System.out.printf("   合计 报警 %s｜故障 %s%n", java.util.Arrays.toString(alarmAll), java.util.Arrays.toString(faultAll));
+        System.out.printf("   3 分钟 + 甲烷 / CO 报警不合并：报警 %d｜故障 %d%n", gasApart[0], gasApart[1]);
+    }
+
     private static long ms(long a, long b) {
         return (b - a) / 1_000_000;
     }
@@ -190,16 +248,17 @@ class ScreenLiveTest {
     private static void print(DbSnapshot s) {
         LocalDateTime now = s.now();
         for (MineFacts m : s.mines().values()) {
-            Day d = AlarmTally.day(m.events(), now);
+            Merge merge = TallyProperties.defaults().merge();
+            Day d = AlarmTally.day(m.events(), now, merge);
             System.out.printf("-- %s %s 最后上传 %s（看到在动 %s）%s｜测点 %d/%d｜分站 %d｜%s%n", m.name(), m.code(),
                     m.lastUpload() == null ? "无" : DbTime.fmt(m.lastUpload()), m.lastSeen() == null ? "无" : DbTime.fmt(m.lastSeen()),
                     m.offline() ? "（离线）" : "", m.sensorsOnline(), m.sensors(),
                     m.stations(), m.kinds().stream().map(k -> k.kind().label + " " + k.online() + "/" + k.total())
                             .collect(Collectors.joining("、")));
             System.out.printf("   甲烷最高 %s｜CO 最高 %s%n", m.ch4At(), m.coAt());
-            System.out.printf("   今日报警 %d（昨日同时 %d）故障 %d（昨日同时 %d）｜近 24 小时 CO 超限 %d｜快照里报警 %d 条%n", d.alarmToday(),
-                    d.alarmYesterday(), d.faultToday(), d.faultYesterday(), AlarmTally.gasOver(m.events(), SensorKind.CO, now, 24),
-                    m.events().size());
+            System.out.printf("   今日报警 %d 次（原始 %d 条，昨日同时 %d）故障 %d 次（原始 %d 条，昨日同时 %d）｜近 24 小时 CO 超限 %d｜快照里报警 %d 条%n",
+                    d.alarmToday(), d.alarmTodayRaw(), d.alarmYesterday(), d.faultToday(), d.faultTodayRaw(), d.faultYesterday(),
+                    AlarmTally.gasOver(m.events(), SensorKind.CO, now, 24, merge), m.events().size());
             for (LiveAlarm a : m.ongoing())
                 System.out.printf("   进行中 %s%s %s %s 开始 %s 读数 %s/%s %s%n", a.event().type(), a.companions(), a.event().sensor(),
                         a.event().address(), DbTime.fmt(a.event().start()), a.value(), a.other(), a.text() == null ? "" : a.text());
@@ -209,7 +268,7 @@ class ScreenLiveTest {
         }
         List<MineFacts> all = new ArrayList<>(s.mines().values());
         List<AlarmEvent> ev = all.stream().flatMap(m -> m.events().stream()).toList();
-        System.out.printf("全库近 24 小时逐小时（报警/故障/标校｜前一天报警/故障）：%s%n", AlarmTally.hourly(ev, now, 24).stream()
+        System.out.printf("全库近 24 小时逐小时（报警/故障/标校｜前一天报警/故障）：%s%n", AlarmTally.hourly(ev, now, 24, TallyProperties.defaults().merge()).stream()
                 .map(h -> h.start().getHour() + "时 " + h.alarm() + "/" + h.fault() + "/" + h.info() + "｜" + h.alarmPrev() + "/" + h.faultPrev())
                 .collect(Collectors.joining("，")));
     }
