@@ -2,8 +2,6 @@ package com.xkjt.aqjk.oracle;
 
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.sql.SQLTimeoutException;
-import java.sql.SQLTransientConnectionException;
 import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
@@ -249,24 +247,10 @@ public final class OracleDb implements AutoCloseable {
     }
 
     private DbException translate(SQLException e, String label) {
-        String msg = name + "「" + label + "」：" + oneLine(e);
-        for (Throwable t = e; t != null; t = t.getCause()) {
-            if (t instanceof SQLException s && s.getErrorCode() == 942) {
-                if (tables.claimForcedRefresh(Instant.now(), p.missingTableCooldown())) refreshTablesAsync("ORA-00942");
-                return new DbException(key, DbException.Kind.MISSING_TABLE, msg, e);
-            }
-        }
-        if (e instanceof SQLTimeoutException || e.getErrorCode() == 1013)
-            return new DbException(key, DbException.Kind.TIMEOUT, msg, e);
-        String state = e.getSQLState();
-        if (e instanceof SQLTransientConnectionException || (state != null && state.startsWith("08")) || e.getErrorCode() == 17002)
-            return new DbException(key, DbException.Kind.UNAVAILABLE, msg, e);
-        return new DbException(key, DbException.Kind.SQL, msg, e);
-    }
-
-    private static String oneLine(SQLException e) {
-        String m = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-        return m.replaceAll("\\s+", " ").trim();
+        DbException.Kind kind = DbException.kindOf(e);
+        if (kind == DbException.Kind.MISSING_TABLE && tables.claimForcedRefresh(Instant.now(), p.missingTableCooldown()))
+            refreshTablesAsync("ORA-00942");
+        return new DbException(key, kind, name + "「" + label + "」：" + DbException.oneLine(e), e);
     }
 
     private void ok() {

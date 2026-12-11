@@ -121,7 +121,7 @@ final class OracleSource implements Source {
                 } catch (DbException e) {
                     alarmError = e;
                 } catch (SQLException e) {
-                    alarmError = new DbException(db.key(), kindOf(e), db.name() + "「报警增量」：" + oneLine(e), e);
+                    alarmError = new DbException(db.key(), DbException.kindOf(e), db.name() + "「报警增量」：" + DbException.oneLine(e), e);
                 }
             }
             return new Realtime(now, last, sensors, changes, alarmError);
@@ -219,21 +219,6 @@ final class OracleSource implements Source {
         List<Integer> ys = new ArrayList<>();
         for (int y = now.toLocalDate().minusDays(windowDays).getYear(); y <= now.plusDays(1).getYear(); y++) ys.add(y);
         return ys;
-    }
-
-    /** SQLException 分成几种（和 OracleDb 的分法一样，A5 按种类提示）。 */
-    static DbException.Kind kindOf(SQLException e) {
-        if (e instanceof java.sql.SQLTimeoutException || e.getErrorCode() == 1013) return DbException.Kind.TIMEOUT;
-        if (e.getErrorCode() == 942) return DbException.Kind.MISSING_TABLE;
-        String st = e.getSQLState();
-        if (e instanceof java.sql.SQLTransientConnectionException || (st != null && st.startsWith("08")) || e.getErrorCode() == 17002)
-            return DbException.Kind.UNAVAILABLE;
-        return DbException.Kind.SQL;
-    }
-
-    private static String oneLine(SQLException e) {
-        String m = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-        return m.replaceAll("\\s+", " ").trim();
     }
 
     /** 时间参数在前、矿编码在后，再后面是别的（类型）。 */

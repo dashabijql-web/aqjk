@@ -100,6 +100,14 @@ final class RealtimeDetector {
             return dir == Dir.STATUS ? "REALTIME_STATUS" : "REALTIME_VALUE";
         }
 
+        /** 这些已经写进本机库了（实时、统计判出的写完都用这个）。 */
+        static void saved(Collection<Derived> ds, LocalDateTime now) {
+            for (Derived d : ds) {
+                d.dirty = false;
+                d.writtenAt = now;
+            }
+        }
+
         /** 没对上矿上的报警记录（还在等、或等过了没有）：这种才单独算一条报警 */
         boolean unmatched() {
             return "PENDING".equals(ycbj) || "UNREPORTED".equals(ycbj);
@@ -160,13 +168,6 @@ final class RealtimeDetector {
         return out;
     }
 
-    /** 这些已经写进本地库了。 */
-    void saved(Collection<Derived> ds, LocalDateTime now) {
-        for (Derived d : ds) {
-            d.dirty = false;
-            d.writtenAt = now;
-        }
-    }
 
     /**
      * 跑一轮。

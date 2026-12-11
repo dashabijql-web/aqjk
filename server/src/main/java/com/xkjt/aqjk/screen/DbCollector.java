@@ -77,6 +77,10 @@ final class DbCollector {
     private final Map<String, Derived> recentDerived = new HashMap<>();
     /** 内存里看不出标校起点、查日表查到的：测点 → 起点（标校位掉了就扔掉） */
     private final Map<String, LocalDateTime> calSince = new HashMap<>();
+    /** 日表也查不出标校起点（或查错了）的：测点 → 到这一刻前不再查（不然这种测点每 10 秒查一次日表；标校位掉了就扔掉） */
+    private final Map<String, Instant> calMiss = new HashMap<>();
+    /** 查不出标校起点后隔多久再查 */
+    static final Duration CAL_MISS_RETRY = Duration.ofMinutes(5);
     private List<Sensor> sensors;
     private Map<String, LocalDateTime> lastUpload;
     /** 最后一次实时成功时库的时钟（快照的数据时刻）；库连不上时停在这里 */
@@ -198,14 +202,12 @@ final class DbCollector {
             for (Sensor s : sensors) byCode.put(s.code(), s);
             List<AlarmEvent> events = alarms.events(byCode::get, rules);
             List<Derived> dirty = detector.cycle(now, sensors, offlineMines(now), events, this::calibrationSince);
-            calSince.keySet().removeIf(code -> {
-                Integer st = statuses.current(code);
-                return st == null || (st & Codes.ST_CALIBRATE) == 0;
-            });
+            calSince.keySet().removeIf(this::calibrationOff);
+            calMiss.keySet().removeIf(this::calibrationOff);
             if (dirty.isEmpty()) return;
             List<Derived> fresh = dirty.stream().filter(d -> d.writtenAt == null).toList();
             if (store != null) store.save(dirty, clock.millis());
-            detector.saved(dirty, now);
+            Derived.saved(dirty, now);
             for (Derived d : fresh) log.info("{} 平台判出：{}", name, d);
         } catch (RuntimeException e) {
             log.warn("{} 实时值判报警出错（采集照常，下一轮再写）：{}", name, e.toString());
@@ -238,7 +240,7 @@ final class DbCollector {
             if (dirty.isEmpty()) return;
             List<Derived> fresh = dirty.stream().filter(d -> d.writtenAt == null && d.id == null).toList();
             if (store != null) store.save(dirty, clock.millis());
-            detector.saved(dirty, now);
+            Derived.saved(dirty, now);
             for (Derived d : fresh) log.info("{} 统计判出：{}", name, d);
         } catch (RuntimeException e) {
             log.warn("{} 统计判报警出错（采集照常）：{}", name, e.toString());
@@ -260,15 +262,22 @@ final class DbCollector {
         return out;
     }
 
+    private boolean calibrationOff(String code) {
+        Integer st = statuses.current(code);
+        return st == null || (st & Codes.ST_CALIBRATE) == 0;
+    }
+
     /**
      * 标校位从几点起一直挂着：先看内存里的状态位历史；看不出来（后端启动时它就挂着）查日表这个测点近 35 分钟，记住结果。
-     * 日表也查不出来（查错了、没读数）返回 null：信这个标校位。
+     * 日表也查不出来（查错了、没读数）返回 null：信这个标校位，5 分钟内不再查（12-11 Gemini 抽查提的）。
      */
     private LocalDateTime calibrationSince(Sensor s) {
         LocalDateTime since = statuses.bitSince(s.code(), Codes.ST_CALIBRATE);
         if (since != null) return since;
         LocalDateTime cached = calSince.get(s.code());
         if (cached != null) return cached;
+        Instant retry = calMiss.get(s.code());
+        if (retry != null && clock.instant().isBefore(retry)) return null;
         try {
             List<Reading> rd = src.readings(s.code(), s.valueTime().minus(detectProps.calibrateStuck()).minusMinutes(5), s.valueTime().plusSeconds(1));
             LocalDateTime start = null;
@@ -276,10 +285,14 @@ final class DbCollector {
                 if ((r.status() & Codes.ST_CALIBRATE) == 0) start = null;
                 else if (start == null) start = r.time();
             }
-            if (start != null) calSince.put(s.code(), start);
+            if (start != null) {
+                calSince.put(s.code(), start);
+                calMiss.remove(s.code());
+            } else calMiss.put(s.code(), clock.instant().plus(CAL_MISS_RETRY));
             return start;
         } catch (DbException e) {
-            log.warn("{} 查 {} 的标校起点失败：{}", name, s.code(), e.getMessage());
+            log.warn("{} 查 {} 的标校起点失败（{} 分钟后再查）：{}", name, s.code(), CAL_MISS_RETRY.toMinutes(), e.getMessage());
+            calMiss.put(s.code(), clock.instant().plus(CAL_MISS_RETRY));
             return null;
         }
     }

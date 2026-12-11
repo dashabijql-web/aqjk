@@ -1,5 +1,9 @@
 package com.xkjt.aqjk.oracle;
 
+import java.sql.SQLException;
+import java.sql.SQLTimeoutException;
+import java.sql.SQLTransientConnectionException;
+
 /**
  * 查 Oracle 出的错，统一成这一种（不往外抛 SQLException）。{@link #kind()} 决定页面怎么提示：
  * BUSY 是排队满了（不算库的毛病），其余都记进这个库的状态（A5 用来标"连接中断"）。
@@ -30,6 +34,23 @@ public class DbException extends RuntimeException {
 
     public DbException(String db, Kind kind, String message) {
         this(db, kind, message, null);
+    }
+
+    /** SQLException 分成哪种（ORA-00942 往里层原因里也找）。OracleDb 和直接拿会话查的（OracleSource 的报警增量）共用这一份。 */
+    public static Kind kindOf(SQLException e) {
+        for (Throwable t = e; t != null; t = t.getCause())
+            if (t instanceof SQLException s && s.getErrorCode() == 942) return Kind.MISSING_TABLE;
+        if (e instanceof SQLTimeoutException || e.getErrorCode() == 1013) return Kind.TIMEOUT;
+        String state = e.getSQLState();
+        if (e instanceof SQLTransientConnectionException || (state != null && state.startsWith("08")) || e.getErrorCode() == 17002)
+            return Kind.UNAVAILABLE;
+        return Kind.SQL;
+    }
+
+    /** 错误信息压成一行 */
+    public static String oneLine(SQLException e) {
+        String m = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+        return m.replaceAll("\\s+", " ").trim();
     }
 
     /** 库的键：xj / sg / tg。 */

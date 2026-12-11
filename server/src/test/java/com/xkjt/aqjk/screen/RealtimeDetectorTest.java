@@ -47,7 +47,7 @@ class RealtimeDetectorTest {
 
     private List<Derived> run(String now, Set<String> offline, Sensor... sensors) {
         List<Derived> dirty = det.cycle(t(now), List.of(sensors), offline, ycbj, x -> calSince);
-        det.saved(dirty, t(now));
+        Derived.saved(dirty, t(now));
         return dirty;
     }
 
@@ -291,7 +291,7 @@ class RealtimeDetectorTest {
         List<Derived> w = det2.cycle(t("2026-12-11 10:02:05"), List.of(ch4("2026-12-11 10:02:00", 1.5, 0)), Set.of(), ycbj, x -> null);
         assertThat(w).as("等够 90 秒：记矿上没传").containsExactly(old);
         assertThat(old.ycbj).isEqualTo("UNREPORTED");
-        det2.saved(w, t("2026-12-11 10:02:05"));
+        Derived.saved(w, t("2026-12-11 10:02:05"));
         assertThat(det2.cycle(t("2026-12-11 10:02:35"), List.of(ch4("2026-12-11 10:02:30", 1.5, 0)), Set.of(), ycbj, x -> null)).isEmpty();
         det2.cycle(t("2026-12-11 10:03:05"), List.of(ch4("2026-12-11 10:03:00", 0.2, 0)), Set.of(), ycbj, x -> null);
         assertThat(old.closeReason).isEqualTo("VALUE_RECOVERED");

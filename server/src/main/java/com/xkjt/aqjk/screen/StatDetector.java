@@ -81,7 +81,8 @@ final class StatDetector {
     /**
      * 跑一轮（每次取到统计以后）。
      *
-     * @return 要写本机库的：新判出的，和被补了峰值的本机库里的老记录（内存里实时那条被补的，等实时那边下一轮写）
+     * @return 要写本机库的：新判出的、自己判的又并进新点的（结束、次数、峰值变了），和被补了峰值的本机库里的老记录
+     *         （内存里实时那条被补的，等实时那边下一轮写）
      */
     List<Derived> cycle(LocalDateTime now, List<Stat> rows, Map<String, Sensor> sensors, List<AlarmEvent> ycbj, Lookup lookup) {
         Map<String, List<AlarmEvent>> alarmsOf = new HashMap<>(), faultsOf = new HashMap<>(), calOf = new HashMap<>();
@@ -172,17 +173,22 @@ final class StatDetector {
         if (!near.isEmpty()) {
             for (Derived d : near) {
                 if (d.dir != dir) continue;
-                if (recent.contains(d) && ext.isAfter(d.end)) { // 自己判的统计点：3 分钟内又一个，接在后面
+                boolean mine = recent.contains(d), changed = false;
+                if (mine && ext.isAfter(d.end)) { // 自己判的统计点：3 分钟内又一个，接在后面
                     d.end = ext;
                     d.repeat++;
-                    d.dirty = true;
+                    changed = true;
                 }
                 if (d.peak == null || (dir == Dir.LOW ? value < d.peak : value > d.peak)) {
                     d.peak = value;
                     d.peakTime = ext;
-                    d.dirty = true;
-                    if (d.writtenAt == null && d.id != null && !recent.contains(d) && !out.contains(d)) out.add(d); // 本机库里的老记录
+                    changed = true;
                 }
+                if (!changed) continue;
+                d.dirty = true;
+                // 自己判的、本机库里的老记录：交出去写（自己判的多半一出生就是"矿上没传"，不交出去就只改了内存，12-11 Gemini 抽查查出）；
+                // 内存里实时那条：等实时那边下一轮写
+                if ((mine || (d.writtenAt == null && d.id != null)) && !out.contains(d)) out.add(d);
             }
             return;
         }

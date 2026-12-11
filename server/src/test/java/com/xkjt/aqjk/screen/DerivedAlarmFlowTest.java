@@ -119,6 +119,23 @@ class DerivedAlarmFlowTest {
     }
 
     @Test
+    void 启动时就挂着标校位_日表查不出起点_信标校位_5分钟内不再查日表() {
+        // 12-11 Gemini 抽查提的：查不出来的没记下，原来每 10 秒查一次日表
+        DbCollector c = collector();
+        for (int i = 0; i < 6; i++) {
+            reading(2.0, Codes.ST_CALIBRATE);
+            c.realtimeCycle();
+            clock.plus(Duration.ofSeconds(10));
+        }
+        assertThat(src.calls.stream().filter(x -> x.startsWith("readings " + CH4)).count()).isEqualTo(1);
+        assertThat(local.jdbc().queryForObject("SELECT COUNT(*) FROM derived_alarm", Integer.class)).as("查不出起点照旧信标校位").isZero();
+        clock.plus(DbCollector.CAL_MISS_RETRY);
+        reading(2.0, Codes.ST_CALIBRATE);
+        c.realtimeCycle();
+        assertThat(src.calls.stream().filter(x -> x.startsWith("readings " + CH4)).count()).as("过了 5 分钟再查一次").isEqualTo(2);
+    }
+
+    @Test
     void 统计判出的写本机库_开始结束都是极值时刻_矿上标的时段留着() {
         DbCollector c = collector();
         clock.plus(Duration.ofMinutes(10)); // 库的时钟 10:10:30

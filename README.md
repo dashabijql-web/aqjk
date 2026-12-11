@@ -1,11 +1,11 @@
 # aqjk —— 安全监控联网展示（新版）
 
-新疆联网展示系统重做版，只展示 12 个矿的安全监控数据。旧的 xjlw 暂时继续运行。
+新疆联网展示系统重做版，只展示 11 个矿的安全监控数据。旧的 xjlw 暂时继续运行。
 
 ## 目录
 
 - `web/` 前端：Vue3 + Vite + ECharts，按 1920×1080 设计，自动等比缩放
-  - `src/config/mines.js` 12 个矿的编码、片区、地图位置（改位置就改这里）
+  - `src/config/mines.js` 11 个矿的编码、片区、地图位置（改位置就改这里）
   - `src/config/dict.js` 报警类型、状态颜色（来自接入标准附录 B；现行《煤安监办〔2019〕42号 附件2》和 v1.13 这部分一样）
   - `src/mock/screen.js` 演示数据；结构就是以后 `/api/screen` 的返回结构。按 `src/mock/realData.js`（2026-12-07 查库整理的各矿真实报警构成和测点）模拟
   - `src/layouts/LayoutA.vue` + `src/components/a/`：首页方案甲（全屏地图 + 两侧轻浮层，2026-12-07 选定）。`src/components/` 下只剩 `CountUp.vue`（数字滚动，方案甲也用）；12-07 的第一版旧布局（`?layout=old`）12-10 删了（3D 版 `?v=3d` 留着）

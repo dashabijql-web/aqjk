@@ -199,6 +199,34 @@ class StatDetectorTest {
     }
 
     @Test
+    void 已经写进本机库的统计点_下一轮3分钟内又来一个_并进去的要交出去再写() {
+        // 12-11 Gemini 抽查查出：统计晚 5～10 分钟才到，判出时已是"矿上没传"，并进去的结束、次数、峰值只改了内存
+        List<Derived> first = run("2026-12-11 10:20:00",
+                row(CH4, "2026-12-11 10:00:00", "2026-12-11 10:05:00", 1.3, "2026-12-11 10:04:00", 0.2, "2026-12-11 10:00:10", 0.5));
+        assertThat(first).hasSize(1);
+        Derived d = first.get(0);
+        assertThat(d.ycbj).isEqualTo("UNREPORTED");
+        Derived.saved(first, t("2026-12-11 10:20:00"));
+        d.id = 1L;
+
+        assertThat(run("2026-12-11 10:25:00",
+                row(CH4, "2026-12-11 10:05:00", "2026-12-11 10:10:00", 1.2, "2026-12-11 10:06:00", 0.2, "2026-12-11 10:05:10", 0.5)))
+                .as("峰值没更高、只是接在后面，也要写").containsExactly(d);
+        assertThat(d.end).isEqualTo(t("2026-12-11 10:06:00"));
+        assertThat(d.repeat).isEqualTo(2);
+        assertThat(d.peak).isEqualTo(1.3);
+        Derived.saved(List.of(d), t("2026-12-11 10:25:00"));
+
+        assertThat(run("2026-12-11 10:30:00",
+                row(CH4, "2026-12-11 10:05:00", "2026-12-11 10:10:00", 1.6, "2026-12-11 10:08:30", 0.2, "2026-12-11 10:05:10", 0.5)))
+                .as("峰值更高").containsExactly(d);
+        assertThat(d.peak).isEqualTo(1.6);
+        assertThat(d.peakTime).isEqualTo(t("2026-12-11 10:08:30"));
+        assertThat(d.repeat).isEqualTo(3);
+        assertThat(d.dirty).isTrue();
+    }
+
+    @Test
     void 日表查不了_下一轮再判() {
         Stat r = row(CH4, "2026-12-11 10:00:00", "2026-12-11 10:05:00", 1.8, "2026-12-11 10:02:00", 0.2, "2026-12-11 10:00:10", 0.5);
         dbDown = true;
