@@ -21,6 +21,7 @@ import com.xkjt.aqjk.oracle.Table;
 import com.xkjt.aqjk.oracle.TableCatalog;
 import com.xkjt.aqjk.oracle.TableCatalog.Family;
 import com.xkjt.aqjk.screen.Rows.Alarm;
+import com.xkjt.aqjk.screen.Rows.Monitor;
 import com.xkjt.aqjk.screen.Rows.Sensor;
 import com.xkjt.aqjk.screen.Rows.Reading;
 import com.xkjt.aqjk.screen.Rows.Stat;
@@ -75,6 +76,10 @@ final class OracleSource implements Source {
     /** 一个测点一段时间的实时读数（日表按测点索引，三个库看过执行计划；新疆库没统计信息，靠提示走测点索引）。 */
     static final String READINGS_SQL = "select /*+ INDEX(m (SENSOR_CODE)) */ m.UPDATETIME, m.STATUS, m.SENSOR_VALUE from %s m"
             + " where m.SENSOR_CODE = ? and m.UPDATETIME >= ? and m.UPDATETIME < ? order by m.UPDATETIME";
+
+    /** 一段时间里这个库展示的矿的全部实时读数（停机补算，5 分钟一段；三个库看过执行计划，走 UPDATETIME 索引）。 */
+    static final String MONITOR_SQL = "select /*+ INDEX(m (UPDATETIME)) */ m.SENSOR_CODE, m.UPDATETIME, m.STATUS, m.SENSOR_VALUE from %s m"
+            + " where m.UPDATETIME >= ? and m.UPDATETIME < ? and m.MINE_CODE in (%s)";
 
     static final String UPDATETIME_MAX = "2999-12-31 23:59:59";
 
@@ -185,6 +190,28 @@ final class OracleSource implements Source {
                     int st = rs.getInt(2);
                     out.add(new Reading(t, rs.wasNull() ? 0 : st, trim(rs.getString(3))));
                 }, sensorCode, part.from(), part.to());
+            }
+            return out;
+        });
+    }
+
+    @Override
+    public List<Monitor> monitor(LocalDateTime from, LocalDateTime to) {
+        List<TableCatalog.Part> parts = db.tables().split(Family.SENSOR_MONITOR, from, to);
+        String missing = missingCurrent(parts, to.minusSeconds(1));
+        if (missing != null)
+            throw new DbException(db.key(), DbException.Kind.MISSING_TABLE, db.name() + "看不到实时日表 " + missing);
+        return db.read(QueryKind.INCREMENTAL, "日表补算", s -> {
+            List<Monitor> out = new ArrayList<>();
+            for (TableCatalog.Part part : parts) {
+                if (!part.exists()) continue;
+                s.each(MONITOR_SQL.formatted(part.table().name(), marks), rs -> {
+                    String code = rs.getString(1);
+                    LocalDateTime t = DbTime.parse(rs.getString(2));
+                    if (code == null || t == null) return;
+                    int st = rs.getInt(3);
+                    out.add(new Monitor(code, t, rs.wasNull() ? 0 : st, trim(rs.getString(4))));
+                }, params(part.from(), part.to(), List.of()));
             }
             return out;
         });

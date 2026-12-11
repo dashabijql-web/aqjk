@@ -47,6 +47,11 @@ public final class Rows {
     public record Reading(LocalDateTime time, int status, String value) {}
 
     /**
+     * 日表的一条读数，带测点编码（停机补算一次取一段时间里这个库所有矿的，见 {@link MonitorBackfill}）。列的意思同 {@link Reading}。
+     */
+    public record Monitor(String sensor, LocalDateTime time, int status, String value) {}
+
+    /**
      * 5 分钟统计 SENSOR_STATISTIC_年月 的一行。开始、结束是矿上标的时段（12-11 查过：玉华整体标晚一个 5 分钟、郭家河一半照抄上一段、
      * 新疆几个测点极值时刻早正好 100 万秒，见计划"实时值判出的报警也算"3.1），判报警时以极值时刻为准。
      *

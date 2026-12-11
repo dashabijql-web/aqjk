@@ -10,6 +10,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 import com.xkjt.aqjk.oracle.DbTime;
 import com.xkjt.aqjk.screen.Codes.Level;
@@ -144,6 +145,8 @@ final class RealtimeDetector {
     private final List<Derived> settling = new ArrayList<>();
     /** 只靠状态位的：测点 → 这一段状态位第一次看到时的读数时间（连着两次读数都带着才算） */
     private final Map<String, LocalDateTime> statusRun = new HashMap<>();
+    /** 正在按日表回放（停机补算，3.8）：这时判出的记"补算出的"（backfilled） */
+    private boolean replaying;
 
     RealtimeDetector(String db, SensorRules rules, DetectProperties p) {
         this.db = db;
@@ -200,6 +203,58 @@ final class RealtimeDetector {
         // 对矿上的报警记录：对上了记下；等够了还没有记"矿上没传"
         for (Derived d : open.values()) match(d, now, mine.getOrDefault(d.sensor, List.of()));
         for (Derived d : settling) match(d, now, mine.getOrDefault(d.sensor, List.of()));
+        return collect(now);
+    }
+
+    /**
+     * 停机补算（3.8）：按日表回放的一步，now 是这一步的时刻（这几条读数的时间，矿上的钟）。规则和 {@link #cycle} 一样，只是：
+     * 只判这一步有新读数的测点，sweep 时再把手上进行中的过一遍（读数不来了要按"30 分钟没更新"、矿离线收尾）；
+     * 日表看不出测点删没删，不按"实时表里没了"收尾；矿上的报警按 now 那一刻看到的样子给（还没开始的不给、now 以后才结束的当没结束）。
+     *
+     * @param changed 这一步有新读数的测点（读数、状态位、时间是日表的，报警值、类型、位置是此刻实时表的）
+     * @param latest  测点 → 到这一步为止最新的那条（没读到过是 null）
+     * @param ycbjAt  测点 → 矿上这个测点的报警（各档都给），按 now 那一刻的样子
+     */
+    List<Derived> replay(LocalDateTime now, List<Sensor> changed, Function<String, Sensor> latest, Set<String> offline,
+            Function<String, List<AlarmEvent>> ycbjAt, CalibrationClock cal, boolean sweep) {
+        replaying = true;
+        try {
+            Set<String> judged = new HashSet<>();
+            for (Sensor s : changed) {
+                judged.add(s.code());
+                judgeAt(now, s, offline, ycbjAt, cal);
+            }
+            if (sweep)
+                for (Derived d : new ArrayList<>(open.values())) {
+                    if (!d.active || judged.contains(d.sensor)) continue;
+                    Sensor s = latest.apply(d.sensor);
+                    if (s != null) judgeAt(now, s, offline, ycbjAt, cal);
+                    else if (offline.contains(d.mine)) close(d, d.lastSeen, "MINE_OFFLINE");
+                }
+            for (Derived d : open.values()) match(d, now, alarmsOf(ycbjAt.apply(d.sensor)));
+            for (Derived d : settling) match(d, now, alarmsOf(ycbjAt.apply(d.sensor)));
+            return collect(now);
+        } finally {
+            replaying = false;
+        }
+    }
+
+    private void judgeAt(LocalDateTime now, Sensor s, Set<String> offline, Function<String, List<AlarmEvent>> ycbjAt, CalibrationClock cal) {
+        List<AlarmEvent> es = ycbjAt.apply(s.code());
+        boolean faulty = false;
+        for (AlarmEvent e : es) if (!e.ended() && e.type() != null && FAULT_TYPES.contains(e.type())) faulty = true;
+        judge(now, s, offline.contains(s.mine()), alarmsOf(es), faulty, cal);
+    }
+
+    private static List<AlarmEvent> alarmsOf(List<AlarmEvent> es) {
+        if (es.isEmpty()) return es;
+        List<AlarmEvent> out = new ArrayList<>(es.size());
+        for (AlarmEvent e : es) if (e.level() == Level.ALARM) out.add(e);
+        return out;
+    }
+
+    /** 这一轮要写本地库的（变了的、到心跳的）；结束了、写过了、不用再等矿上记录的从内存里拿掉 */
+    private List<Derived> collect(LocalDateTime now) {
         List<Derived> out = new ArrayList<>();
         for (Iterator<Derived> it = open.values().iterator(); it.hasNext();) {
             Derived d = it.next();
@@ -355,6 +410,7 @@ final class RealtimeDetector {
         d.lastValue = s.value();
         d.peak = s.value();
         d.peakTime = s.valueTime();
+        d.backfilled = replaying;
         return d;
     }
 

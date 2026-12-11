@@ -17,6 +17,11 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param ycbjEndSlack   矿上的报警结束后，读数时间在这么久以内的还当是结束前的旧读数，不另开
  * @param heartbeat      进行中的，读数没变也隔这么久写一次本地库
  * @param ruleVersion    规则版本（存进每条记录：以后改了规则，旧记录不回头改）
+ * @param gapMin         停机补算（3.8）：判定停了这么久以上才按日表补（正常发版重启不到 2 分钟，靠实时接上）
+ * @param gapMax         最多往回补多久（再早的不补，记日志）
+ * @param gapSlice       补的时候一次取多长一段日表（段与段之间把采集线程让给实时一轮）。12-12 从 Mac 连真库量：15 分钟一段新疆 3.3 秒、托管 2～2.6 秒，
+ *                       超过 2 秒的慢查询线；5 分钟一段最长新疆 1.2 秒、托管 0.7 秒、陕甘 0.3 秒（服务器上新疆库在本机，更快）
+ * @param watermarkEvery "判到哪了"隔多久记一次本机库（collect_watermark；重启后从这算缺口）
  */
 @ConfigurationProperties("aqjk.detect")
 public record DetectProperties(
@@ -28,11 +33,21 @@ public record DetectProperties(
         @DefaultValue("2m") Duration matchSlack,
         @DefaultValue("90s") Duration ycbjEndSlack,
         @DefaultValue("60s") Duration heartbeat,
-        @DefaultValue("2026-12-11") String ruleVersion) {
+        @DefaultValue("2026-12-11") String ruleVersion,
+        @DefaultValue("2m") Duration gapMin,
+        @DefaultValue("48h") Duration gapMax,
+        @DefaultValue("5m") Duration gapSlice,
+        @DefaultValue("60s") Duration watermarkEvery) {
+
+    public DetectProperties {
+        if (gapSlice.isZero() || gapSlice.isNegative()) throw new IllegalArgumentException("aqjk.detect.gap-slice 要大于 0");
+        if (gapMax.compareTo(gapMin) < 0) throw new IllegalArgumentException("aqjk.detect.gap-max 不能比 gap-min 小");
+    }
 
     /** 默认值（测试用）。 */
     public static DetectProperties defaults() {
         return new DetectProperties(true, Duration.ofSeconds(90), Duration.ofMinutes(3), Duration.ofMinutes(30), Duration.ofMinutes(6),
-                Duration.ofMinutes(2), Duration.ofSeconds(90), Duration.ofSeconds(60), "2026-12-11");
+                Duration.ofMinutes(2), Duration.ofSeconds(90), Duration.ofSeconds(60), "2026-12-11", Duration.ofMinutes(2), Duration.ofHours(48),
+                Duration.ofMinutes(5), Duration.ofSeconds(60));
     }
 }

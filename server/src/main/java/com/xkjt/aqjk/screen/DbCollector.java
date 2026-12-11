@@ -22,6 +22,7 @@ import com.xkjt.aqjk.oracle.DbException;
 import com.xkjt.aqjk.oracle.DbTime;
 import com.xkjt.aqjk.screen.DbSnapshot.Part;
 import com.xkjt.aqjk.screen.RealtimeDetector.Derived;
+import com.xkjt.aqjk.screen.Rows.Monitor;
 import com.xkjt.aqjk.screen.Rows.Reading;
 import com.xkjt.aqjk.screen.Rows.Sensor;
 import com.xkjt.aqjk.screen.Rows.Stat;
@@ -35,6 +36,8 @@ import com.xkjt.aqjk.screen.Rows.Stat;
  *     报警增量单独限时、单独出错（第十一轮 #1）</li>
  * <li>报警全量（启动、每 30 分钟对账、增量起点落后 2 小时以上时）：近 35 天开始的 + 所有没结束的，整个换掉</li>
  * <li>5 分钟统计（每 5 分钟）：启动时一小时一段补齐 24 小时（失败了下次从断点接着补），之后每次回看 60 分钟</li>
+ * <li>平台判报警（3.5～3.8）：每轮实时后判一次；"判到哪了"每 60 秒记进本机库。后端停了、库断了，判定停了 2 分钟以上的，
+ *     下次能判时先按日表把那段补上（{@link MonitorBackfill}，5 分钟一段，段与段之间让实时一轮先走），再判那段的 5 分钟统计，补完接着判此刻的</li>
  * </ul>
  * 哪一步出错只记那一类数据的错，别的照常；快照里保留上一次成功的数，数据时刻停在最后一次实时成功时库的时钟
  * （第十一轮 #21：库连不上不改写成"矿离线"，A5 按各类"最后成功时间"标滞后、中断）。
@@ -73,6 +76,27 @@ final class DbCollector {
     private final DerivedAlarmStore store;
     /** 重启后本机库里没结束的已经接回来了 */
     private boolean restored;
+    /**
+     * 平台判定做到了哪（库的时钟）：实时判定每轮推到那一轮的 now，停机补算每段推到段尾，每 60 秒记一次本机库。
+     * null = 不用补（没有本机库；补不成放弃了），下一轮从此刻接着判
+     */
+    private LocalDateTime covered;
+    /** 正在补的停机缺口（null = 没在补；补的时候实时判定停着，补完接着判此刻的） */
+    private MonitorBackfill gap;
+    /** 补算：日表下一段从哪取、5 分钟统计下一段从哪取、开始补的本机时刻 */
+    private LocalDateTime gapAt, gapStatsAt;
+    private Instant gapStarted;
+    /** 补算连着失败几次、到这一刻前不再试 */
+    private int gapFails;
+    private Instant gapRetryAt = Instant.EPOCH;
+    /** 上次记"判到哪了"的本机时刻 */
+    private Instant watermarkAt = Instant.EPOCH;
+    /** 补算连着失败这么多次就放弃这段（实时判定不能一直停着） */
+    static final int GAP_MAX_FAILS = 3;
+    /** 补算出错后隔多久从断点再补 */
+    static final Duration GAP_RETRY = Duration.ofMinutes(1);
+    /** 回放到头时离库的"现在"还差这么多以上，就再往后补一段（最多 3 次）；差得少了交给实时 */
+    static final Duration GAP_CATCH_UP = Duration.ofSeconds(30);
     /** 本机库里近 eventHours 的平台判出的（启动、每次对账载入；内存里判定器手上的更新，并的时候以内存为准） */
     private final Map<String, Derived> recentDerived = new HashMap<>();
     /** 内存里看不出标校起点、查日表查到的：测点 → 起点（标校位掉了就扔掉） */
@@ -196,22 +220,177 @@ final class DbCollector {
                 detector.restore(back);
                 if (!back.isEmpty()) log.info("{} 接回本机库里没结束的平台判出报警 {} 条", name, back.size());
                 loadDerived(now);
+                covered = store.watermark(db);
+                if (covered == null) {
+                    covered = now.truncatedTo(ChronoUnit.DAYS);
+                    log.info("{} 本机库里没记过平台判定做到了哪（第一次上线）：从今天 0 点补", name);
+                }
             }
             restored = true;
+            if (gap != null) return; // 正在补停机那段：实时判定停着
+            if (covered != null && Duration.between(covered, now).compareTo(detectProps.gapMin()) >= 0) {
+                if (clock.instant().isBefore(gapRetryAt)) return; // 上次补出错了：过一会儿从断点再补（实时判定也停着，不然那段就丢了）
+                startGap(now);
+                // 还在补、或补出错了等着再补：这一轮不判；当场补完了（测试里）、或放弃了这段：接着判此刻的
+                if (gap != null || (covered != null && Duration.between(covered, now).compareTo(detectProps.gapMin()) >= 0)) return;
+            }
             Map<String, Sensor> byCode = new HashMap<>();
             for (Sensor s : sensors) byCode.put(s.code(), s);
             List<AlarmEvent> events = alarms.events(byCode::get, rules);
             List<Derived> dirty = detector.cycle(now, sensors, offlineMines(now), events, this::calibrationSince);
             calSince.keySet().removeIf(this::calibrationOff);
             calMiss.keySet().removeIf(this::calibrationOff);
-            if (dirty.isEmpty()) return;
-            List<Derived> fresh = dirty.stream().filter(d -> d.writtenAt == null).toList();
-            if (store != null) store.save(dirty, clock.millis());
-            Derived.saved(dirty, now);
-            for (Derived d : fresh) log.info("{} 平台判出：{}", name, d);
+            if (!dirty.isEmpty()) {
+                List<Derived> fresh = dirty.stream().filter(d -> d.writtenAt == null).toList();
+                if (store != null) store.save(dirty, clock.millis());
+                Derived.saved(dirty, now);
+                remember(dirty);
+                for (Derived d : fresh) log.info("{} 平台判出：{}", name, d);
+            }
+            covered = now;
+            watermark(null, false);
         } catch (RuntimeException e) {
             log.warn("{} 实时值判报警出错（采集照常，下一轮再写）：{}", name, e.toString());
         }
+    }
+
+    // ================= 停机补算（3.8） =================
+
+    /** 开始补 [covered, now)（最多往回 gapMax）：这一轮先取第一段，之后每段排到采集线程上，实时一轮先走。 */
+    private void startGap(LocalDateTime now) {
+        LocalDateTime from = covered;
+        if (from.isBefore(now.minus(detectProps.gapMax()))) {
+            log.warn("{} 平台判定从 {} 就停了，超过 {} 小时，只补最近 {} 小时", name, DbTime.fmt(from), detectProps.gapMax().toHours(),
+                    detectProps.gapMax().toHours());
+            from = now.minus(detectProps.gapMax());
+        }
+        gap = new MonitorBackfill(detector, rules, mines, sensors, from, now, detectProps.calibrateStuck().plusMinutes(5));
+        gapAt = gap.warmFrom;
+        gapStarted = clock.instant();
+        log.info("{} 平台判定从 {} 停到 {}（{} 分钟），按日表补算（{} 分钟一段，补的时候实时判定先停着）", name, DbTime.fmt(from), DbTime.fmt(now),
+                Duration.between(from, now).toMinutes(), detectProps.gapSlice().toMinutes());
+        gapSlice();
+    }
+
+    /** 补一段日表并回放。出错停在这一段，过 1 分钟从断点再补；连着 3 次不成就放弃这段。 */
+    private void gapSlice() {
+        MonitorBackfill g = gap;
+        LocalDateTime a = gapAt, b = a.plus(detectProps.gapSlice());
+        if (b.isAfter(g.to)) b = g.to;
+        try {
+            List<Monitor> rows = src.monitor(a, b);
+            Map<String, Sensor> byCode = new HashMap<>();
+            for (Sensor s : sensors) byCode.put(s.code(), s);
+            List<Derived> dirty = g.feed(rows, b, alarms.events(byCode::get, rules));
+            if (!dirty.isEmpty()) {
+                if (store != null) store.save(dirty, clock.millis());
+                Derived.saved(dirty, b);
+                remember(dirty);
+            }
+        } catch (RuntimeException e) { // 取日表出错（DbException）、写本机库出错
+            gapFailed(e);
+            return;
+        }
+        gapAt = b;
+        if (b.isAfter(g.from)) {
+            covered = b;
+            watermark(null, false);
+        }
+        if (b.isBefore(g.to)) {
+            gapNext(this::gapSlice);
+            return;
+        }
+        // 回放到头：补的这会儿库那边又过去了一阵，差得多就再往后补（最多 3 次），差得少了交给实时
+        LocalDateTime nowDb = estimatedDbNow();
+        if (Duration.between(g.to, nowDb).compareTo(GAP_CATCH_UP) > 0 && g.extended < 3) {
+            g.to = nowDb;
+            g.extended++;
+            gapNext(this::gapSlice);
+            return;
+        }
+        // 日表补完：再把这段的 5 分钟统计判一遍（两次读数之间的尖峰；统计判定自己按极值时刻去重，本机库里有了的不另算）
+        gapStatsAt = g.from.minusMinutes(10);
+        gapStats();
+    }
+
+    /** 补判停机那段的 5 分钟统计，一小时一段；出错就不补统计了（实时那段已经补完）。 */
+    private void gapStats() {
+        MonitorBackfill g = gap;
+        if (statDetector == null || !gapStatsAt.isBefore(g.to)) {
+            gapDone();
+            return;
+        }
+        LocalDateTime a = gapStatsAt, b = a.plus(p.statsChunk());
+        if (b.isAfter(g.to)) b = g.to;
+        try {
+            detectStats(estimatedDbNow(), src.stats(a, b, false));
+        } catch (DbException e) {
+            log.warn("{} 补判停机那段的 5 分钟统计出错（{} 起的不补了，实时那段已补完）：{}", name, DbTime.fmt(a), e.getMessage());
+            gapDone();
+            return;
+        }
+        gapStatsAt = b;
+        gapNext(this::gapStats);
+    }
+
+    private void gapDone() {
+        MonitorBackfill g = gap;
+        gap = null;
+        gapFails = 0;
+        covered = g.to;
+        watermark(g.to, true);
+        log.info("{} 停机补算完：{}～{}，读数 {} 条、回放 {} 步、补判出 {} 条（含后来对上矿上记录的），用时 {} 秒", name, DbTime.fmt(g.from),
+                DbTime.fmt(g.to), g.rows, g.steps, g.found.size(), Duration.between(gapStarted, clock.instant()).toSeconds());
+        rebuild();
+    }
+
+    private void gapFailed(Exception e) {
+        MonitorBackfill g = gap;
+        gap = null;
+        if (++gapFails >= GAP_MAX_FAILS) {
+            log.error("{} 停机补算连着 {} 次出错，放弃 {}～{} 这段（实时判定接着判此刻的）：{}", name, gapFails, DbTime.fmt(covered), DbTime.fmt(g.to),
+                    e.toString());
+            gapFails = 0;
+            covered = null;
+        } else {
+            gapRetryAt = clock.instant().plus(GAP_RETRY);
+            log.warn("{} 停机补算出错（{} 分钟后从 {} 接着补）：{}", name, GAP_RETRY.toMinutes(), DbTime.fmt(covered), e.toString());
+        }
+    }
+
+    /** 补算的下一段排到采集线程上（排在已经约好的实时一轮后面） */
+    private void gapNext(Runnable step) {
+        try {
+            next.execute(() -> {
+                if (gap == null) return;
+                try {
+                    step.run();
+                } catch (RuntimeException e) {
+                    gapFailed(e);
+                }
+            });
+        } catch (RuntimeException e) { // 服务正在关、采集线程不收任务了
+            gap = null;
+            log.warn("{} 停机补算没排上：{}", name, e.toString());
+        }
+    }
+
+    /** 记下"判到哪了"（本机库；不强制时隔 watermarkEvery 记一次）。出错只记日志。 */
+    private void watermark(LocalDateTime backfillTo, boolean force) {
+        if (store == null || covered == null) return;
+        Instant t = clock.instant();
+        if (!force && Duration.between(watermarkAt, t).compareTo(detectProps.watermarkEvery()) < 0) return;
+        try {
+            store.saveWatermark(db, covered, t.toEpochMilli(), backfillTo, t.toEpochMilli());
+            watermarkAt = t;
+        } catch (RuntimeException e) {
+            log.warn("{} 记平台判定做到哪了失败（下次再记）：{}", name, e.toString());
+        }
+    }
+
+    /** 正在补停机那段（测试看）。 */
+    boolean gapRunning() {
+        return gap != null;
     }
 
     /** 每次取到 5 分钟统计后跑一次统计判定（计划 3.6）；出错只记日志。 */
@@ -241,6 +420,7 @@ final class DbCollector {
             List<Derived> fresh = dirty.stream().filter(d -> d.writtenAt == null && d.id == null).toList();
             if (store != null) store.save(dirty, clock.millis());
             Derived.saved(dirty, now);
+            remember(dirty);
             for (Derived d : fresh) log.info("{} 统计判出：{}", name, d);
         } catch (RuntimeException e) {
             log.warn("{} 统计判报警出错（采集照常）：{}", name, e.toString());
@@ -365,6 +545,14 @@ final class DbCollector {
         rebuild();
     }
 
+    /**
+     * 刚写进本机库的也放进 recentDerived：判定器手上的结束 3 分钟后就从内存里拿掉了，本机库要等对账（30 分钟）才重新载入，
+     * 不放的话这中间今日报警会少算它（3.8 补算时查出，3.7a 起就有）。
+     */
+    private void remember(List<Derived> saved) {
+        for (Derived d : saved) recentDerived.put(d.uid, d);
+    }
+
     /** 从本机库载入近 eventHours 的平台判出的（并进计数用） */
     private void loadDerived(LocalDateTime now) {
         if (store == null) return;
@@ -449,7 +637,7 @@ final class DbCollector {
             stats.merge(gasOnly(rows));
             stats.prune(trendStart(now).minusMinutes(10));
             pStats = pStats.ok(t);
-            detectStats(now, rows);
+            if (gap == null) detectStats(now, rows); // 补停机那段的时候不判（补完那段统计一起判，这几行下次回看还在）
         } catch (DbException e) {
             pStats = pStats.fail(t, e);
             log.warn("{} 5 分钟统计失败：{}", name, e.getMessage());

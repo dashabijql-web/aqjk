@@ -72,6 +72,10 @@ class DbCollectorTest {
         List<Alarm> changes = new ArrayList<>();
         List<Stat> stats = new ArrayList<>();
         List<Rows.Reading> readings = new ArrayList<>();
+        /** 日表（停机补算按时间段取） */
+        List<Rows.Monitor> monitor = new ArrayList<>();
+        /** 日表从这一刻起的段取不到（模拟补算中途出错） */
+        LocalDateTime failMonitorFrom;
         DbException alarmError;
         boolean failRealtime, failFull;
         LocalDateTime failStatsFrom;
@@ -105,6 +109,16 @@ class DbCollectorTest {
         public List<Rows.Reading> readings(String sensorCode, LocalDateTime from, LocalDateTime to) {
             calls.add("readings " + sensorCode + " " + DbTime.fmt(from) + " ~ " + DbTime.fmt(to));
             return List.copyOf(readings);
+        }
+
+        @Override
+        public List<Rows.Monitor> monitor(LocalDateTime from, LocalDateTime to) {
+            calls.add("monitor " + DbTime.fmt(from) + " ~ " + DbTime.fmt(to));
+            if (failMonitorFrom != null && !to.isBefore(failMonitorFrom.plusSeconds(1)) && from.isBefore(failMonitorFrom.plusSeconds(1)))
+                throw new DbException("sg", DbException.Kind.TIMEOUT, "超时");
+            List<Rows.Monitor> out = new ArrayList<>();
+            for (Rows.Monitor m : monitor) if (!m.time().isBefore(from) && m.time().isBefore(to)) out.add(m);
+            return out;
         }
 
         @Override

@@ -7,6 +7,7 @@ import java.util.Map;
 import com.xkjt.aqjk.oracle.DbException;
 
 import com.xkjt.aqjk.screen.Rows.Alarm;
+import com.xkjt.aqjk.screen.Rows.Monitor;
 import com.xkjt.aqjk.screen.Rows.Sensor;
 import com.xkjt.aqjk.screen.Rows.Reading;
 import com.xkjt.aqjk.screen.Rows.Stat;
@@ -51,4 +52,10 @@ interface Source {
      * 统计判报警看"那 5 分钟里有没有标校、故障"、内存里没有的状态位历史，定点查它（按测点索引，一次几十行）。
      */
     List<Reading> readings(String sensorCode, LocalDateTime from, LocalDateTime to);
+
+    /**
+     * [from, to) 之间这个库展示的矿传的全部实时读数（日表，按 UPDATETIME 索引取，不排序）。停机补算用，一次取 5 分钟一段
+     * （12-12 量的：一段新疆 1 万行左右、陕甘 1 万、托管 2 万；三个库看过执行计划，都是 UPDATETIME 索引范围扫）。
+     */
+    List<Monitor> monitor(LocalDateTime from, LocalDateTime to);
 }

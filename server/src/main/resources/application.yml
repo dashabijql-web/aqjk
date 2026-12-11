@@ -111,7 +111,8 @@ aqjk:
     enabled: true
 
   # 平台自己判报警（实时值判出的报警也算，12-11）：判出来的只写本机库 data/aqjk.db 的 derived_alarm，不改 Oracle。
-  # 默认值见 screen/DetectProperties.java（等矿上报警记录 90 秒、3 分钟内再越限算同一次、标校位挂超 30 分钟不再信……），一般不用写
+  # 默认值见 screen/DetectProperties.java（等矿上报警记录 90 秒、3 分钟内再越限算同一次、标校位挂超 30 分钟不再信、
+  # 判定停了 2 分钟以上的按日表补算（5 分钟一段、最多补 48 小时，补的时候实时判定先停着）……），一般不用写
   detect:
     enabled: true
 

@@ -47,7 +47,9 @@ class DerivedAlarmFlowTest {
         local.close();
     }
 
+    /** 一直在跑的样子：本机库里记着"判到了现在"（不触发停机补算；补算另见 MonitorBackfillTest） */
     private DbCollector collector() {
+        store.saveWatermark("sg", src.dbNow(), 0, null, 0);
         return new DbCollector("sg", "陕甘库", Fx.SG_MINES, src, Fx.rules(), CollectProperties.defaults(), DetectProperties.defaults(), store,
                 clock, Runnable::run, snap::set);
     }
@@ -138,8 +140,8 @@ class DerivedAlarmFlowTest {
 
     @Test
     void 统计判出的写本机库_开始结束都是极值时刻_矿上标的时段留着() {
+        clock.plus(Duration.ofMinutes(10)); // 库的时钟 10:10:30（先拨钟再建：先建的话中间 10 分钟算停机，那段统计在补算时就判了）
         DbCollector c = collector();
-        clock.plus(Duration.ofMinutes(10)); // 库的时钟 10:10:30
         reading(0.2, 0);
         src.stats.add(new Rows.Stat(CH4, GJH, t("2026-12-11 10:05:00"), t("2026-12-11 10:09:59"), 1.6, t("2026-12-11 10:02:30"), 0.2,
                 t("2026-12-11 10:00:10"), 0.5)); // 玉华那样标晚一个 5 分钟
@@ -175,6 +177,23 @@ class DerivedAlarmFlowTest {
     }
 
     @Test
+    void 结束后出了内存_对账之前也照样算在今日报警里() {
+        DbCollector c = collector();
+        reading(1.5, 0);
+        c.realtimeCycle();
+        clock.plus(Duration.ofSeconds(100));
+        reading(0.2, 0);
+        c.realtimeCycle();
+        clock.plus(Duration.ofMinutes(10));
+        reading(0.2, 0);
+        c.realtimeCycle(); // 结束 3 分钟后判定器手上就没了（还没到 30 分钟对账）
+        assertThat(c.detector().current()).isEmpty();
+        DbSnapshot s = snap.get();
+        assertThat(s.mines().get(GJH).events()).anyMatch(e -> !e.fromMine() && e.sensor().equals(CH4));
+        assertThat(AlarmTally.day(s.mines().get(GJH).events(), s.now(), Merge.NONE).alarmToday()).isEqualTo(1);
+    }
+
+    @Test
     void 矿上第二天补传的_对账时改成后来补的() {
         DbCollector c = collector();
         reading(1.5, 0);
@@ -195,7 +214,8 @@ class DerivedAlarmFlowTest {
     @Test
     void 没开就不判() {
         DetectProperties off = new DetectProperties(false, Duration.ofSeconds(90), Duration.ofMinutes(3), Duration.ofMinutes(30),
-                Duration.ofMinutes(6), Duration.ofMinutes(2), Duration.ofSeconds(90), Duration.ofSeconds(60), "R1");
+                Duration.ofMinutes(6), Duration.ofMinutes(2), Duration.ofSeconds(90), Duration.ofSeconds(60), "R1", Duration.ofMinutes(2),
+                Duration.ofHours(48), Duration.ofMinutes(5), Duration.ofSeconds(60));
         DbCollector c = new DbCollector("sg", "陕甘库", Fx.SG_MINES, src, Fx.rules(), CollectProperties.defaults(), off, store, clock,
                 Runnable::run, snap::set);
         reading(1.5, 0);

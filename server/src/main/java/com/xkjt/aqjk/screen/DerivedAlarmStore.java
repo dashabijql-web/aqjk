@@ -120,6 +120,25 @@ final class DerivedAlarmStore {
         return s == null ? "" : s;
     }
 
+    /** 这个库上次记下的"平台判定做到了哪"（库的时钟）；没记过是 null（第一次上线）。 */
+    LocalDateTime watermark(String dbKey) {
+        List<String> t = jdbc.queryForList("SELECT last_rt_db_time FROM collect_watermark WHERE db_key = ?", String.class, dbKey);
+        return t.isEmpty() ? null : DbTime.parse(t.get(0));
+    }
+
+    /**
+     * 记下"平台判定做到了哪"（每库一行，覆盖）。
+     *
+     * @param backfillTo 这次补算补到哪；null = 不改原来记的
+     */
+    void saveWatermark(String dbKey, LocalDateTime covered, long localMs, LocalDateTime backfillTo, long nowMs) {
+        jdbc.update("""
+                INSERT INTO collect_watermark (db_key, last_rt_db_time, last_rt_local_ms, last_backfill_to, updated_at) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(db_key) DO UPDATE SET last_rt_db_time = excluded.last_rt_db_time, last_rt_local_ms = excluded.last_rt_local_ms,
+                  last_backfill_to = COALESCE(excluded.last_backfill_to, collect_watermark.last_backfill_to), updated_at = excluded.updated_at""",
+                dbKey, DbTime.fmt(covered), localMs, fmt(backfillTo), nowMs);
+    }
+
     /** 库时钟的时刻按北京时间换成毫秒（本机库按范围查用） */
     static long ms(LocalDateTime t) {
         return ZonedDateTime.of(t, DbTime.ZONE).toInstant().toEpochMilli();

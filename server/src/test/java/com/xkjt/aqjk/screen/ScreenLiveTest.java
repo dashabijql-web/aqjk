@@ -3,6 +3,7 @@ package com.xkjt.aqjk.screen;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -239,6 +240,73 @@ class ScreenLiveTest {
         perMine.forEach((k, v) -> System.out.printf("   %-6s %s%n", k, v));
         System.out.printf("   合计 报警 %s｜故障 %s%n", java.util.Arrays.toString(alarmAll), java.util.Arrays.toString(faultAll));
         System.out.printf("   3 分钟 + 甲烷 / CO 报警不合并：报警 %d｜故障 %d%n", gasApart[0], gasApart[1]);
+    }
+
+    /**
+     * 停机补算（3.8）拿真库回放一段：日表 15 分钟一段取、按读数回放实时判定（只在内存里，不写本机库），打出每段耗时、判出了什么。
+     * {@code mvn -q test -Dtest=ScreenLiveTest#replayGap -Daqjk.live=true -Daqjk.replay.from="2026-12-11 08:00:00" -Daqjk.replay.to="2026-12-11 12:00:00"}
+     * （{@code -Daqjk.replay.dbs=tg} 只跑某几个库）
+     */
+    @Test
+    void replayGap() throws Exception {
+        LocalDateTime from = DbTime.parse(System.getProperty("aqjk.replay.from", "2026-12-11 08:00:00"));
+        LocalDateTime to = DbTime.parse(System.getProperty("aqjk.replay.to", "2026-12-11 12:00:00"));
+        List<String> only = List.of(System.getProperty("aqjk.replay.dbs", "xj,sg,tg").split(","));
+        // 对照用：报警值乘这个数（比如 0.3，看回放在真数据上判不判得出东西；只在内存里）
+        double scale = Double.parseDouble(System.getProperty("aqjk.replay.scale", "1"));
+        Duration slice = Duration.parse(System.getProperty("aqjk.replay.slice", "PT5M"));
+        var props = new AqjkProperties("../../../项目交接-服务器及源码信息.md", Map.of(
+                "xj", new Db("新疆库", null, null, null, "新疆联网（新疆库，aqjk 只读）", "XJLW"),
+                "sg", new Db("陕甘库", null, null, null, "新疆联网（陕甘库，aqjk 只读）", "XKJT"),
+                "tg", new Db("托管库", null, null, null, "托管矿井（aqjk 只读）", "MKTG")), MINES, Fx.rawRules(), List.of());
+        SensorRules rules = new SensorRules(props.rules());
+        CollectProperties cp = CollectProperties.defaults();
+        DetectProperties dp = DetectProperties.defaults();
+        for (Conn c : new DbSettings(props).all().values()) {
+            if (!only.contains(c.key())) continue;
+            List<Mine> mines = MINES.stream().filter(m -> m.db().equals(c.key())).toList();
+            try (OracleDb db = new OracleDb(c, OracleProperties.defaults())) {
+                db.refreshTablesAsync("测试");
+                for (int i = 0; i < 100 && !db.tables().loaded(); i++) Thread.sleep(100);
+                OracleSource src = new OracleSource(db, mines, cp.alarmWindowDays(), rules.gasTypes(mines.stream().map(Mine::code).toList()));
+                var sensors = src.realtime(null).sensors().stream().map(x -> scale == 1 || x.alarmMax() == null ? x
+                        : new Rows.Sensor(x.code(), x.mine(), x.station(), x.type(), x.address(), x.alarmMax() * scale, x.unit(), x.value(), x.other(),
+                                x.warn(), x.status(), x.valueTime(), x.onDes(), x.offDes(), x.alarmMin(), null, x.disAlarmMin(), x.cutoffMax(),
+                                x.valueType())).toList();
+                Map<String, Rows.Sensor> byCode = new java.util.HashMap<>();
+                for (var x : sensors) byCode.put(x.code(), x);
+                AlarmBook book = new AlarmBook();
+                book.replaceAll(src.alarmsFull(from.minusDays(1)).rows());
+                var events = book.events(byCode::get, rules);
+                RealtimeDetector det = new RealtimeDetector(c.key(), rules, dp);
+                MonitorBackfill g = new MonitorBackfill(det, rules, mines, sensors, from, to, dp.calibrateStuck().plusMinutes(5));
+                Map<String, RealtimeDetector.Derived> all = new java.util.LinkedHashMap<>();
+                long query = 0, replay = 0, maxQuery = 0;
+                int slices = 0, maxRows = 0;
+                for (LocalDateTime a = g.warmFrom; a.isBefore(to); a = a.plus(slice)) {
+                    LocalDateTime b = a.plus(slice).isAfter(to) ? to : a.plus(slice);
+                    long t0 = System.nanoTime();
+                    var rows = src.monitor(a, b);
+                    long t1 = System.nanoTime();
+                    for (var d : g.feed(rows, b, events)) all.put(d.uid, d);
+                    long t2 = System.nanoTime();
+                    RealtimeDetector.Derived.saved(new ArrayList<>(all.values()), b);
+                    query += t1 - t0;
+                    replay += t2 - t1;
+                    maxQuery = Math.max(maxQuery, t1 - t0);
+                    maxRows = Math.max(maxRows, rows.size());
+                    slices++;
+                }
+                for (var d : det.current()) all.put(d.uid, d);
+                System.out.printf("%n===== %s %s～%s：%d 段，读数 %d 条（一段最多 %d 行），取日表共 %d ms（一段最长 %d ms），回放共 %d ms，%d 步%n", c.name(),
+                        DbTime.fmt(from), DbTime.fmt(to), slices, g.rows, maxRows, query / 1_000_000, maxQuery / 1_000_000, replay / 1_000_000, g.steps);
+                var byState = all.values().stream().collect(Collectors.groupingBy(d -> d.ycbj, java.util.TreeMap::new, Collectors.counting()));
+                System.out.printf("判出 %d 条：%s%n", all.size(), byState);
+                for (var d : all.values().stream().limit(15).toList())
+                    System.out.printf("   %s %s %s %s～%s 峰值 %s（报警值 %s）%s %s%n", d.mine, d.address, d.dir, DbTime.fmt(d.start),
+                            d.end == null ? "进行中" : DbTime.fmt(d.end), d.peak, d.threshold, d.closeReason == null ? "" : d.closeReason, d.ycbj);
+            }
+        }
     }
 
     private static long ms(long a, long b) {
