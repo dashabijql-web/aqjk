@@ -62,10 +62,12 @@ for (m,loc),ms in g.items():
     if good and all(names[(r[0],r[3])]==1 for r in ms): ok[(m,'主扇')]+=len(ms); continue
     for r,u in zip(ms,units):
         n=r[3]
-        if names[(r[0],n)]>1 and good: p,s='有两个传感器名字一模一样（配对没问题，但分不清是哪一个）','两个名字区分开'
-        elif not re.search(r'通风机|风机|主扇|主通',n): p,s='名字只有地点，看不出是哪台主扇（类型登记成主通风机，像是局扇的信号）','核对类型；是主扇的话写明"1号/2号主扇"'
-        elif hasbei: p,s='这组主扇写的是"主/备"或"备用"，主扇两台轮换用，看不出哪两台是一对','统一写成"1号主扇 / 2号主扇"（同一风井）'
-        elif u is None: p,s='名字里没有"1号/2号"，看不出是哪一台','写成"××1号主扇 / ××2号主扇"'
+        jushan=[x[3] for x in fans if x[0]==m and x[3].startswith(n) and x[3]!=n]
+        if names[(r[0],n)]>1 and good: p,s='这个名字下有两个测点、读数一样，看不出两个各是什么信号','两个分别写明是什么信号；如果是重复接的，留一个'
+        elif not re.search(r'通风机|风机|主扇|主通',n) and jushan: p,s='类型登记成主扇，名字只有地点；同一地点已有局扇"%s"等%d个，这个像是那里局扇的汇总信号或重复'%(jushan[0],len(jushan)),'核对：是局扇的话类型改成局扇，名字写明是哪一台，或注明"汇总"'
+        elif not re.search(r'通风机|风机|主扇|主通',n): p,s='名字只有地点，看不出是哪台主扇','核对类型；是主扇的话写明"1号/2号主扇"'
+        elif hasbei: p,s='这组主扇写的是"主/备"或"备用"；主扇两台轮换用，规则是写"1号/2号"，现在看不出哪两台是一对','统一写成"1号主扇 / 2号主扇"（同一风井；一级、二级电机照旧写在后面）'
+        elif u is None: p,s='名字里没有"1号/2号"，看不出是哪一台','写成"××1号主扇 / ××2号主扇"；如果是两台合在一起的汇总信号，请注明'
         else: p,s='同一风井找不到另一台（%s号的另一台）'%u,'核对另一台的名字：风井写法一致、一个"1号"一个"2号"'
         out.append((m,'主扇',r[2],n,p,s))
 
@@ -81,6 +83,11 @@ def door_loc(n):
 doors=[r for r in rows if r[1]=='1002']
 g=collections.defaultdict(list)
 for r in doors: g[(r[0],door_loc(r[3]))].append(r)
+# 只有一个传感器、名字也没编号的，再看同矿有没有只差"行人/行车/专回/外段/里段"的，可能是一组
+def sim_key(n): return re.sub('行人|行车|专回|外段|里段','',n)
+lone=[ms[0] for ms in g.values() if len(ms)==1 and door_no(ms[0][3]) is None]
+sim=collections.defaultdict(list)
+for r in lone: sim[(r[0],sim_key(r[3]))].append(r[3])
 for (m,loc),ms in g.items():
     tot[(m,'风门')]+=len(ms)
     nos=[door_no(r[3]) for r in ms]
@@ -90,6 +97,10 @@ for (m,loc),ms in g.items():
         n=r[3]
         if '防爆门' in n or '安全门' in n: p,s='是风井的防爆门 / 安全门，不是成对的风门','矿上确认一下即可，不用改名'
         elif '风门' not in n: p,s='名字里没有"风门"，看不出是什么门','核对：是风门的话按"××风门1 / ××风门2"改名'
+        elif len(ms)==1 and no is None and len(sim[(m,sim_key(n))])>1:
+            other='、'.join('"%s"'%x for x in sim[(m,sim_key(n))] if x!=n)
+            if re.search('行人|行车',n): p,s='同一地点还有%s，看不出两个是前后两道（一组），还是同一道风门墙上并排的两扇'%other,'前后两道：改成"××风门1 / ××风门2"；并排的两扇：请注明另一道风门有没有装传感器'
+            else: p,s='和%s名字相近，看不出是不是同一组的两道'%other,'是同一组的话，改成"××风门1 / ××风门2"、地点写得一样；不是的话请注明'
         elif len(ms)==1 and no is None: p,s='这个地点只有这一个风门传感器，看不出另一道是哪个','同一组两道风门改成"××风门1 / ××风门2"；这组如果只装了一个传感器，请注明'
         elif len(ms)==1: p,s='写了"%s"，但找不到同一地点的另一道（地点写法可能不一致）'%('风门'+no),'核对另一道风门的名字：地点要写得一样，一个"1"一个"2"'
         elif no is None: p,s='同一地点另一道写了编号，这道没写','加上"1"（另一道是"2"）' if '2' in nos else '加上"1"或"2"'
@@ -98,7 +109,7 @@ for (m,loc),ms in g.items():
         out.append((m,'风门',r[2],n,p,s))
 
 import json
-json.dump({'out':out,'ok':{'|'.join(k):v for k,v in ok.items()},'tot':{'|'.join(k):v for k,v in tot.items()}},open(sys.argv[2],'w',encoding='utf-8'),ensure_ascii=False)
+json.dump({'mines':MINES,'out':out,'ok':{'|'.join(k):v for k,v in ok.items()},'tot':{'|'.join(k):v for k,v in tot.items()}},open(sys.argv[2],'w',encoding='utf-8'),ensure_ascii=False)
 for kind in ['局扇','主扇','风门']:
     print('==',kind)
     for m in MINES:

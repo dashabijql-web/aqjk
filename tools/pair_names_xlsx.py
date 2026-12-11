@@ -1,0 +1,131 @@
+"""把 pair_names.py 的结果做成给领导、矿上看的 Excel。
+用法：python -I tools/pair_names_xlsx.py 结果.json 输出.xlsx "数据时间"（要 openpyxl）"""
+import json, sys
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+
+d = json.load(open(sys.argv[1], encoding='utf-8'))
+dst, when = sys.argv[2], sys.argv[3]
+MINES = d['mines']
+order = list(MINES)
+KINDS = ['局扇', '主扇', '风门']
+REGIONS = ['新疆', '陕甘', '徐州', '托管']
+rows = sorted(d['out'], key=lambda x: (REGIONS.index(MINES[x[0]][0]), order.index(x[0]), KINDS.index(x[1]), x[3], x[2]))
+tot = {tuple(k.split('|')): v for k, v in d['tot'].items()}
+bad = {}
+for x in rows: bad[(x[0], x[1])] = bad.get((x[0], x[1]), 0) + 1
+
+FONT = '微软雅黑'
+thin = Side(style='thin', color='B7BEC8')
+BOX = Border(left=thin, right=thin, top=thin, bottom=thin)
+HEAD = PatternFill('solid', fgColor='1F3A5F')
+BAND = PatternFill('solid', fgColor='F2F5F9')
+FILL = PatternFill('solid', fgColor='FFF7E0')
+WRAP = Alignment(wrap_text=True, vertical='top')
+MID = Alignment(horizontal='center', vertical='center', wrap_text=True)
+
+def f(size=11, bold=False, color='1A1A1A'): return Font(name=FONT, size=size, bold=bold, color=color)
+def head(ws, r, vals):
+    for i, v in enumerate(vals, 1):
+        c = ws.cell(r, i, v); c.font = f(11, True, 'FFFFFF'); c.fill = HEAD; c.alignment = MID; c.border = BOX
+
+wb = Workbook()
+
+# ---------- 说明 ----------
+ws = wb.active; ws.title = '说明'
+ws.sheet_view.showGridLines = False
+for col, w in zip('ABCDEFG', [10, 12, 15, 15, 15, 15, 15]): ws.column_dimensions[col].width = w
+r = 1
+ws.cell(r, 1, '安全监控成对传感器名称核对清单').font = f(16, True); r += 1
+ws.cell(r, 1, '数据：%s 联网平台三个库（新疆、陕甘、托管）里正在用的测点' % when).font = f(10, color='666666'); r += 2
+
+def para(title, lines):
+    global r
+    ws.cell(r, 1, title).font = f(12, True, '1F3A5F'); r += 1
+    for t in lines:
+        ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=7)
+        c = ws.cell(r, 1, t); c.font = f(); c.alignment = WRAP
+        ws.row_dimensions[r].height = 17 * max(1, -(-len(t) // 54)); r += 1
+    r += 1
+
+para('一、为什么要核对', [
+    '新平台准备这样判断报警：',
+    '• 局扇（局部通风机）：每个地点一主一备，主机停了备机自动接上，所以只停一台不算报警，主、备两台同时停才报警（现在天天报的"局扇停"，多半是每天的主备切换试验）。',
+    '• 主扇（主要通风机）：同一风井两台，两台同时停才报警。',
+    '• 风门：每组至少两道、互相闭锁，开一道是正常通行，两道同时打开（风流短路）才报警（AQ 1029-2019 第 7.10 条）。',
+    '系统靠测点名字认出哪两个是一对。名字看不出的就配不上对：局扇、主扇看不出是不是两台都停了；风门配不上对的，开了也不报警。所以请各矿按下面的规则核对、改名。',
+])
+
+ws.cell(r, 1, '二、命名规则').font = f(12, True, '1F3A5F'); r += 1
+head(ws, r, ['类别', '规则', None, None, '现在写对的例子', None, None])
+ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=4); ws.merge_cells(start_row=r, start_column=5, end_row=r, end_column=7); r += 1
+for k, rule, ex in [
+    ('局扇', '同一地点的两台，一台名字带"主"、一台带"备"，地点写得一模一样；一级、二级电机照旧写在后面', '百贯沟：2513材料道局部通风机主机 / 2513材料道局部通风机备机'),
+    ('主扇', '同一风井的两台写"1号 / 2号"（两台轮换用，不分主备）；一级、二级电机照旧写在后面', '张双楼：东回风井1号主通风机 / 东回风井2号主通风机'),
+    ('风门', '同一组的两道写"风门1 / 风门2"，地点写得一模一样', '百贯沟：826联络巷风门1 / 826联络巷风门2'),
+]:
+    ws.cell(r, 1, k).alignment = MID
+    ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=4); ws.merge_cells(start_row=r, start_column=5, end_row=r, end_column=7)
+    ws.cell(r, 2, rule); ws.cell(r, 5, ex)
+    for i in range(1, 8):
+        c = ws.cell(r, i); c.border = BOX; c.font = f(10.5, i == 1)
+        if i > 1: c.alignment = Alignment(wrap_text=True, vertical='center')
+    ws.row_dimensions[r].height = 50; r += 1
+r += 1
+
+ws.cell(r, 1, '三、各矿要核对的个数').font = f(12, True, '1F3A5F'); r += 1
+head(ws, r, ['片区', '矿井', '局扇', '主扇', '风门', '合计要核对']); r += 1
+sums = [0, 0, 0, 0]
+for i, m in enumerate(sorted(order, key=lambda m: (REGIONS.index(MINES[m][0]), order.index(m)))):
+    vals = [MINES[m][0], MINES[m][1]]
+    n = 0
+    for j, k in enumerate(KINDS):
+        b, t = bad.get((m, k), 0), tot.get((m, k), 0)
+        vals.append('%d / %d' % (b, t) if t else '—'); n += b; sums[j] += b
+    vals.append(n); sums[3] += n
+    for j, v in enumerate(vals, 1):
+        c = ws.cell(r, j, v); c.font = f(10.5, j == 6); c.alignment = MID; c.border = BOX
+        if i % 2: c.fill = BAND
+    r += 1
+for j, v in enumerate(['合计', None, sums[0], sums[1], sums[2], sums[3]], 1):
+    c = ws.cell(r, j, v); c.font = f(10.5, True); c.alignment = MID; c.border = BOX
+ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=2); r += 1
+ws.cell(r, 1, '"3 / 20"的意思是：这个矿共 20 个，其中 3 个要核对。').font = f(9.5, color='666666'); r += 2
+
+para('四、请注意', [
+    '1. 风门：除了百贯沟，各矿大多一个地点只接了一个风门传感器。这种光改名没有用——要么另一道风门没装传感器，要么装了没接进监控系统，要先补装或接上，再按规则改名。',
+    '2. 名字在矿上的监控系统里改，改完照常上传就行。',
+    '3. "要核对的测点"表最后一列"矿上核对结果"请矿上填，比如：已改名 / 另一道没装传感器 / 是汇总信号 / 不是风门。',
+    '4. 赛尔六矿的防爆门、安全门不是成对的风门，只请矿上确认，不用改名。',
+])
+ws.page_setup.orientation = 'portrait'; ws.page_setup.fitToWidth = 1; ws.page_setup.fitToHeight = 0
+ws.sheet_properties.pageSetUpPr.fitToPage = True
+
+# ---------- 要核对的测点 ----------
+ws = wb.create_sheet('要核对的测点')
+cols = [('序号', 6), ('片区', 7), ('矿井', 10), ('类别', 7), ('测点编码', 30), ('现在的名字', 34), ('问题', 44), ('建议怎么改', 44), ('矿上核对结果', 22)]
+head(ws, 1, [c[0] for c in cols])
+for i, (_, w) in enumerate(cols, 1): ws.column_dimensions[get_column_letter(i)].width = w
+ws.row_dimensions[1].height = 24
+prev = None; band = False
+for i, x in enumerate(rows, 1):
+    m, k, code, name, p, s = x
+    if (m, k) != prev: band = not band; prev = (m, k)
+    vals = [i, MINES[m][0], MINES[m][1], k, code, name, p, s, None]
+    for j, v in enumerate(vals, 1):
+        c = ws.cell(i + 1, j, v); c.font = f(10); c.border = BOX
+        c.alignment = MID if j in (1, 2, 3, 4) else WRAP
+        if j == 9: c.fill = FILL
+        elif band: c.fill = BAND
+    wid = lambda t: sum(0.55 if ord(ch) < 128 else 1 for ch in t)  # 数字字母约半个汉字宽
+    lines = max(wid(p) / 21, wid(s) / 21, wid(name) / 16, 1)
+    ws.row_dimensions[i + 1].height = 15 * int(lines + 0.99) + 4
+ws.freeze_panes = 'A2'
+ws.auto_filter.ref = 'A1:I%d' % (len(rows) + 1)
+ws.print_title_rows = '1:1'
+ws.page_setup.orientation = 'landscape'; ws.page_setup.paperSize = ws.PAPERSIZE_A4
+ws.page_setup.fitToWidth = 1; ws.page_setup.fitToHeight = 0
+ws.sheet_properties.pageSetUpPr.fitToPage = True
+wb.save(dst)
+print('写好', dst, '共', len(rows), '行')
