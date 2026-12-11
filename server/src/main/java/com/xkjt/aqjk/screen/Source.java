@@ -8,6 +8,7 @@ import com.xkjt.aqjk.oracle.DbException;
 
 import com.xkjt.aqjk.screen.Rows.Alarm;
 import com.xkjt.aqjk.screen.Rows.Sensor;
+import com.xkjt.aqjk.screen.Rows.Reading;
 import com.xkjt.aqjk.screen.Rows.Stat;
 
 /**
@@ -44,4 +45,10 @@ interface Source {
      * @param gasOnly true = 只要甲烷、CO 测点（启动时补 24 小时曲线，量小）；false = 全部模拟量（每 5 分钟的增量，统计判报警要用）
      */
     List<Stat> stats(LocalDateTime from, LocalDateTime to, boolean gasOnly);
+
+    /**
+     * 一个测点 [from, to) 之间矿上传的每一条实时读数（日表 SENSOR_MONITOR_年月日，按 UPDATETIME 排好；跨天的拆开查）。
+     * 统计判报警看"那 5 分钟里有没有标校、故障"、内存里没有的状态位历史，定点查它（按测点索引，一次几十行）。
+     */
+    List<Reading> readings(String sensorCode, LocalDateTime from, LocalDateTime to);
 }

@@ -22,6 +22,7 @@ import com.xkjt.aqjk.oracle.TableCatalog;
 import com.xkjt.aqjk.oracle.TableCatalog.Family;
 import com.xkjt.aqjk.screen.Rows.Alarm;
 import com.xkjt.aqjk.screen.Rows.Sensor;
+import com.xkjt.aqjk.screen.Rows.Reading;
 import com.xkjt.aqjk.screen.Rows.Stat;
 
 /**
@@ -70,6 +71,10 @@ final class OracleSource implements Source {
      * 在库里先挑掉别的，少传三分之二。
      */
     static final String GAS_STATS_SQL = STATS_SQL + " and substr(t.SENSOR_CODE, 17, 4) in (%s)";
+
+    /** 一个测点一段时间的实时读数（日表按测点索引，三个库看过执行计划；新疆库没统计信息，靠提示走测点索引）。 */
+    static final String READINGS_SQL = "select /*+ INDEX(m (SENSOR_CODE)) */ m.UPDATETIME, m.STATUS, m.SENSOR_VALUE from %s m"
+            + " where m.SENSOR_CODE = ? and m.UPDATETIME >= ? and m.UPDATETIME < ? order by m.UPDATETIME";
 
     static final String UPDATETIME_MAX = "2999-12-31 23:59:59";
 
@@ -159,6 +164,27 @@ final class OracleSource implements Source {
                     out.add(new Stat(rs.getString(1), rs.getString(2), start, DbTime.parse(rs.getString(4)), num(rs, 5),
                             DbTime.parse(rs.getString(6)), num(rs, 7), DbTime.parse(rs.getString(8)), num(rs, 9)));
                 }, p);
+            }
+            return out;
+        });
+    }
+
+    @Override
+    public List<Reading> readings(String sensorCode, LocalDateTime from, LocalDateTime to) {
+        List<TableCatalog.Part> parts = db.tables().split(Family.SENSOR_MONITOR, from, to);
+        String missing = missingCurrent(parts, to.minusSeconds(1));
+        if (missing != null)
+            throw new DbException(db.key(), DbException.Kind.MISSING_TABLE, db.name() + "看不到实时日表 " + missing);
+        return db.read(QueryKind.INCREMENTAL, "实时读数", s -> {
+            List<Reading> out = new ArrayList<>();
+            for (TableCatalog.Part part : parts) {
+                if (!part.exists()) continue;
+                s.each(READINGS_SQL.formatted(part.table().name()), rs -> {
+                    LocalDateTime t = DbTime.parse(rs.getString(1));
+                    if (t == null) return;
+                    int st = rs.getInt(2);
+                    out.add(new Reading(t, rs.wasNull() ? 0 : st, trim(rs.getString(3))));
+                }, sensorCode, part.from(), part.to());
             }
             return out;
         });

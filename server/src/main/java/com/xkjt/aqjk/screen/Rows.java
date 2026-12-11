@@ -38,6 +38,15 @@ public final class Rows {
             LocalDateTime end, boolean ended, Double maxValue, String updated) {}
 
     /**
+     * 日表 SENSOR_MONITOR_年月日 的一条实时读数（矿上传的每一条都在，实时表只有最新一条）。
+     *
+     * @param time   UPDATETIME（矿上的时钟，和统计的极值时刻、实时表的 UPDATETIME_VALUE 是同一个钟）
+     * @param status 状态位（STATUS，见 {@link Codes}；空的当 0）
+     * @param value  读数原样（SENSOR_VALUE，字符串）
+     */
+    public record Reading(LocalDateTime time, int status, String value) {}
+
+    /**
      * 5 分钟统计 SENSOR_STATISTIC_年月 的一行。开始、结束是矿上标的时段（12-11 查过：玉华整体标晚一个 5 分钟、郭家河一半照抄上一段、
      * 新疆几个测点极值时刻早正好 100 万秒，见计划"实时值判出的报警也算"3.1），判报警时以极值时刻为准。
      *

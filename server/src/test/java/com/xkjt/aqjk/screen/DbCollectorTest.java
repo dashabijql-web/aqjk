@@ -101,6 +101,12 @@ class DbCollectorTest {
         }
 
         @Override
+        public List<Rows.Reading> readings(String sensorCode, LocalDateTime from, LocalDateTime to) {
+            calls.add("readings " + sensorCode + " " + DbTime.fmt(from) + " ~ " + DbTime.fmt(to));
+            return List.of();
+        }
+
+        @Override
         public List<Stat> stats(LocalDateTime from, LocalDateTime to, boolean gasOnly) {
             calls.add("stats " + DbTime.fmt(from) + " ~ " + DbTime.fmt(to) + (gasOnly ? " 气体" : ""));
             if (failStatsFrom != null && !from.isBefore(failStatsFrom)) throw new DbException("sg", DbException.Kind.TIMEOUT, "超时");
@@ -304,5 +310,18 @@ class DbCollectorTest {
         clock.plus(Duration.ofMinutes(5));
         c.statsCycle();
         assertThat(src.calls).containsExactly("stats 2026-12-10 20:45:30 ~ 2026-12-10 21:50:30");
+    }
+
+    @Test
+    void 实时一轮把状态位记进历史_统计取数放开到全部模拟量() {
+        normalData();
+        String ch4 = code(GJH, "0001", "A1");
+        src.sensors.add(sensor(GJH, "0001", "A1", "甲烷", 0.1, null, 0, t("2026-12-10 21:39:00"), 1.0));
+        c.realtimeCycle();
+        src.sensors.set(src.sensors.size() - 1, sensor(GJH, "0001", "A1", "甲烷", 2.0, null, Codes.ST_CALIBRATE, t("2026-12-10 21:39:50"), 1.0));
+        clock.plus(Duration.ofSeconds(10));
+        c.realtimeCycle();
+        assertThat(c.statuses().current(ch4)).isEqualTo(Codes.ST_CALIBRATE);
+        assertThat(c.statuses().bitSince(ch4, Codes.ST_CALIBRATE)).isEqualTo(t("2026-12-10 21:39:50"));
     }
 }

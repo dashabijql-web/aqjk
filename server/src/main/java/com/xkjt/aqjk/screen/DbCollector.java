@@ -41,6 +41,8 @@ final class DbCollector {
     private static final Duration FULL_RETRY = Duration.ofMinutes(1);
     /** 增量起点落后这么多（库断了很久才连上）就不再增量、改做一次全量 */
     private static final Duration INCREMENT_MAX_GAP = Duration.ofHours(2);
+    /** 状态位历史在内存里留多久（实时判定看标校位挂了多久、统计回看 60 分钟，第十四轮第 7 题定 90 分钟） */
+    static final Duration STATUS_KEEP = Duration.ofMinutes(90);
     /** 矿的时钟和库差这么多就记一条日志（每矿最多一小时一条） */
     private static final Duration SKEW_WARN = Duration.ofMinutes(2);
 
@@ -59,6 +61,7 @@ final class DbCollector {
     // ---- 下面只在采集线程上读写 ----
     private final AlarmBook alarms = new AlarmBook();
     private final StatBook stats = new StatBook();
+    private final StatusHistory statuses = new StatusHistory();
     private List<Sensor> sensors;
     private Map<String, LocalDateTime> lastUpload;
     /** 最后一次实时成功时库的时钟（快照的数据时刻）；库连不上时停在这里 */
@@ -90,6 +93,11 @@ final class DbCollector {
         this.publish = publish;
     }
 
+    /** 各测点近 90 分钟的状态位（实时判定、统计判定用；只在采集线程上用）。 */
+    StatusHistory statuses() {
+        return statuses;
+    }
+
     /** 还没采到任何东西时的快照（各类都是"没载入"）。 */
     DbSnapshot empty() {
         return build();
@@ -114,6 +122,8 @@ final class DbCollector {
             dataNow = r.now();
             dbOffset = Duration.between(localNow(), r.now());
             sensors = r.sensors();
+            statuses.observe(r.sensors());
+            statuses.prune(r.now().minus(STATUS_KEEP));
             lastUpload = r.lastUpload();
             track(r.now(), r.lastUpload(), r.sensors());
             pReal = pReal.ok(t);

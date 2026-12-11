@@ -93,6 +93,17 @@ class ScreenLiveTest {
                 sensors.size(), min, dis, cut, types, all.size(), withTimes, gas.size());
         assertTrue(!all.isEmpty() && withTimes > all.size() * 0.99, "统计新列取不全");
         assertTrue(gas.size() < all.size(), "只取甲烷 CO 的应该更少");
+        // 定点查日表（统计判报警看"那 5 分钟里有没有标校"用）：挑几个最近有读数的模拟量测点，查近 15 分钟
+        var picked = sensors.stream().filter(x -> "MN".equals(x.valueType()) && x.valueTime() != null && x.valueTime().isAfter(now.minusMinutes(5)))
+                .limit(3).toList();
+        for (var x : picked) {
+            long t0 = System.nanoTime();
+            var rd = src.readings(x.code(), now.minusMinutes(15), now.plusMinutes(1));
+            System.out.printf("日表定点查 %s %s：近 15 分钟 %d 条，%d ms，状态位 %s%n", x.code(), x.address(), rd.size(), (System.nanoTime() - t0) / 1_000_000,
+                    rd.stream().map(r -> r.status()).distinct().toList());
+        }
+        assertTrue(picked.isEmpty() || picked.stream().anyMatch(x -> !src.readings(x.code(), now.minusMinutes(15), now.plusMinutes(1)).isEmpty()),
+                "最近有读数的测点日表里却查不到");
     }
 
     private static long ms(long a, long b) {
