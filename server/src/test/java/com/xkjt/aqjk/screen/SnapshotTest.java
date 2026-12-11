@@ -87,20 +87,26 @@ class SnapshotTest {
 
     @Test
     void 标校判定_8_报警状态卡在007不单独算_看状态位和报警表() {
-        String a = code(XINAN, "0004", "A"), b = code(XINAN, "0004", "B"), c = code(XINAN, "0004", "C"), d = code(XINAN, "0004", "D");
+        String a = code(XINAN, "0004", "A"), b = code(XINAN, "0004", "B"), c = code(XINAN, "0004", "C"), d = code(XINAN, "0004", "D"),
+                e = code(XINAN, "0004", "E");
         List<Sensor> s = List.of(
                 sensor(XINAN, "0004", "A", "CO-A 卡在007", 20.0, "007", 0, NOW, 24.0), // 3 小时前就标完了，报警状态卡着：照样算
                 sensor(XINAN, "0004", "B", "CO-B 标校中", 300.0, null, 0, NOW, 24.0), // 30 分钟前开始、没结束
                 sensor(XINAN, "0004", "C", "CO-C 刚标完", 120.0, null, 0, NOW, 24.0), // 1 分钟前结束：读数还没回落
-                sensor(XINAN, "0004", "D", "CO-D 标完又超限", 90.0, "001", 1, NOW, 24.0)); // 1 分钟前结束、但此刻在超限：要算
+                sensor(XINAN, "0004", "D", "CO-D 标完又超限", 90.0, "001", 1, NOW, 24.0), // 3 分钟前标完、2 分钟后还在超限：要算
+                sensor(XINAN, "0004", "E", "CO-E 标完就超限", 95.0, "001", 1, NOW, 24.0)); // 1 分钟前标完、半分钟后报超限：标气余气，不算
+        // （12-11 用户定"标校不当报警"后：标校结束 2 分钟内开始的超限当标校引起的，2 分钟后还在超才照真的；原来 #17 是此刻在超限就算）
         List<Alarm> al = List.of(alarm("1", a, "007", "2026-12-10 18:30:00", "2026-12-10 18:35:00", "x"),
                 alarm("2", b, "007", "2026-12-10 21:10:00", null, "x"),
                 alarm("3", c, "007", "2026-12-10 21:35:00", "2026-12-10 21:39:00", "x"),
-                alarm("4", d, "007", "2026-12-10 21:35:00", "2026-12-10 21:39:00", "x"),
-                alarm("5", d, "001", "2026-12-10 21:39:30", null, "x"));
+                alarm("4", d, "007", "2026-12-10 21:33:00", "2026-12-10 21:37:00", "x"),
+                alarm("5", d, "001", "2026-12-10 21:37:30", null, "x"),
+                alarm("6", e, "007", "2026-12-10 21:35:00", "2026-12-10 21:39:00", "x"),
+                alarm("7", e, "001", "2026-12-10 21:39:30", null, "x"));
         MineFacts m = build(Fx.SG_MINES, s, sg(), al, null).mines().get(XINAN);
         assertThat(m.coAt().sensor()).isEqualTo(d);
         assertThat(m.coAt().value()).isEqualTo(90.0);
+        assertThat(m.ongoing()).extracting(l -> l.event().sensor()).containsExactly(d);
         // 去掉 D 再看：A（报警状态卡在 007）要算进来，B、C 不算
         List<Sensor> s2 = s.subList(0, 3);
         MineFacts m2 = build(Fx.SG_MINES, s2, sg(), al.subList(0, 3), null).mines().get(XINAN);
@@ -204,6 +210,54 @@ class SnapshotTest {
         DbSnapshot snap = build(Fx.SG_MINES, s, sg(), List.of(alarm("1", smoke, "004", "2026-11-01 08:00:00", null, "x")), null);
         assertThat(snap.mines().get(GJH).ongoing()).hasSize(1);
         assertThat(snap.mines().get(GJH).events()).hasSize(1);
+    }
+
+    // ---------------- 标校引起的报警（用户 12-11 定"标校不当报警"） ----------------
+
+    @Test
+    void 标校引起的_标校时段里的馈电异常和超限不算不列_今日报警不计() {
+        String ch4 = code(XINAN, "0001", "A");
+        List<Sensor> s = List.of(sensor(XINAN, "0001", "A", "回风甲烷", 0.02, null, 0, NOW, 1.0));
+        List<Alarm> al = List.of(
+                alarm("1", ch4, "007", "2026-12-10 10:52:12", "2026-12-10 10:55:34", "x"),
+                alarm("2", ch4, "003", "2026-12-10 10:52:12", "2026-12-10 10:55:34", "x"), // 和标校分秒不差（天山俄矿 12-01 那样）
+                alarm("3", ch4, "001", "2026-12-10 10:52:00", "2026-12-10 10:52:20", "x", 1.08), // 标校前 12 秒（标气先通上）
+                alarm("4", ch4, "001", "2026-12-10 10:56:30", "2026-12-10 10:56:40", "x")); // 结束后 2 分钟内（读数还没回落）
+        MineFacts m = build(Fx.SG_MINES, s, sg(), al, null).mines().get(XINAN);
+        assertThat(m.events()).extracting(AlarmEvent::type).containsOnly("007");
+        assertThat(m.ongoing()).isEmpty();
+        assertThat(AlarmTally.day(m.events(), NOW).alarmToday()).isZero();
+    }
+
+    @Test
+    void 标校引起的_正在标校时报的超限不算进行中() {
+        String co = code(XINAN, "0004", "B");
+        // 状态位是标校、实时表报警状态是超限（标气 500ppm）
+        List<Sensor> s = List.of(sensor(XINAN, "0004", "B", "回风一氧化碳", 500.0, "001", 4, NOW, 24.0));
+        List<Alarm> al = List.of(alarm("1", co, "007", "2026-12-10 21:38:00", null, "x"),
+                alarm("2", co, "001", "2026-12-10 21:38:10", null, "x"));
+        MineFacts m = build(Fx.SG_MINES, s, sg(), al, null).mines().get(XINAN);
+        assertThat(m.ongoing()).isEmpty();
+        assertThat(m.events()).extracting(AlarmEvent::type).containsOnly("007");
+    }
+
+    @Test
+    void 标校引起的_标校完了2分钟还没恢复的_结束得比标校晚的_标校前就在报的_都照真报警() {
+        String co = code(XINAN, "0004", "B");
+        String ch4 = code(XINAN, "0001", "A");
+        List<Sensor> s = List.of(sensor(XINAN, "0004", "B", "回风一氧化碳", 60.0, "001", 1, NOW, 24.0),
+                sensor(XINAN, "0001", "A", "回风甲烷", 0.1, null, 0, NOW, 1.0));
+        List<Alarm> al = List.of(
+                alarm("1", co, "007", "2026-12-10 21:30:00", "2026-12-10 21:32:00", "x"),
+                alarm("2", co, "001", "2026-12-10 21:31:00", null, "x"), // 标校里开始，21:34 以后还在超：真的
+                alarm("3", ch4, "007", "2026-12-10 20:00:00", "2026-12-10 20:03:00", "x"),
+                alarm("4", ch4, "001", "2026-12-10 20:02:00", "2026-12-10 20:10:00", "x"), // 结束得比标校时段晚：真的
+                alarm("5", ch4, "001", "2026-12-10 19:50:00", "2026-12-10 20:01:00", "x")); // 标校前就开始了：真的
+        MineFacts m = build(Fx.SG_MINES, s, sg(), al, null).mines().get(XINAN);
+        assertThat(m.ongoing()).hasSize(1);
+        assertThat(m.ongoing().get(0).event().sensor()).isEqualTo(co);
+        assertThat(m.events().stream().filter(e -> "001".equals(e.type())).count()).isEqualTo(3);
+        assertThat(AlarmTally.day(m.events(), NOW).alarmToday()).isEqualTo(3);
     }
 
     // ---------------- 没载入过的 ----------------
