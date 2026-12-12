@@ -33,7 +33,7 @@ import com.xkjt.aqjk.auth.AuditLog.Level;
 public class SessionGuardFilter extends OncePerRequestFilter {
 
     /** 10 秒一次的轮询：不算"在用"（等保要求没人操作 30 分钟要退出，大屏的轮询不能续命）。 */
-    public static final Set<String> POLLING = Set.of("GET /api/screen", "GET /api/mine/points", "GET /api/auth/state");
+    public static final Set<String> POLLING = Set.of("GET /api/screen", "GET /api/briefs", "GET /api/mine/points", "GET /api/auth/state");
     /** 不算"在用"的接口：轮询 + 健康检查（监控探针带着 Cookie 调也不续命）。 */
     static final Set<String> NOT_ACTIVITY = union(POLLING, Set.of("GET /api/health"));
 

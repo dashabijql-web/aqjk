@@ -221,6 +221,8 @@ class ScreenApiTest {
             // 库里管理员、审计员不许有矿；这里故意给"全部矿"，不让"没分矿"替角色检查挡
             AqjkUser p = new AqjkUser(a.id(), a.username(), a.displayName(), a.role(), true, a.mines(), a.tokenVersion(),
                     a.maxSessions(), a.generic(), a.enabled(), a.accountNonExpired(), a.credentialsNonExpired());
+            mvc.perform(get("/api/briefs").with(authentication(new UsernamePasswordAuthenticationToken(p, null, p.getAuthorities()))))
+                    .andExpect(status().isForbidden());
             mvc.perform(get("/api/screen").with(authentication(new UsernamePasswordAuthenticationToken(p, null, p.getAuthorities()))))
                     .andExpect(status().isForbidden());
         }
@@ -326,5 +328,32 @@ class ScreenApiTest {
                 .andExpect(jsonPath("$.health.length()").value(1))
                 .andExpect(jsonPath("$.health[0].key").value("xj"))
                 .andExpect(jsonPath("$.kpi.alarmNow").value(0));
+    }
+
+    @Autowired BriefStore briefStore;
+    @Test void 简报同库隔离_指定范围才重用全文_最多三十个自然日() throws Exception {
+        var latest = BriefJob.latest(Instant.now());
+        db.jdbc().update("DELETE FROM daily_brief");
+        db.jdbc().update("DELETE FROM brief_mine_day");
+        for (var date : List.of(latest, latest.minusDays(1), latest.minusDays(29), latest.minusDays(30))) {
+            var rows = new java.util.ArrayList<BriefFacts.MineDay>();
+            for (var m : props.mines()) {
+                if (date.equals(latest.minusDays(1)) && !m.code().equals(ZHANG)) continue;
+                var a = BriefFactsTest.sample(m.code(), m.code().equals(ZHANG) ? 9876 : 2, 3);
+                rows.add(new BriefFacts.MineDay(date.toString(), m.code(), m.name(), m.db(), a.health(), a.alarms(), a.faults(), List.of(), List.of()));
+            }
+            rows.forEach(briefStore::save);
+            var codes = rows.stream().map(BriefFacts.MineDay::code).collect(java.util.stream.Collectors.toSet());
+            var text = BriefWriter.template(BriefWriter.prepare(rows));
+            briefStore.record(date,0,0,0,System.currentTimeMillis(),codes,new BriefModel.Draft(text,true));
+        }
+        var user = login("xinan");
+        String json = mvc.perform(get("/api/briefs").session(user)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.dates.length()").value(2)).andExpect(jsonPath("$.report.ai").value(false))
+                .andExpect(jsonPath("$.report.mines").value(1)).andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(json).contains("新安", XINAN, latest.minusDays(29).toString()).doesNotContain("张双楼", ZHANG, "9876", "郭家河", "health", "sg");
+        mvc.perform(get("/api/briefs").session(user).param("date",latest.minusDays(1).toString())).andExpect(jsonPath("$.report").doesNotExist());
+        mvc.perform(get("/api/briefs").session(login("xkjt"))).andExpect(jsonPath("$.report.ai").value(true));
+        mvc.perform(get("/api/briefs").session(login("nomine"))).andExpect(status().isForbidden());
     }
 }

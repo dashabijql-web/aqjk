@@ -50,4 +50,48 @@ class BriefStore {
                     return row;
                 });
     }
+
+    record State(long next, int dataAttempts, int modelAttempts, Long published, String scope, String draft) {
+        static final State NEW = new State(0, 0, 0, null, null, null);
+    }
+
+    State state(LocalDate day) {
+        return local.jdbc().query("SELECT * FROM daily_brief WHERE day=?", (rs,i) -> new State(rs.getLong("next_ms"),
+                rs.getInt("data_attempts"), rs.getInt("model_attempts"), rs.getObject("published_ms") == null ? null : rs.getLong("published_ms"),
+                rs.getString("scope"), rs.getString("draft")), day.toString()).stream().findFirst().orElse(State.NEW);
+    }
+
+    static String scope(Set<String> codes) { return String.join(",", codes.stream().sorted().toList()); }
+
+    void record(LocalDate day, long next, int dataAttempts, int modelAttempts, Long published,
+            Set<String> codes, BriefModel.Draft draft) {
+        local.jdbc().update("""
+            INSERT INTO daily_brief(day,next_ms,data_attempts,model_attempts,published_ms,scope,draft) VALUES(?,?,?,?,?,?,?)
+            ON CONFLICT(day) DO UPDATE SET next_ms=excluded.next_ms, data_attempts=excluded.data_attempts,
+                model_attempts=excluded.model_attempts, published_ms=excluded.published_ms, scope=excluded.scope, draft=excluded.draft
+            WHERE daily_brief.draft IS NULL
+            """,day.toString(), next, dataAttempts, modelAttempts, published, scope(codes),
+                draft == null ? null : json.writeValueAsString(draft));
+    }
+
+    BriefModel.Draft validated(State state, Set<String> codes, BriefWriter.Menu menu) {
+        if (state.draft() != null && scope(codes).equals(state.scope())) {
+            var draft = json.readValue(state.draft(), BriefModel.Draft.class);
+            if (BriefWriter.check(menu, draft.text()) == null) return draft;
+        }
+        return new BriefModel.Draft(BriefWriter.template(menu), false);
+    }
+
+    List<String> days(AuthorizedMines am, LocalDate latest) {
+        if (am.codes().isEmpty()) return List.of();
+        var args = String.join(",", Collections.nCopies(am.codes().size(), "?"));
+        return local.jdbc().query("SELECT DISTINCT d.day FROM daily_brief d JOIN brief_mine_day m ON d.day=m.day "
+                + "WHERE d.published_ms IS NOT NULL AND d.day BETWEEN ? AND ? AND m.mine_code IN (" + args + ") ORDER BY d.day DESC",
+                ps -> {
+                    ps.setString(1, latest.minusDays(29).toString());
+                    ps.setString(2, latest.toString());
+                    int i = 3;
+                    for (String code : am.codes()) ps.setString(i++,code);
+                },(rs,i) -> rs.getString(1));
+    }
 }
