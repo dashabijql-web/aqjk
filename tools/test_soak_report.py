@@ -58,3 +58,43 @@ class ReportTest(unittest.TestCase):
         self.assertTrue(backend(data)['covered24h'])
         self.assertFalse(backend(data[:-1])['covered24h'])
         self.assertFalse(backend(data[8:])['covered24h'])
+
+    def test_failed_connections_do_not_hide_behind_zero_sql_errors(self):
+        def sampled(i):
+            return [f'2026-12-12T12:{i*5:02}:00.000-08:00 '+r.replace('errors=1','errors=0')
+                    for r in self.batch(60000+i*300000)]
+        warning = '2026-12-12T12:04:00.000-08:00 WARN DbCollector : 新疆库 5 分钟统计失败：connection=private'
+        slow = '2026-12-12T12:04:00.000-08:00 WARN OracleDb : 新疆库 慢查询「5 分钟统计」5100 毫秒'
+        rows = sampled(0)+[warning,slow,warning,slow.replace('5100','2200')]+sampled(1)
+        result = backend(rows)
+        self.assertTrue(result['hasErrors'])
+        self.assertEqual((result['sqlErrors'],result['collectorErrors'],result['slowTransactions']), (0,2,2))
+        self.assertEqual(result['slowQueries'][0]['maxMs'],5100)
+        self.assertNotIn('private',json.dumps(result))
+        self.assertIsNone(result['collectorFailures'][0]['laterSuccessBatch'])
+        rows += sampled(2)
+        self.assertEqual(backend(rows)['collectorFailures'][0]['laterSuccessBatch'],'2026-12-12T12:10:00.000-08:00')
+        self.assertIsNone(backend(rows+[warning])['collectorFailures'][0]['laterSuccessBatch'])
+
+    def test_failure_stage_and_query_must_match(self):
+        rows = ['2026-12-12T12:01:00.000-08:00 WARN DbCollector : 托管库 '+msg+'：private'
+                for msg in ('实时一轮失败','报警增量失败（实时照常）','报警全量（首次）失败','补 24 小时统计失败')]
+        for i in range(3):
+            rows.extend('2026-12-12T12:10:00.000-08:00 '+r.replace('errors=1','errors=0')
+                        for r in self.batch(60000+i*300000))
+        result=backend(rows)
+        self.assertEqual(result['collectorErrors'],4)
+        self.assertTrue(all(r['laterSuccessBatch'] is None for r in result['collectorFailures']))
+        self.assertNotIn('private',json.dumps(result))
+        with self.assertRaises(ValueError):
+            backend(rows+['WARN OracleDb : 托管库 慢查询「实时」'])
+
+    def test_replay_requires_matching_stats_end_and_database(self):
+        prefix = '2026-12-12T12:55:01.001-08:00 INFO DbCollector : 陕甘库 '
+        daily = prefix+'停机补算完：2026-12-13 04:48:11～2026-12-13 04:50:15，读数 41411 条、回放 47 步、补判出 0 条（含后来对上矿上记录的），用时 2 秒'
+        stats = prefix+'停机那段的 5 分钟统计补判完（到 2026-12-13 04:50:15）'
+        rows = list(self.batch(60000))+[daily,stats.replace('陕甘库','新疆库'),stats.replace('04:50:15','04:50:16')]
+        self.assertIsNone(backend(rows)['completedReplays'][0]['statsAt'])
+        replay = backend(rows+[stats])['completedReplays'][0]
+        self.assertEqual(replay['rows'],41411)
+        self.assertEqual(replay['statsAt'],prefix.split()[0])

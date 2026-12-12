@@ -66,12 +66,58 @@ def browser(lines):
                          for k, v in grouped.items()})
 
 
+DB_NAMES = {'新疆库': 'xj', '托管库': 'tg', '陕甘库': 'sg'}
+LOG_TIME = re.compile(r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)?(?=\s)')
+FAILURE = re.compile(r'(新疆库|托管库|陕甘库) (实时一轮|报警增量|报警全量(?:（[^）]+）)?|5 分钟统计|补 24 小时统计)失败')
+SLOW = re.compile(r'(新疆库|托管库|陕甘库) 慢查询「([\u4e00-\u9fff0-9 ]{1,32})」(\d+) 毫秒')
+STAGE_QUERY = {'实时一轮': '实时测点', '报警增量': '报警增量', '报警全量': '报警全量', '5 分钟统计': '5 分钟统计'}
+
+
+REPLAY = re.compile(r'(新疆库|托管库|陕甘库) 停机补算完：([0-9: -]{19})～([0-9: -]{19})，读数 (\d+) 条、回放 (\d+) 步、补判出 (\d+) 条.*?用时 (\d+) 秒')
+STATS_DONE = re.compile(r'(新疆库|托管库|陕甘库) 停机那段的 5 分钟统计补判完（到 ([0-9: -]{19})）')
+
+
+def log_time(line):
+    match = LOG_TIME.match(line)
+    return match[0] if match else None
+
+
 def backend(lines):
     samples, totals = [], defaultdict(lambda: [0, 0, 0, 0])
     groups = set()
+    incidents, slow, pending = {}, {}, {}
+    replayed = []
+    batch_time = None
     missing = 0
     for line in lines:
-        if ' A9 JVM ' in line:
+        if 'DbCollector ' in line and (failure := FAILURE.search(line)):
+            db = DB_NAMES[failure[1]]
+            stage = failure[2].split('（')[0]
+            at = log_time(line)
+            row = incidents.setdefault((db, stage), dict(db=db, stage=stage, count=0, first=at))
+            row.update(count=row['count']+1, last=at, laterSuccessBatch=None)
+            # 下一次汇总还覆盖失败前的成功 SQL。至少隔过这个批次才可作旁证。
+            if stage in STAGE_QUERY:
+                pending[db, STAGE_QUERY[stage]] = (len(samples)+2, row)
+        elif 'DbCollector ' in line and (finish := REPLAY.search(line)):
+            db, start, end, n, steps, events, elapsed = finish.groups()
+            replayed.append(dict(db=DB_NAMES[db], fromBeijing=start, toBeijing=end, rows=int(n), steps=int(steps),
+                                 events=int(events), seconds=int(elapsed), dailyAt=log_time(line), statsAt=None))
+        elif 'DbCollector ' in line and (finish := STATS_DONE.search(line)):
+            for event in reversed(replayed):
+                if event['db'] == DB_NAMES[finish[1]] and event['toBeijing'] == finish[2] and event['statsAt'] is None:
+                    event['statsAt'] = log_time(line)
+                    break
+        elif 'OracleDb ' in line and ' 慢查询「' in line:
+            found = SLOW.search(line)
+            if not found:
+                raise ValueError('慢查询日志不完整或标签异常')
+            db, label, ms = DB_NAMES[found[1]], found[2], int(found[3])
+            at = log_time(line)
+            row = slow.setdefault((db, label), dict(db=db, query=label, count=0, first=at, maxMs=0))
+            row.update(count=row['count']+1, last=at, maxMs=max(ms, row['maxMs']))
+        elif ' A9 JVM ' in line:
+            batch_time = log_time(line)
             match = JVM.search(line)
             if not match:
                 raise ValueError('JVM 日志不完整')
@@ -91,6 +137,11 @@ def backend(lines):
             if not count or errors > count or avg > peak or (db, query) in groups:
                 raise ValueError('查询统计重复或数值异常')
             groups.add((db, query))
+            if (db, query) in pending:
+                after, failure_row = pending[db, query]
+                if len(samples) >= after and errors == 0 and batch_time:
+                    failure_row['laterSuccessBatch'] = batch_time
+                    del pending[db, query]
             row = totals[db, query]
             row[0] += count
             row[1] += errors
@@ -100,8 +151,14 @@ def backend(lines):
     if {k[0] for k in groups} != {'sg', 'tg', 'xj'}:
         missing += 1
     covered = (stats['elapsedMs'] >= DAY and samples[0]['elapsed'] <= 360000 and stats['maxGapMs'] <= 360000 and not missing)
+    sql_errors = sum(v[1] for v in totals.values())
+    collector_errors = sum(v['count'] for v in incidents.values())
     return dict(**stats, covered24h=covered, startMs=samples[0]['start'], incompleteBatches=missing,
-                errors=sum(v[1] for v in totals.values()), heapMiB=profile(samples, 'heap', 2**20),
+                errors=sql_errors, sqlErrors=sql_errors, collectorErrors=collector_errors,
+                hasErrors=bool(sql_errors or collector_errors),
+                completedReplays=replayed, collectorFailures=[incidents[k] for k in sorted(incidents)],
+                slowTransactions=sum(v['count'] for v in slow.values()), slowQueries=[slow[k] for k in sorted(slow)],
+                heapMiB=profile(samples, 'heap', 2**20),
                 nonHeapMiB=profile(samples, 'nonheap', 2**20), maxHeapMiB=samples[-1]['limit']/2**20,
                 queries=[dict(db=db, query=query, count=n, errors=e, avgMs=round(t/n/1000, 3), maxMs=m/1000)
                          for (db, query), (n, e, t, m) in sorted(totals.items())])
