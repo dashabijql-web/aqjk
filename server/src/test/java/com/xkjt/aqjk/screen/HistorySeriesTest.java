@@ -77,4 +77,19 @@ class HistorySeriesTest {
         assertThat(HistoryEvents.overlaps(e, Set.of(), T, T.plusDays(1))).isTrue();
         assertThat(HistoryEvents.overlaps(e, Set.of("key"), T.minusHours(1), T)).isFalse();
     }
+
+    @Test void 玉华统计前后跨月_两个极值同段才移_保留原标注_其他矿不动() {
+        var at = Fx.t("2026-12-01 00:00:00");
+        var shifted = new Rows.Stat("s","m",at,at.plusMinutes(5),3d,at.minusSeconds(1),1d,at.minusMinutes(5),2d);
+        assertThat(PointHistory.statistic(shifted,false).time()).isEqualTo(at);
+        series.add(PointHistory.statistic(shifted,true));
+        var row = series.build(at.minusDays(2),at,true,true).rows().get(0);
+        assertThat(row.time()).isEqualTo("2026-11-30 23:55:00");
+        assertThat(row.reportedTime()).isEqualTo(DbTime.fmt(at));
+        var fixed = new Rows.Stat("s","m",at,at.plusMinutes(5),3d,at,1d,at.plusSeconds(299),2d);
+        assertThat(PointHistory.statistic(fixed,true).time()).isEqualTo(at);
+        assertThat(PointHistory.statistic(fixed,true).reported()).isNull();
+        var mixed = new Rows.Stat("s","m",at,at.plusMinutes(5),3d,at,1d,at.minusSeconds(1),2d);
+        assertThat(PointHistory.statistic(mixed,true).missing()).isTrue();
+    }
 }

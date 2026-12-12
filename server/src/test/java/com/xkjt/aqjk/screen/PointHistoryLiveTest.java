@@ -52,11 +52,13 @@ class PointHistoryLiveTest {
                         ok, ok, ok, Part.NEVER));
                 var projector = new ScreenProjector(() -> List.of(snap), props);
                 var service = new PointHistory(projector, oracle, events);
-                String mine = mines.get(0).code();
+                String mine = Boolean.getBoolean("aqjk.yuhua.live") && key.equals("tg") ? "141026014453" : mines.get(0).code();
                 var scope = guard.require(new AqjkUser(1, "test", "test", Role.VIEWER, false, Set.of(mine), 1, 1,
                         true, true, true, true), mine);
                 var points = projector.points(scope).points();
                 var end = rt.now().withSecond(0).withNano(0);
+                // 对照要读两次日表，避开最新几分钟仍会补传的区间。
+                var historyEnd = end.minusMinutes(30);
                 if (Boolean.getBoolean("aqjk.brief.live")) {
                     var day = end.toLocalDate().minusDays(1);
                     var store = new BriefStore(local, tools.jackson.databind.json.JsonMapper.builder().build());
@@ -113,9 +115,9 @@ class PointHistoryLiveTest {
                 for (String mode : List.of("RAW", "STATS", "SWITCH")) {
                     var point = points.stream().filter(p -> p.valueTime() != null && DbTime.parse(p.valueTime()).isAfter(end.minusHours(1))
                             && (mode.equals("SWITCH") ? !p.analog() : "ch4".equals(p.kind()))).findFirst().orElseThrow();
-                    var start = end.minusDays(mode.equals("STATS") ? 30 : 1);
+                    var start = historyEnd.minusDays(mode.equals("STATS") ? 30 : 1);
                     long t = System.nanoTime();
-                    var view = service.query(scope, point.code(), DbTime.fmt(start), DbTime.fmt(end));
+                    var view = service.query(scope, point.code(), DbTime.fmt(start), DbTime.fmt(historyEnd));
                     var series = view.series();
                     System.out.printf("HISTORY %s %s %d ms rows=%d plot=%d conflicts=%d duplicates=%d events=%d%n", key, mode,
                             (System.nanoTime() - t) / 1_000_000, series.rows().size(), series.plot() == null ? series.rows().size() : series.plot().size(),
@@ -124,13 +126,20 @@ class PointHistoryLiveTest {
                     assertThat(view.missingDates()).isEmpty();
                     assertThat(series.mode()).isEqualTo(mode);
                     assertThat(series.rows()).isNotEmpty().extracting(HistoryView.Row::time).isSorted().doesNotHaveDuplicates();
+                    if (mine.equals("141026014453") && mode.equals("STATS")) {
+                        var moved = series.rows().stream().filter(r -> r.reportedTime()!=null).toList();
+                        assertThat(moved).isNotEmpty().allMatch(r -> DbTime.parse(r.time()).plusMinutes(5).equals(DbTime.parse(r.reportedTime())));
+                        System.out.printf("YUHUA stats=%d aligned=%d conflicts=%d%n",series.rows().size(),moved.size(),series.conflicts());
+                    }
                     if (series.plot() != null) {
                         assertThat(series.plot()).hasSizeLessThanOrEqualTo(1600);
                         var max = series.rows().stream().filter(r -> !r.missing()).mapToDouble(HistoryView.Row::value).max();
                         assertThat(series.plot().stream().map(series.rows()::get).mapToDouble(HistoryView.Row::value).max()).isEqualTo(max);
                     }
                     if (mode.equals("RAW")) {
-                        var raw = src.readings(point.code(), start, end);
+                        var raw = src.readings(point.code(), start, historyEnd);
+                        var reference = raw.stream().map(r -> DbTime.fmt(r.time())).distinct().sorted().toList();
+                        assertThat(series.rows().stream().map(HistoryView.Row::time).toList().equals(reference)).isTrue();
                         assertThat(raw.size()).isEqualTo(series.rows().size() + series.duplicates());
                     }
                 }

@@ -44,8 +44,8 @@ export function csvCell(v) {
 }
 export function downloadCsv(view) {
   const { point: p, mineCode, series } = view
-  const records = [['矿井编码', '测点编码', '位置', '单位', '来源', '时间（北京时间）', '保持至', '读数 / 最大值', '平均值', '最小值', '开关状态', '读数状态'],
-    ...series.rows.map(r => [mineCode, p.code, p.address, p.unit, { RAW: '原始', SWITCH: '开关跳变', STATS: '5 分钟统计' }[series.mode], r.time, r.until, r.value, r.avg, r.min, r.text, statusText(r)])]
+  const records = [['矿井编码', '测点编码', '位置', '单位', '来源', '时间（北京时间）', '保持至', '读数 / 最大值', '平均值', '最小值', '开关状态', '读数状态', '校正前的统计时段起点（北京时间）'],
+    ...series.rows.map(r => [mineCode, p.code, p.address, p.unit, { RAW: '原始', SWITCH: '开关跳变', STATS: '5 分钟统计' }[series.mode], r.time, r.until, r.value, r.avg, r.min, r.text, statusText(r), r.reportedTime])]
   const text = records.map(row => row.map(csvCell).join(',')).join('\r\n')
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob(['\uFEFF', text], { type: 'text/csv;charset=utf-8' }))

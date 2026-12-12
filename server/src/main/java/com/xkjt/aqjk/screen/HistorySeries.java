@@ -11,7 +11,10 @@ import com.xkjt.aqjk.oracle.DbTime;
 
 /** 历史原表、统计和开关量统一成时间序列。抽稀只用于绘图，不影响明细。 */
 final class HistorySeries {
-    record Sample(LocalDateTime time, Double value, Double min, Double avg, Integer status, String text, boolean conflict) {
+    record Sample(LocalDateTime time, Double value, Double min, Double avg, Integer status, String text, boolean conflict, LocalDateTime reported) {
+        Sample(LocalDateTime time, Double value, Double min, Double avg, Integer status, String text, boolean conflict) {
+            this(time, value, min, avg, status, text, conflict, null);
+        }
         boolean missing() {
             return conflict || value == null || status != null && (status & (Codes.ST_NOT_REAL | Codes.ST_OVER_RANGE)) != 0;
         }
@@ -52,7 +55,7 @@ final class HistorySeries {
                 rows.set(rows.size() - 1, r.through(at));
             } else {
                 rows.add(new HistoryView.Row(at, analog ? null : at, s.value(), s.min(), s.avg(), s.status(), s.text(),
-                        s.missing(), s.calibrated(), s.conflict(), segment));
+                        s.missing(), s.calibrated(), s.conflict(), segment, s.reported() == null ? null : DbTime.fmt(s.reported())));
             }
         }
         List<Integer> plot = analog && rows.size() > 2000 ? extrema(rows, start, end) : null;

@@ -7,8 +7,8 @@ public record HistoryView(String mineCode, String from, String to, MinePoints.Po
         List<String> missingDates, List<Event> events, boolean alarmsLoaded) {
     public record Series(String mode, List<Row> rows, List<Integer> plot, int duplicates, int conflicts, int invalid) {}
     public record Row(String time, String until, Double value, Double min, Double avg, Integer status, String text,
-            boolean missing, boolean calibration, boolean conflict, int segment) {
-        Row through(String at) { return new Row(time, at, value, min, avg, status, text, missing, calibration, conflict, segment); }
+            boolean missing, boolean calibration, boolean conflict, int segment, String reportedTime) {
+        Row through(String at) { return new Row(time, at, value, min, avg, status, text, missing, calibration, conflict, segment, reportedTime); }
     }
     public record Event(String type, String name, String level, String start, String end, boolean ongoing, Double peak,
             String source, MineReport report, boolean estimated, boolean low) {}
