@@ -10,7 +10,7 @@
     <!-- 地图矿点悬停提示挂在这里（MapTip 用 Teleport 送过来）：压在暗幕上面、两翼下面 -->
     <div id="map-tip-layer" class="tip-layer" />
 
-    <TopBar :fusion="fusion" :mock="mock" :sound="sound" :fx="fx" :update-time="data?.updateTime" :refresh-seconds="refreshSeconds"
+    <TopBar :fusion="fusion" :zoom="clear ? zoomSwitch.on.value : null" @toggle-zoom="zoomSwitch.toggle" :mock="mock" :sound="sound" :fx="fx" :update-time="data?.updateTime" :refresh-seconds="refreshSeconds"
       :health="H.top.value" :dbs="H.dbs.value" :restricted="restricted()" :link="link"
       :ringing="snd.ringing.value.length" :snooze-left="snd.snoozeLeft.value" :audio-ready="audioReady && !speechBlocked" :voice-ready="voiceReady" :user="user" @toggle-sound="$emit('toggle-sound')" @snooze="snd.snooze" @logout="$emit('logout')" />
 
@@ -91,7 +91,7 @@ import FusionTrend from '../components/a/FusionTrend.vue'
 import '../styles/fusion.css'
 import '../styles/clear.css'
 import '../styles/zoom.css'
-import { useZoom } from '../composables/useZoom'
+import { useZoom, useZoomSwitch } from '../composables/useZoom'
 import MapStage from '../components/a/MapStage.vue'
 // 3D 版用到 three.js，只在 ?v=3d 时才加载，2D 版不多下载
 const MapStage3D = defineAsyncComponent(() => import('../components/a/MapStage3D.vue'))
@@ -134,8 +134,9 @@ const fusion = !V3D && Q.get('layout') === 'fusion'
 // 首页默认的样子（2026-12-12 用户定）：A 的排布和大地图，不要毛玻璃、底栏和巡视卡不铺底板，读数放大、多列几条报警、底栏图标、
 // 地图的线到字底下淡掉、报警红光加强（styles/clear.css）。12-12 以前的老样子网址加 ?layout=a 还能打开
 const clear = !V3D && !fusion && Q.get('layout') !== 'a'
-// 鼠标指到哪一块哪一块放大：试看，网址加 ?zoom=1（composables/useZoom.js、styles/zoom.css）
-const zoomable = clear && Q.get('zoom') === '1'
+// 鼠标指到哪一块哪一块放大：顶栏右边的开关，默认开（composables/useZoom.js、styles/zoom.css）；只有现在这版首页有，老样子、融合版、3D 没有
+const zoomSwitch = useZoomSwitch()
+const zoomable = computed(() => clear && zoomSwitch.on.value)
 const routes = ref(true)
 
 // ---- 数据新鲜度（A5）：按库判滞后 / 中断，给每个矿、片区挂上 dq；页面各处都用 data（加了 dq 的那份） ----
@@ -181,7 +182,7 @@ const popPartial = computed(() => {
 
 // ---- 报警浮框（第九轮评审，2026-12-10）：全页一个，从哪儿打开都是它 ----
 // 悬停打开：停一会儿才弹（右上大卡 300ms，"另有…"一行、标题计数 150ms，巡视卡 150～200ms），离开触发的地方和浮框 220ms 后关；
-// 指到哪块哪块放大时（?zoom=1），右上、巡视卡的悬停不弹浮框（放大的那块自己就占着那儿），要看全部就点。
+// 指到哪块哪块放大时（顶栏"放大 开"），右上、巡视卡的悬停不弹浮框（放大的那块自己就占着那儿），要看全部就点。
 // 点击打开 = 钉住：鼠标移开不关，点 ×、按 Esc、点外面、再点一下原来的入口才关。钉住时别处的悬停不顶掉它。
 // 浮框开着时自动巡视停住（看着某个矿的报警，巡视卡别换走）；切走窗口时悬停弹出的关掉；2 分钟没动鼠标键盘的也关掉，巡视接着走
 const pop = ref(null) // { src: feed / kpi / patrol / map, code: 只看哪个矿, pinned, tab: all / alarm / fault, at: 地图上的矿点坐标 }
@@ -191,7 +192,7 @@ let popTimer
 const samePop = (src, code) => !!pop.value && pop.value.src === src && (pop.value.code || null) === (code || null)
 function popHover(src, code = null, ms = 150) {
   clearTimeout(popTimer)
-  if (zoomable && (src === 'feed' || src === 'patrol')) return
+  if (zoomable.value && (src === 'feed' || src === 'patrol')) return
   if (pop.value && (pop.value.pinned || samePop(src, code))) return
   popTimer = setTimeout(() => (pop.value = { src, code, pinned: false, tab: 'all', at: null }), ms)
 }
@@ -221,7 +222,7 @@ function openFromMap({ code, at }) {
 }
 const rootEl = ref(null)
 const zoom = useZoom(rootEl, { on: zoomable, blocked: () => intro.phase !== 'done' })
-provide('popK', zoomable ? 1.5 : 1) // 点开的、悬停弹的框也放大（AlarmPopover、MapTip）
+provide('popK', computed(() => (zoomable.value ? 1.5 : 1))) // 点开的、悬停弹的框也放大（AlarmPopover、MapTip）
 watch(pop, (p) => p && zoom.close())
 let lastAct = Date.now()
 const onAct = () => (lastAct = Date.now())

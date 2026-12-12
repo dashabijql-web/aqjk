@@ -1,4 +1,4 @@
-/* 鼠标指到哪一块，哪一块放大（?zoom=1 试看，2026-12-12；什么时候放大看 composables/useZoom.js）。
+/* 鼠标指到哪一块，哪一块放大（2026-12-12，顶栏"放大 开"时；什么时候放大看 composables/useZoom.js）。
    两翼和四个大数字放大 1.5 倍（最小的 13px 字变成约 20px），底栏那条长，放 1.3 倍。从贴边的那个角往里长，不会出屏幕；
    放大时铺一块深底，不然压在亮地图上看不清，平时不铺 */
 .layout-a.zoomable .wing > *, .layout-a.zoomable .kpi .k, .layout-a.zoomable .sband {

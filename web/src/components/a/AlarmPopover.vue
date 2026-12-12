@@ -185,7 +185,7 @@ function onLeave() {
 }
 
 // ---- 位置（1920×1080 逻辑像素；整页外面套了 scale，不读屏幕坐标） ----
-const K = inject('popK', 1) // 放大（?zoom=1）：整个浮框放大几倍，位置和最高多少都按放大后的算
+const K = inject('popK', { value: 1 }).value // 顶栏"放大 开"：整个浮框放大几倍，位置和最高多少都按放大后的算（拨开关时浮框会先关掉，打开那一刻读一次就行）
 const W = 520 * K
 const box = ref(null)
 const h = ref(200)

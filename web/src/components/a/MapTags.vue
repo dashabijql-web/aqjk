@@ -43,7 +43,7 @@ const props = defineProps({
   pointHover: { type: String, default: null }, // 鼠标停在哪个矿点上（2D 是 ECharts 的点，3D 是拾取到的矿点、光柱）
   suppressTip: Boolean, // 钉住了报警浮框：悬停提示不弹（第九轮评审）
 })
-const popK = inject('popK', 1)
+const popK = inject('popK', ref(1))
 const fxAt = computed(() => (props.fx && props.anchors ? props.anchors[props.fx.code] : null))
 const off = computed(() => new Set(props.hidden))
 const emit = defineEmits(['select', 'hover', 'open-alarms'])
@@ -120,7 +120,7 @@ const SPREAD = {
   '620823009203': ['right', 34, -40], '110201801000': ['top', 10, -14], '141026014453': ['bottom', 24, 50],
   hq: ['right', 30, 28],
 }
-const tipGap = computed(() => 20 + props.pad + (tipDir.value !== 'bottom' ? 0 : props.fusion ? 28 + SPREAD[tipCode.value][2] : popK > 1 ? 40 : 26)) // 放大时标牌悬停也变大，多让一点
+const tipGap = computed(() => 20 + props.pad + (tipDir.value !== 'bottom' ? 0 : props.fusion ? 28 + SPREAD[tipCode.value][2] : popK.value > 1 ? 40 : 26)) // 放大时标牌悬停也变大，多让一点
 const tags = computed(() => {
   if (!props.anchors) return []
   const byCode = Object.fromEntries(props.mines.map((m) => [m.code, m]))

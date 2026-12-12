@@ -56,6 +56,7 @@
       <!-- 还没解锁时本来就没出声，不放"静音"（第七轮评审） -->
       <button v-if="sound && audioReady && ringing" class="mute" title="当前在响的气体报警静音 10 分钟，期间新来的照常响" @click="$emit('snooze')">静音 10 分钟</button>
       <span v-else-if="sound && snoozeLeft" class="muted">静音中 · {{ Math.ceil(snoozeLeft / 60000) }} 分后恢复</span>
+      <button v-if="zoom != null" class="btn" :class="{ on: zoom }" :title="zoom ? '鼠标指到哪一块，哪一块就放大。点一下关掉' : '点一下打开：鼠标指到哪一块，哪一块就放大'" @click="$emit('toggle-zoom')">放大 {{ zoom ? '开' : '关' }}</button>
       <button class="btn" :class="{ on: sound, warn: !sound && (ringing || snoozeLeft) }" :title="!sound && (ringing || snoozeLeft) ? '有甲烷 / CO 报警没结束，声音关着' : sound && !voiceReady ? '这台电脑没有中文语音，报警时只响提示音、不念' : sound ? '语音：' + voiceName() : ''" @click="$emit('toggle-sound')"><svg v-if="fusion" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h4l5-4v14l-5-4H3Z"/><path :d="sound ? 'M16 9q3 3 0 6m3-9q5 6 0 12' : 'M16 9l6 6m0-6-6 6'"/></svg>{{ sound ? '声音 开' : '声音 关' }}</button>
       </template>
     </div>
@@ -78,8 +79,9 @@ const props = defineProps({
   dbs: { type: Array, default: () => [] }, // 各库的状态（详情卡）
   restricted: Boolean, // 受限账号：不写库名
   link: { type: Object, default: null }, // 和后端连不上
+  zoom: { type: Boolean, default: null }, // 指到哪块哪块放大的开关；null = 这个版式没有，不显示
 })
-defineEmits(['toggle-sound', 'snooze', 'logout'])
+defineEmits(['toggle-zoom', 'toggle-sound', 'snooze', 'logout'])
 
 // 账号菜单：点外面、按 Esc 收起
 const menu = ref(false)
