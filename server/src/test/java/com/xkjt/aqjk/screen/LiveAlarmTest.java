@@ -88,7 +88,7 @@ class LiveAlarmTest {
             String closeReason) {
         return new AlarmEvent("RT|" + sensor + "|HIGH|" + DbTime.fmt(start), sensor.substring(0, 12), sensor, Codes.typeFromCode(sensor), gas,
                 Codes.T_OVER, start, end, end != null, "平台" + sensor.substring(sensor.length() - 1), null, peak, limit, AlarmEvent.REALTIME,
-                closeReason, 1, false, true, null);
+                closeReason, 1, false, true, null, false);
     }
 
     private static String key(String sensor, String type, String start) {

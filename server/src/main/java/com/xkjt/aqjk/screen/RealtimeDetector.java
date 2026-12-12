@@ -135,7 +135,7 @@ final class RealtimeDetector {
         AlarmEvent toEvent() {
             return new AlarmEvent(uid, mine, sensor, sensorType, gas, alarmType, start, end, !active, address, unit, peak, threshold,
                     "STAT_EXTREME".equals(sourceKind()) ? AlarmEvent.STAT : AlarmEvent.REALTIME, active ? null : closeReason, repeat, estimated,
-                    ycbj == Ycbj.UNREPORTED, null);
+                    ycbj == Ycbj.UNREPORTED, null, dir == Dir.LOW);
         }
 
         /** [start, until(now)] 和 [from, to] 有没有重叠 */

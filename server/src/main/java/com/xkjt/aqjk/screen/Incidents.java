@@ -130,13 +130,12 @@ final class Incidents {
         return sum;
     }
 
-    /** 更厉害的读数：取大的；平台判的低于下限的（峰值比报警值小，如氧气）取小的。 */
+    /** 更厉害的读数：取大的；低于下限报的（氧气、风速等）取小的。 */
     private static Double worse(Double cur, AlarmEvent e) {
         Double v = e.maxValue();
         if (v == null) return cur;
         if (cur == null) return v;
-        boolean low = !e.fromMine() && e.alarmValue() != null && v < e.alarmValue();
-        return low ? Math.min(cur, v) : Math.max(cur, v);
+        return e.low() ? Math.min(cur, v) : Math.max(cur, v);
     }
 
     /** 列表里给的：报警、故障、预警三档（标校不给） */

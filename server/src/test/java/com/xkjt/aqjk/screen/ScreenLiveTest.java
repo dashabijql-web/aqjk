@@ -363,6 +363,9 @@ class ScreenLiveTest {
                         a.recoveredSince() == null ? "" : " 读数正常从 " + DbTime.fmt(a.recoveredSince()));
             for (LiveAlarm a : m.gasBeforeOffline())
                 System.out.printf("   离线前没恢复的气体报警 %s %s 开始 %s%n", a.event().type(), a.event().address(), DbTime.fmt(a.event().start()));
+            for (AlarmEvent e : m.events())
+                if (e.low()) System.out.printf("   低于下限报的 %s %s 开始 %s 最低 %s 下限 %s%n", e.type(), e.address(), DbTime.fmt(e.start()), e.maxValue(),
+                        e.alarmValue());
             System.out.printf("   甲烷曲线 %s%n   CO 曲线   %s%n", m.ch4Trend(), m.coTrend());
         }
         List<MineFacts> all = new ArrayList<>(s.mines().values());

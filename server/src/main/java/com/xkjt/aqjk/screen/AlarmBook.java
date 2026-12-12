@@ -74,22 +74,37 @@ final class AlarmBook {
             List<Alarm> same = g.getValue();
             Alarm best = same.size() == 1 ? same.get(0) : same.stream().max(BEST).orElseThrow();
             String address = best.address(), unit = best.unit();
-            Double max = best.maxValue();
+            Double max = best.maxValue(), min = best.minValue();
             for (Alarm a : same) { // 挑中的那行缺的，从别的重复行补
                 if (address == null) address = a.address();
                 if (unit == null) unit = a.unit();
                 if (a.maxValue() != null && (max == null || a.maxValue() > max)) max = a.maxValue();
+                if (a.minValue() != null && (min == null || a.minValue() < min)) min = a.minValue();
             }
             Sensor s = sensorOf.apply(best.sensor());
             String st = s != null ? s.type() : Codes.typeFromCode(best.sensor());
             if (address == null && s != null) address = s.address();
             if (unit == null && s != null) unit = s.unit();
             SensorKind gas = rules.envGas(best.mine(), st, address);
+            boolean low = s != null && belowMin(rules, s, best, max, min);
             out.add(new AlarmEvent(g.getKey(), best.mine(), best.sensor(), st, gas, best.type(), best.start(), best.end(),
-                    best.ended(), address, unit, max, s == null ? null : s.alarmMax()));
+                    best.ended(), address, unit, low && min != null ? min : max, s == null ? null : low ? s.alarmMin() : s.alarmMax(), low));
         }
         out.sort(Comparator.comparing(AlarmEvent::start).reversed().thenComparing(AlarmEvent::key));
         return out;
+    }
+
+    /**
+     * 矿上报的超限 / 断电是低于下限报的：启用了下限的几类（风速、氧气、水位等，和平台判定同一个白名单），报警期间最小值（或此刻读数）到了下限、
+     * 最大值和此刻读数都没到上限。报警表不说是超上限还是低于下限，只能这样看；12-12 拿三个库近 30 天的核过（上限没设、氧气 25 报的不是低于下限，
+     * 所以不能只看"没到上限"）。
+     */
+    private static boolean belowMin(SensorRules rules, Sensor s, Alarm a, Double max, Double min) {
+        if (!Codes.T_OVER.equals(a.type()) && !Codes.T_CUTOFF.equals(a.type())) return false;
+        if (!RealtimeDetector.lowEnabled(rules, s)) return false;
+        Double now = a.ended() ? null : s.value();
+        if (RealtimeDetector.positive(s.alarmMax()) && ((max != null && max >= s.alarmMax()) || (now != null && now >= s.alarmMax()))) return false;
+        return (min != null && min <= s.alarmMin()) || (now != null && now <= s.alarmMin());
     }
 
     static String key(Alarm a) {

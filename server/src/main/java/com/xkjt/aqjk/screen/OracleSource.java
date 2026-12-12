@@ -47,7 +47,7 @@ final class OracleSource implements Source {
     static final String MINES_SQL = "select MINE_CODE, LAST_TIME_SERVER from %s where MINE_CODE in (%s)";
 
     private static final String ALARM_COLS = "a.ID, a.SENSOR_CODE, a.MINE_CODE, a.SENSOR_ADDRESS, a.SENSOR_VALUE_UNIT, a.EXCEPTION_TYPE,"
-            + " a.STARTTIME, a.ENDTIME, a.MAX_VALUE, a.UPDATETIME";
+            + " a.STARTTIME, a.ENDTIME, a.MAX_VALUE, a.UPDATETIME, a.MIN_VALUE";
 
     /**
      * 报警增量：按 UPDATETIME 索引取。上限是常量 {@link #UPDATETIME_MAX}：挡掉被旧系统"处置"功能写成"管理员""admin"的行
@@ -273,7 +273,7 @@ final class OracleSource implements Source {
             boolean ended = endRaw != null;
             LocalDateTime end = ended ? DbTime.parse(endRaw) : null;
             out.add(new Alarm(rs.getString(1), rs.getString(2), rs.getString(3), trim(rs.getString(4)), trim(rs.getString(5)),
-                    trim(rs.getString(6)), start, end, ended, num(rs, 9), trim(rs.getString(10))));
+                    trim(rs.getString(6)), start, end, ended, num(rs, 9), trim(rs.getString(10)), num(rs, 11)));
         };
     }
 

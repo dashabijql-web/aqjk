@@ -72,12 +72,13 @@ public record ScreenView(String updateTime, String serverTime, String startedAt,
      * @param readingLost       进行中：测点断线 / 故障、此刻读数不可信，value 是断线前的峰值
      * @param recoveredSince    进行中：矿上还报着、读数已回到报警值以下满 15 分钟，从几点起；不是这种情况是 null
      * @param mergedFromId      平台先判出、后来矿上的记录到了：平台那条原来的 id（页面把静音、弹过没有接过来）；别的是 null
+     * @param low               低于下限报的（风速、氧气等）：alarmValue 是下限，页面写"报警下限"
      */
     public record AlarmRow(String id, String mineCode, String mineName, String type, String typeName, String level, String gas,
             List<String> companions, String sensorType, String sensorName, String address, Object value, String unit,
             Double alarmValue, String start, String end, Long seconds, boolean ongoing, String source, boolean unreported, String closeReason,
             int repeatCount,
-            String firstStart, boolean durationEstimated, boolean readingLost, String recoveredSince, String mergedFromId) {}
+            String firstStart, boolean durationEstimated, boolean readingLost, String recoveredSince, String mergedFromId, boolean low) {}
 
     /** 一小时的计数；授权的矿报警都没载入过时全是 null。 */
     public record HourRow(String hour, Integer alarm, Integer fault, Integer info, Integer alarmPrev, Integer faultPrev) {}

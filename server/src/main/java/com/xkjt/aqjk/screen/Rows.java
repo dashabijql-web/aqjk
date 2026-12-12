@@ -33,9 +33,15 @@ public final class Rows {
      *
      * @param ended   ENDTIME 不是空的（结束时间读不出来时 end 是 null，但照样算结束了）
      * @param updated UPDATETIME 原样（个别行被旧系统写成了"管理员"，只在挑重复行时比大小用）
+     * @param minValue 报警期间最小值（MIN_VALUE）：低于下限报的（风速、氧气、井口温度等）看它
      */
     public record Alarm(String id, String sensor, String mine, String address, String unit, String type, LocalDateTime start,
-            LocalDateTime end, boolean ended, Double maxValue, String updated) {}
+            LocalDateTime end, boolean ended, Double maxValue, String updated, Double minValue) {
+        public Alarm(String id, String sensor, String mine, String address, String unit, String type, LocalDateTime start,
+                LocalDateTime end, boolean ended, Double maxValue, String updated) {
+            this(id, sensor, mine, address, unit, type, start, end, ended, maxValue, updated, null);
+        }
+    }
 
     /**
      * 日表 SENSOR_MONITOR_年月日 的一条实时读数（矿上传的每一条都在，实时表只有最新一条）。

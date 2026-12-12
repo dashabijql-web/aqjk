@@ -45,7 +45,7 @@ class IncidentsTest {
         return new AlarmEvent((stat ? "STAT|" : "RT|") + sensor + "|HIGH|2026-12-11 " + start, sensor.substring(0, 12), sensor,
                 Codes.typeFromCode(sensor), sensor.equals(CO) ? SensorKind.CO : null, "001", t("2026-12-11 " + start),
                 end == null ? null : t("2026-12-11 " + end), end != null, "地址", null, peak, limit, source, closeReason, repeat, stat, unreported,
-                null);
+                null, sensor.equals(O2));
     }
 
     private static LiveAlarm live(AlarmEvent e, String... companions) {

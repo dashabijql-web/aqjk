@@ -104,4 +104,57 @@ class AlarmBookTest {
         assertThat(OracleSource.missingCurrent(parts.subList(0, 1), t("2026-11-30 23:55:00"))).isEqualTo("SENSOR_STATISTIC_202611");
         assertThat(OracleSource.missingCurrent(parts.subList(0, 1), t("2026-12-01 00:00:10"))).isNull();
     }
+
+    // ================= 低于下限报的写下限（3.11a） =================
+
+    /** 风速测点：上限 6、下限 0.25，此刻读数 now */
+    private static Rows.Sensor wind(String code, Double max, Double min, Double now) {
+        return new Rows.Sensor(code, GJH, GJH + "-S1", "0002", "回风风速", max, "m/s", now, null, null, 0, t("2026-12-11 10:05:00"), null, null,
+                min, null, null, null, "MN");
+    }
+
+    private AlarmEvent one(Rows.Sensor s, String type, String end, Double max, Double min) {
+        AlarmBook b = new AlarmBook();
+        b.replaceAll(List.of(new Rows.Alarm("1", s.code(), GJH, "回风风速", "m/s", type, t("2026-12-11 10:00:00"), end == null ? null : t(end),
+                end != null, max, "2026-12-11 10:00:10", min)));
+        return b.events(c -> s, rules).get(0);
+    }
+
+    @Test
+    void 风速低于下限报的_报警值给下限_读数给最小值() {
+        String w = code(GJH, "0002", "W1");
+        // 进行中：报警表的读数还没填，看此刻读数
+        assertThat(one(wind(w, 6.0, 0.25, 0.1), "001", null, null, null)).satisfies(e -> {
+            assertThat(e.low()).isTrue();
+            assertThat(e.alarmValue()).isEqualTo(0.25);
+        });
+        // 已结束：看报警期间的读数，不看此刻读数（此刻早恢复了）；正好等于下限也算
+        assertThat(one(wind(w, 6.0, 0.25, 6.5), "001", "2026-12-11 10:02:00", 0.4, 0.25)).satisfies(e -> {
+            assertThat(e.low()).isTrue();
+            assertThat(e.alarmValue()).isEqualTo(0.25);
+            assertThat(e.maxValue()).isEqualTo(0.25);
+        });
+        // 上限填 0（井口温度）
+        assertThat(one(wind(w, 0.0, 2.0, 5.0), "001", "2026-12-11 10:02:00", 2.9, 0.9).alarmValue()).isEqualTo(2.0);
+    }
+
+    @Test
+    void 超过上限的_没下限的_看不出来的_照旧给上限() {
+        String w = code(GJH, "0002", "W1");
+        assertThat(one(wind(w, 6.0, 0.25, 6.4), "001", null, null, null)).satisfies(e -> {
+            assertThat(e.low()).isFalse();
+            assertThat(e.alarmValue()).isEqualTo(6.0);
+        });
+        assertThat(one(wind(w, 6.0, 0.25, 6.4), "001", null, 0.0, 0.0).low()).isFalse(); // 刚开始、报警表填的 0，此刻就超着上限
+        assertThat(one(wind(w, 6.0, 0.25, 5.0), "001", "2026-12-11 10:02:00", 6.3, 0.1).low()).isFalse(); // 期间到过上限
+        assertThat(one(wind(w, 6.0, 0.25, 0.1), "001", "2026-12-11 10:02:00", null, null).low()).isFalse(); // 结束了、没有读数
+        assertThat(one(wind(w, 0.0, 18.5, 20.9), "001", "2026-12-11 10:02:00", 25.0, 23.0).low()).isFalse(); // 森泰氧气：上限没设、25 报的
+        assertThat(one(wind(w, 6.0, 0.0, 0.0), "001", null, 0.0, 0.0).alarmValue()).isEqualTo(6.0); // 下限填 0 当没有
+        assertThat(one(wind(w, 6.0, 0.25, 0.1), "003", null, null, null).low()).isFalse(); // 馈电异常和读数高低无关
+        // 甲烷不看下限
+        String g = code(GJH, "0001", "A1");
+        Rows.Sensor ch4 = new Rows.Sensor(g, GJH, GJH + "-S1", "0001", "甲烷", 1.0, "%", 0.0, null, null, 0, t("2026-12-11 10:05:00"), null, null,
+                0.1, null, null, null, "MN");
+        assertThat(one(ch4, "001", null, 0.0, 0.0).low()).isFalse();
+    }
 }

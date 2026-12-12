@@ -11,8 +11,8 @@ import com.xkjt.aqjk.screen.Codes.Level;
  * @param sensorType 传感器类型（实时表里有这个测点就用实时表的，否则从测点编码里取）
  * @param gas        井下环境的甲烷 / CO 测点是 CH4 / CO，别的是 null（管道里的不算）
  * @param end        结束时间；没结束、或结束时间读不出来时是 null（看 {@link #ended}）
- * @param maxValue   报警期间最大值（MAX_VALUE；开关量是空的）
- * @param alarmValue 这个测点自己的报警值（实时表此刻的 ALARM_MAX；实时表里没有这个测点时是 null）
+ * @param maxValue   报警期间最大值（MAX_VALUE；低于下限报的是最小值 MIN_VALUE；开关量是空的）
+ * @param alarmValue 这个测点自己的报警值（实时表此刻的 ALARM_MAX；低于下限报的是 ALARM_MIN，见 low；实时表里没有这个测点时是 null）
  * @param source     哪来的：{@link #MINE} 矿上报的（报警表）、{@link #REALTIME} 平台按实时值判出的、{@link #STAT} 平台按 5 分钟统计判出的
  *                   （平台判的只给没对上矿上报警记录的；计划"实时值判出的报警也算"3.7）
  * @param closeReason 平台判的结束原因（derived_alarm.close_reason，如 MINE_OFFLINE）；矿上报的、没结束的是 null
@@ -20,24 +20,31 @@ import com.xkjt.aqjk.screen.Codes.Level;
  * @param estimated  起止是估的（5 分钟统计判的，只知道极值时刻；页面写"&lt;1分"）
  * @param unreported 平台判的、等够了（90 秒）矿上还没有报警记录（页面加小标"实时值"；还在等的不加，用户 12-11 定）；矿上报的是 false
  * @param mergedFrom 矿上报的、对上了平台先判出的那条：平台那条的 key（页面把那条的静音接过来，不重弹、不重响）；别的是 null
+ * @param low        低于下限报的（风速、氧气等）：alarmValue 是下限（3.11a；原来矿上报的一律给上限，风速 0.1 写成"报警值 6"）
  */
 public record AlarmEvent(String key, String mine, String sensor, String sensorType, SensorKind gas, String type,
         LocalDateTime start, LocalDateTime end, boolean ended, String address, String unit, Double maxValue, Double alarmValue,
-        String source, String closeReason, int repeat, boolean estimated, boolean unreported, String mergedFrom) {
+        String source, String closeReason, int repeat, boolean estimated, boolean unreported, String mergedFrom, boolean low) {
 
     public static final String MINE = "MINE", REALTIME = "REALTIME", STAT = "STAT";
 
     /** 矿上报的 */
     public AlarmEvent(String key, String mine, String sensor, String sensorType, SensorKind gas, String type, LocalDateTime start,
             LocalDateTime end, boolean ended, String address, String unit, Double maxValue, Double alarmValue) {
+        this(key, mine, sensor, sensorType, gas, type, start, end, ended, address, unit, maxValue, alarmValue, false);
+    }
+
+    /** 矿上报的，说明是不是低于下限 */
+    AlarmEvent(String key, String mine, String sensor, String sensorType, SensorKind gas, String type, LocalDateTime start,
+            LocalDateTime end, boolean ended, String address, String unit, Double maxValue, Double alarmValue, boolean low) {
         this(key, mine, sensor, sensorType, gas, type, start, end, ended, address, unit, maxValue, alarmValue, MINE, null, 1, false, false,
-                null);
+                null, low);
     }
 
     /** 换个结束（别的不变） */
     AlarmEvent withEnd(LocalDateTime newEnd, boolean nowEnded) {
         return new AlarmEvent(key, mine, sensor, sensorType, gas, type, start, newEnd, nowEnded, address, unit, maxValue, alarmValue, source,
-                closeReason, repeat, estimated, unreported, mergedFrom);
+                closeReason, repeat, estimated, unreported, mergedFrom, low);
     }
 
     /** 当它在开始那一刻就结束了（没结束、又不算进行中的老记录——孤儿，给平台判定看，3.9d） */
@@ -48,7 +55,7 @@ public record AlarmEvent(String key, String mine, String sensor, String sensorTy
     /** 记下它是从平台先判出的哪条接过来的 */
     AlarmEvent withMergedFrom(String platformKey) {
         return new AlarmEvent(key, mine, sensor, sensorType, gas, type, start, end, ended, address, unit, maxValue, alarmValue, source,
-                closeReason, repeat, estimated, unreported, platformKey);
+                closeReason, repeat, estimated, unreported, platformKey, low);
     }
 
     /** 矿上报的（不是平台判的） */
