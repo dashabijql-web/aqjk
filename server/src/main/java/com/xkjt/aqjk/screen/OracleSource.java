@@ -33,6 +33,12 @@ import com.xkjt.aqjk.screen.Rows.Stat;
  */
 final class OracleSource implements Source {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(OracleSource.class);
+
+    // 新疆库有两百多万行，按 IS_NEW 的索引读。用有效测点关联，不用托管库全为 N 的 IS_VALID。
+    static final String STATIONS_SQL = "select /*+ INDEX(s (IS_NEW)) */ s.MINE_CODE, s.STATION_CODE, s.STATION_ADDRESS,"
+            + " s.UPDATETIME_VALUE, s.STATION_STATUS, s.STATION_POWER_STATUS from %s s where s.IS_NEW='Y' and s.MINE_CODE in (%s)";
+
     static final String NOW_SQL = "select to_char(sysdate, 'yyyy-mm-dd hh24:mi:ss') from dual";
 
     /**
@@ -129,7 +135,16 @@ final class OracleSource implements Source {
                     alarmError = new DbException(db.key(), DbException.kindOf(e), db.name() + "「报警增量」：" + DbException.oneLine(e), e);
                 }
             }
-            return new Realtime(now, last, sensors, changes, alarmError);
+            List<Rows.Station> stations = null;
+            try {
+                String sql = STATIONS_SQL.formatted(tc.fixed(TableCatalog.STATION_INFO).name(), marks);
+                stations = s.list(sql, rs -> new Rows.Station(trim(rs.getString(1)), trim(rs.getString(2)), trim(rs.getString(3)),
+                        DbTime.parse(rs.getString(4)), trim(rs.getString(5)), trim(rs.getString(6))), mineCodes.toArray());
+            } catch (SQLException | DbException e) {
+                // 详情缺分站状态时明确标未载入，不拖掉同轮已读的首页测点和报警。
+                log.warn("{} 分站状态未载入（不影响测点和报警）：{}", db.name(), e.getMessage());
+            }
+            return new Realtime(now, last, sensors, changes, alarmError, stations);
         });
     }
 

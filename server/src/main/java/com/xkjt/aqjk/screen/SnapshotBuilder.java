@@ -104,6 +104,10 @@ final class SnapshotBuilder {
     }
 
     Built buildWithKeys(Input in) {
+        return buildWithKeys(in, null);
+    }
+
+    Built buildWithKeys(Input in, List<Rows.Station> stationRows) {
         Map<String, List<Sensor>> sensorsByMine = new HashMap<>();
         if (in.sensors() != null)
             for (Sensor s : in.sensors()) sensorsByMine.computeIfAbsent(s.mine(), k -> new ArrayList<>()).add(s);
@@ -121,7 +125,7 @@ final class SnapshotBuilder {
             mines.put(m.code(), mine(m, in.now(), in.sensors() != null, in.events() != null,
                     sensorsByMine.getOrDefault(m.code(), List.of()), up, seen, eventsByMine.getOrDefault(m.code(), List.of()),
                     in.stats(), latest, ml == null ? Map.of() : ml.bySensor(),
-                    in.gasRemoved().stream().filter(r -> r.alarm().event().mine().equals(m.code())).toList()));
+                    in.gasRemoved().stream().filter(r -> r.alarm().event().mine().equals(m.code())).toList(), stationRows));
         }
         DbSnapshot snap = new DbSnapshot(in.db(), in.name(), in.version(), in.builtAt(), in.now(), in.realtime(), in.alarms(), in.reconcile(),
                 in.statsPart(), Collections.unmodifiableMap(mines));
@@ -183,7 +187,8 @@ final class SnapshotBuilder {
 
     private MineFacts mine(Mine m, LocalDateTime now, boolean rtLoaded, boolean alLoaded, List<Sensor> sensors,
             LocalDateTime lastUpload, LocalDateTime lastSeen, List<AlarmEvent> events, StatBook stats,
-            Map<String, Map<String, AlarmEvent>> latest, Map<String, LiveAlarm> mineLive, List<GasRemoved> removed) {
+            Map<String, Map<String, AlarmEvent>> latest, Map<String, LiveAlarm> mineLive, List<GasRemoved> removed,
+            List<Rows.Station> stationRows) {
         // 离线：库连得上（now 是最后一次实时成功时库的时钟），但 mineOfflineMinutes 内没看到这个矿有新数据。
         // 实时一次都没取到时不算离线（不知道），A5 按库的状态标"连接中断"
         boolean offline = rtLoaded && (lastSeen == null || lastSeen.isBefore(now.minusMinutes(rules.mineOfflineMinutes())));
@@ -271,7 +276,8 @@ final class SnapshotBuilder {
 
         return new MineFacts(m.code(), m.name(), m.fullName(), m.region(), rtLoaded, alLoaded, lastUpload, lastSeen, offline,
                 sensors.size(), online, stations.size(), List.copyOf(kinds), ch4At, coAt, ch4Trend, coTrend, recent, ongoing, gasBefore,
-                rtLoaded && alLoaded ? removed : null, rtLoaded ? List.copyOf(points) : null);
+                rtLoaded && alLoaded ? removed : null, rtLoaded ? List.copyOf(points) : null,
+                rtLoaded ? StationStatus.forMine(m.code(), stations, stationRows, now, offline, rules.onlineWindowMinutes()) : null);
     }
 
     /**

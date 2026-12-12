@@ -26,3 +26,9 @@ export function pointLimit(p) {
   if (!p.analog) return p.alarmText || '—'
   return [p.alarmMin > 0 && `↓ ${p.alarmMin}`, p.alarmMax > 0 && `↑ ${p.alarmMax}`].filter(Boolean).join('  ') || '—'
 }
+
+export function stationLevel(s) {
+  if (s.note) return 'unknown'
+  if (['通讯中断', '故障'].includes(s.communication) || ['电源故障', '直流供电'].includes(s.power)) return 'warn'
+  return s.communication === '通讯正常' && s.power === '交流供电' ? 'good' : 'unknown'
+}

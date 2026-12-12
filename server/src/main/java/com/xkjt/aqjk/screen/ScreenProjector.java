@@ -131,10 +131,10 @@ public class ScreenProjector {
             MineFacts m = db.mines().get(code);
             if (m != null && code.equals(m.code())) {
                 return new MinePoints(code, m.realtimeLoaded() ? DbTime.fmt(db.now()) : null,
-                        m.realtimeLoaded() ? m.offline() : null, part(db.realtime()), part(db.alarms()), m.points());
+                        m.realtimeLoaded() ? m.offline() : null, part(db.realtime()), part(db.alarms()), m.points(), m.stationStatus());
             }
         }
-        return new MinePoints(code, null, null, part(Part.NEVER), part(Part.NEVER), null);
+        return new MinePoints(code, null, null, part(Part.NEVER), part(Part.NEVER), null, null);
     }
 
     /** 缓存里的那份（serverTime 是 null）。 */

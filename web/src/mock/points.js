@@ -35,5 +35,9 @@ export function mockPoints(mine, data) {
     Object.assign(p, { address: a.address, level: a.level, event: a.typeName, unavailable: a.readingLost ? '读数中断' : p.unavailable,
       value: typeof a.value === 'number' ? a.value : null, text: typeof a.value === 'string' ? a.value : null })
   }
-  return { mineCode: mine.code, offline, points: mine.sensors == null ? null : points, updateTime: data.updateTime }
+  const stations = Array.from({ length: mine.stations || 0 }, (_, i) => ({
+    code: `S${String(i + 1).padStart(2, '0')}`, address: areas[i % areas.length], time: offline ? null : data.updateTime,
+    note: offline ? '矿井离线' : null, communication: offline ? null : '通讯正常', power: offline ? null : '交流供电',
+  }))
+  return { mineCode: mine.code, offline, stations, points: mine.sensors == null ? null : points, updateTime: data.updateTime }
 }

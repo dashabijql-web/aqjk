@@ -29,7 +29,12 @@ interface Source {
      * @param alarmError   报警增量出错（今年的报警表看不到、超时等）；<b>只算报警这一类出错，实时表照样能用</b>（第十一轮 #1）
      */
     record Realtime(LocalDateTime now, Map<String, LocalDateTime> lastUpload, List<Sensor> sensors, List<Alarm> alarmChanges,
-            DbException alarmError) {}
+            DbException alarmError, List<Rows.Station> stations) {
+        Realtime(LocalDateTime now, Map<String, LocalDateTime> lastUpload, List<Sensor> sensors, List<Alarm> alarmChanges,
+                DbException alarmError) {
+            this(now, lastUpload, sensors, alarmChanges, alarmError, null);
+        }
+    }
 
     /** 报警全量：now 是查之前的 sysdate（之后改的由下一次增量补上），rows 是 windowStart 以来开始的和所有没结束的。 */
     record AlarmLoad(LocalDateTime now, List<Alarm> rows) {}

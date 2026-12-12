@@ -139,6 +139,7 @@ final class DbCollector {
     private final Map<String, GasRemoved> removed = new HashMap<>();
     static final Duration REMOVED_KEEP = Duration.ofMinutes(30);
     private List<Sensor> sensors;
+    private List<Rows.Station> stationRows;
     private Map<String, LocalDateTime> lastUpload;
     /** 最后一次实时成功时库的时钟（快照的数据时刻）；库连不上时停在这里 */
     private LocalDateTime dataNow;
@@ -232,6 +233,7 @@ final class DbCollector {
             dataNow = r.now();
             dbOffset = Duration.between(localNow(), r.now());
             sensors = r.sensors();
+            stationRows = r.stations();
             statuses.observe(r.sensors());
             statuses.prune(r.now().minus(STATUS_KEEP));
             trackNormal(r.now(), r.sensors());
@@ -893,7 +895,7 @@ final class DbCollector {
         if (events != null && sensors != null) trackRemoved(events, byCode.keySet(), now);
         SnapshotBuilder.Built b = builder.buildWithKeys(new SnapshotBuilder.Input(db, name, ++version, t, now, mines, sensors, lastUpload,
                 Map.copyOf(lastSeen), events, stats, pReal, pAlarm, pReconcile, pStats, prevLive, Map.copyOf(normalSince),
-                detector == null ? Set.of() : detector.confirmedYcbj(d -> !replayed(d)), List.copyOf(removed.values())));
+                detector == null ? Set.of() : detector.confirmedYcbj(d -> !replayed(d)), List.copyOf(removed.values())), stationRows);
         if (b.liveKeys() != null) prevLive = b.liveKeys();
         return b.snapshot();
     }

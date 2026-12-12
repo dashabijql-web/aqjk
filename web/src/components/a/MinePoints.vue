@@ -10,6 +10,7 @@
       </label>
     </div>
     <p v-if="message" class="notice" role="status">{{ message }}</p>
+    <StationStrip v-if="snapshot?.points" :stations="snapshot.stations" :selected="station" :frozen="!!frozen" @select="station = $event" />
     <div v-if="snapshot?.points" class="point-grid">
       <div class="types">
         <button :aria-pressed="!kind" @click="kind = ''"><span>全部类型</span><b>{{ points.length }}</b></button>
@@ -60,6 +61,7 @@ import { unitText } from '../../utils/alarmText'
 import { partState } from '../../composables/useDataHealth'
 import { parseTime } from '../../utils/format'
 import SensorIcon from './SensorIcon.vue'
+import StationStrip from './StationStrip.vue'
 
 const props = defineProps({
   mine: { type: Object, required: true }, data: { type: Object, required: true },
@@ -106,15 +108,19 @@ const message = computed(() => {
 })
 const points = computed(() => snapshot.value?.points || [])
 const groups = computed(() => pointGroups(points.value))
+const station = ref('')
+watch(snapshot, s => {
+  if (!s?.stations?.some(row => row.code === station.value)) station.value = ''
+})
 const kind = ref(props.initialKind)
 const query = ref('')
 const status = ref('')
 const filters = [{ key: '', label: '全部状态' }, { key: 'event', label: '报警与故障' }, { key: 'missing', label: '读数不可用' }, { key: 'cal', label: '标校时段' }]
-const rows = computed(() => pointRows(points.value, kind.value, status.value, query.value))
+const rows = computed(() => pointRows(points.value, kind.value, status.value, query.value, station.value))
 const page = ref(1)
 const size = 10
 const pages = computed(() => Math.max(1, Math.ceil(rows.value.length / size)))
-watch([kind, status, query], () => { page.value = 1 })
+watch([kind, status, query, station], () => { page.value = 1 })
 watch(pages, n => { page.value = Math.min(n, page.value) })
 const visible = computed(() => rows.value.slice((page.value - 1) * size, page.value * size))
 </script>
@@ -136,7 +142,7 @@ h2 { margin: 0; font: 500 25px var(--cn); color: #edf8ff; letter-spacing: 2px; }
 input { font: inherit; color: #daf2ff; background: none; border: 0; height: 38px; padding: 0 8px; width: 250px; }
 input::placeholder { color: #86a5c4; }
 .notice { color: var(--data-light); margin: 8px 0 0; }
-.point-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 216px 1fr; gap: 28px; margin-top: 14px; }
+.point-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 216px 1fr; gap: 28px; margin-top: 8px; }
 .types, .table { overflow-y: auto; scrollbar-color: #285173 transparent; scrollbar-width: thin; }
 .types { background: linear-gradient(155deg, #071b33, #05112166); }
 .types button { width: 100%; height: 55px; padding: 0 14px; gap: 9px; }
@@ -154,7 +160,7 @@ input::placeholder { color: #86a5c4; }
 .th { position: sticky; top: 0; z-index: 1; height: 39px; color: #91b2d1; background: #0b1c33; font-size: 16px; }
 .table { flex: 1; min-height: 0; }
 .frozen { opacity: .68; }
-.point { height: 61px; border-bottom: 1px solid #142841; }
+.point { height: 58px; border-bottom: 1px solid #142841; }
 .point:hover { background: #10243c; }
 .tr > div { min-width: 0; }
 .tr small { display: block; color: #839fbd; font: 14px/1.5 var(--num); letter-spacing: .4px; }

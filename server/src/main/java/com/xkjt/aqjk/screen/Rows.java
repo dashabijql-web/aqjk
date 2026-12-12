@@ -7,6 +7,8 @@ public final class Rows {
 
     private Rows() {}
 
+    public record Station(String mine, String code, String address, LocalDateTime time, String status, String power) {}
+
     /**
      * 实时表 SENSOR_INFO 的一个有效测点（IS_VALID='Y' AND IS_NEW='Y'）。
      *

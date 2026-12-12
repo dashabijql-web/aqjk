@@ -1,5 +1,5 @@
 import { test, expect, vi, afterEach } from 'vitest'
-import { pointGroups, pointRows, pointLimit } from '../src/utils/points'
+import { pointGroups, pointRows, pointLimit, stationLevel } from '../src/utils/points'
 import { fetchPoints, AuthLost } from '../src/api'
 import { mockPoints } from '../src/mock/points'
 
@@ -45,4 +45,13 @@ test('真实接口返回的矿必须匹配；连接失败和会话过期不回�
   await expect(load()).rejects.toThrow('矿井不一致')
   await expect(load()).rejects.toBeInstanceOf(AuthLost)
   await expect(load()).rejects.toThrow('连接失败')
+})
+
+test('通讯与供电均已知且正常才显示正常；一项异常不被另一项未知掩盖', () => {
+  const ok = { communication: '通讯正常', power: '交流供电' }
+  expect(stationLevel(ok)).toBe('good')
+  expect(stationLevel({ ...ok, note: '数据过期' })).toBe('unknown')
+  expect(stationLevel({ ...ok, power: '未知' })).toBe('unknown')
+  expect(stationLevel({ ...ok, power: '直流供电' })).toBe('warn')
+  expect(stationLevel({ communication: '通讯中断', power: '未知' })).toBe('warn')
 })

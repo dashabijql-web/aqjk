@@ -78,6 +78,14 @@ class ScreenLiveTest {
                         DbTime.fmt(s.now()), ms(t0, t1), ms(t1, t2), ms(t2, t3), ms(t3, t4), ms(t4, t5));
                 System.out.printf("实时 %s｜报警 %s｜统计 %s%n", s.realtime(), s.alarms(), s.stats());
                 assertTrue(s.realtime().loaded() && s.alarms().loaded() && s.stats().loaded(), s.name() + " 有一类没载入");
+                for (var m : s.mines().values()) {
+                    assertTrue(m.points().size() == m.sensors());
+                    assertTrue(m.points().stream().filter(MinePoints.Point::online).count() == m.sensorsOnline());
+                    assertTrue(m.stationStatus() != null && m.stationStatus().size() == m.stations());
+                    System.out.printf("DETAIL %s 测点 %d/%d 分站 %d 其中未匹配 %d 过期 %d%n", m.name(), m.sensorsOnline(), m.sensors(),
+                            m.stations(), m.stationStatus().stream().filter(x -> "未匹配".equals(x.note())).count(),
+                            m.stationStatus().stream().filter(x -> "数据过期".equals(x.note())).count());
+                }
                 print(s);
                 checkNewColumns(src, s.now());
                 var sensorsNow = src.realtime(null).sensors();
