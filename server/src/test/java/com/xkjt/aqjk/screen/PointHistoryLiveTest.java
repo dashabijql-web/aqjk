@@ -59,6 +59,30 @@ class PointHistoryLiveTest {
                 var end = rt.now().withSecond(0).withNano(0);
                 // 对照要读两次日表，避开最新几分钟仍会补传的区间。
                 var historyEnd = end.minusMinutes(30);
+                if (Boolean.getBoolean("aqjk.curve.live")) {
+                    var dirOut = Path.of(System.getProperty("aqjk.curve.out")).toRealPath();
+                    if (dirOut.startsWith(Path.of("..").toRealPath())) throw new IllegalArgumentException("曲线样本只存仓库外");
+                    var picked = System.getProperty("aqjk.curve." + key);
+                    if (picked == null) continue;
+                    var one = guard.require(new AqjkUser(1,"test","test",Role.VIEWER,false,Set.of(picked),1,1,
+                            true,true,true,true),picked);
+                    var ref = new java.util.concurrent.atomic.AtomicReference<DbSnapshot>();
+                    var collector = new DbCollector(key,key,mines,src,rules,CollectProperties.defaults(),DetectProperties.defaults(),null,
+                            java.time.Clock.system(DbTime.ZONE),Runnable::run,ref::set);
+                    collector.realtimeCycle();
+                    collector.statsCycle();
+                    var dbSnap = ref.get();
+                    assertThat(dbSnap.stats().loaded() && dbSnap.realtime().loaded() && dbSnap.alarms().loaded()).isTrue();
+                    var screen = new ScreenProjector(() -> List.of(dbSnap), props).project(one);
+                    var m = screen.mines().get(0);
+                    assertThat(m.code()).isEqualTo(picked);
+                    var sample = Map.of("updateTime",screen.updateTime(),"mines",List.of(Map.of("code",picked,
+                            "ch4Trend",m.ch4Trend(),"coTrend",m.coTrend())));
+                    java.nio.file.Files.writeString(dirOut.resolve(key+".json"),tools.jackson.databind.json.JsonMapper.builder().build()
+                            .writeValueAsString(sample),java.nio.file.StandardOpenOption.CREATE_NEW);
+                    System.out.printf("CURVE %s %s%n", key, screen.updateTime());
+                    continue;
+                }
                 if (Boolean.getBoolean("aqjk.brief.live")) {
                     var day = end.toLocalDate().minusDays(1);
                     var store = new BriefStore(local, tools.jackson.databind.json.JsonMapper.builder().build());

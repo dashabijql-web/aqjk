@@ -85,3 +85,18 @@ npm run build      # 产物在 web/dist（入口是登录页，首页和演示�
 后端开启 Oracle 时启动约 1 分钟后，随后每 5 分钟写 `A9 JVM` 和 `A9 SQL` 日志。`startMs` 用于区分进程重启，`uptimeMs` 为进程运行时长。SQL 按库及业务名汇总单条执行、读取和映射耗时（微秒），包含失败查询，另计错误次数，不含连接池等待。原有慢查询日志仍覆盖整个只读事务。日志无 SQL 本文和查询参数。持续验收要覆盖完整 24 小时，区分本地联库和线上环境。
 
 整套页面观测用 `node tools/home-soak.mjs /tmp/aqjk-drill.jsonl 86400 chrome drill`。在单矿、测点、历史、首页、报警明细、统计、高频曲线和返回统计之间循环，每分钟操作一次，按 `screen` 比较同一页面分时低点。小于三分钟的试跑会加速切页，`unchanged` 包含正常的刷新间隔，不作长测验收。
+
+## A7 C 档曲线抽查
+
+`tools/CurveCheck.java` 复用 `Reconcile.java` 的只读连接和分类，另查统计月表，按测点和标注起点去重，排除与断线、标校重叠的时段。核对 23 个完整小时。当前小时还有实时与报警补值，只查是否低于统计下界。最新一小时若有新统计到达，或未结束的断线刚恢复，需回看原始记录辨明差异。快照与库查询时间应尽量接近。
+
+在已配置只读连接的开发机可按下列方式取样。样本保存在仓库外，仅含数据时刻、所选矿编码和两条曲线。每库用一个归属该库的配置矿编码，不传该库参数就跳过对应样本。也可传入已经授权取得的首页 JSON，只保留 1 至 3 座待查矿，保留原 `updateTime`。使用与 A7 相同的 JDK 17 和 ojdbc8，设 `OJDBC` 为 jar 路径。
+
+```sh
+umask 077
+out=$(mktemp -d)
+(cd server && mvn -q -B test -Dtest=PointHistoryLiveTest -Daqjk.history.live=true -Daqjk.curve.live=true \
+  -Daqjk.curve.out="$out" -Daqjk.curve.xj=652923021507 -Daqjk.curve.sg=620823009201 -Daqjk.curve.tg=141026014453)
+javac -encoding UTF-8 -d "$out" tools/Reconcile.java tools/CurveCheck.java
+java -cp "$out:$OJDBC" CurveCheck "$out"/*.json
+```
