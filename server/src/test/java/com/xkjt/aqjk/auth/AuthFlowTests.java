@@ -254,6 +254,7 @@ class AuthFlowTests extends AuthTestBase {
     void 个人账号同时最多2处_第3处挤掉最早的() throws Exception {
         MockHttpSession s1 = session(login("zhang"));
         MockHttpSession s2 = session(login("zhang"));
+        mvc.perform(get("/api/auth/state").session(s1)).andExpect(status().isOk());
         MockHttpSession s3 = session(login("zhang"));
         mvc.perform(get("/api/auth/state").session(s1)).andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("KICKED_OUT"));

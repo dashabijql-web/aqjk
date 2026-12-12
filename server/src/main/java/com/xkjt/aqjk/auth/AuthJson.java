@@ -182,7 +182,7 @@ public class AuthJson {
         HttpServletResponse res = e.getResponse();
         Object p = e.getSessionInformation().getPrincipal();
         String user = p instanceof AqjkUser u ? u.username() : String.valueOf(p);
-        audit.web("KICKED_OUT", Level.INFO, user, req.getRemoteAddr(), req.getRequestURI(), "同一账号在别处登录，超过同时登录处数，挤掉最早的");
+        audit.web("KICKED_OUT", Level.INFO, user, req.getRemoteAddr(), req.getRequestURI(), "同一账号在别处登录，已达到同时登录处数上限");
         switch (replyFor(req)) {
             case NAVIGATE -> {
                 csrfRepo.saveToken(csrfRepo.generateToken(req), req, res);

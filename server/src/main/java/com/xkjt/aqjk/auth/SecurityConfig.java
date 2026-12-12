@@ -12,7 +12,6 @@ import org.springframework.security.config.annotation.method.configuration.Enabl
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.core.session.SessionRegistry;
-import org.springframework.security.core.session.SessionRegistryImpl;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.rememberme.RememberMeAuthenticationFilter;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
@@ -81,7 +80,7 @@ public class SecurityConfig {
 
     /** 同时登录几处：会话登记表；会话销毁时要靠 HttpSessionEventPublisher 通知它。 */
     @Bean
-    SessionRegistry sessionRegistry() { return new SessionRegistryImpl(); }
+    LoginPlaces sessionRegistry() { return new LoginPlaces(System::currentTimeMillis); }
 
     @Bean
     HttpSessionEventPublisher httpSessionEventPublisher() { return new HttpSessionEventPublisher(); }
@@ -129,8 +128,8 @@ public class SecurityConfig {
             .sessionManagement(s -> s
                 .sessionFixation(f -> f.changeSessionId())
                 .sessionConcurrency(c -> c
-                    .maximumSessions(auth -> auth.getPrincipal() instanceof AqjkUser u ? u.maxSessions() : 1)
-                    .maxSessionsPreventsLogin(false)
+                    // 继续使用框架的会话登记与过期处理。实际名额由 LoginPlaces 在登记时原子检查。
+                    .maximumSessions(-1)
                     .sessionRegistry(registry)
                     .expiredSessionStrategy(json::kicked)))
             .exceptionHandling(e -> e
