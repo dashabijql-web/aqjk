@@ -216,7 +216,7 @@ function blit(ctx, layer, clip) {
  * @param small   南海诸岛小框用：厚度、发光都缩小，不画境外地形和聚光
  * @param flat    3D 版顶面贴图用：只画顶面（不画境外地形、不画厚度），其余和 2D 一样
  */
-export function drawBase(canvas, { geo, relief, proj, W, H, dpr, small = false, flat = false }) {
+export function drawBase(canvas, { geo, relief, proj, W, H, dpr, small = false, flat = false, atlas = false }) {
   canvas.width = Math.round(W * dpr)
   canvas.height = Math.round(H * dpr)
   const ctx = canvas.getContext('2d')
@@ -239,12 +239,12 @@ export function drawBase(canvas, { geo, relief, proj, W, H, dpr, small = false, 
   const field = relief ? reliefField(relief, (pt) => proj(pt).map((v) => v * dpr), Wd, Hd) : null
 
   // 0. 境外：只垫一层很淡的地形明暗，让地图"落在地面上"；不画国界以外的任何线
-  if (field && !small && !flat) {
+  if (field && !small && !flat && !atlas) {
     blit(ctx, reliefLayer(field, Wd, Hd, { light: [90, 150, 210], shadow: [0, 0, 0], lightA: 0.1, shadowA: 0.16, gamma: 0.9 }))
   }
 
   // 1. 厚度：整块往下错开叠 10 层，最底下一圈青色亮边 + 外发光
-  const D = flat ? 0 : Math.max(2, Math.round(10 * k))
+  const D = flat ? 0 : Math.max(2, Math.round((atlas ? 14 : 10) * k))
   if (D) {
     ctx.save()
     ctx.translate(0, D + 1.4 * k)
@@ -259,15 +259,15 @@ export function drawBase(canvas, { geo, relief, proj, W, H, dpr, small = false, 
     const t = 1 - i / D // 0 = 最底层，1 = 贴着顶面
     ctx.save()
     ctx.translate(0, i)
-    ctx.fillStyle = `rgb(${Math.round(4 + 12 * t)}, ${Math.round(22 + 48 * t)}, ${Math.round(50 + 70 * t)})`
+    ctx.fillStyle = atlas ? `hsl(214, 86%, ${14 + 22 * t + (i === 4 ? 13 : 0)}%)` : `rgb(${Math.round(4 + 12 * t)}, ${Math.round(22 + 48 * t)}, ${Math.round(50 + 70 * t)})`
     ctx.fill(all)
     ctx.restore()
   }
 
   // 2. 顶面：有矿的省份亮一档
-  ctx.fillStyle = vgrad(ctx, top, bottom, [[0, '#0c2e5e'], [1, '#081f45']])
+  ctx.fillStyle = vgrad(ctx, top, bottom, atlas ? [[0, '#124783'], [0.5, '#123970'], [1, '#0a2550']] : [[0, '#0c2e5e'], [1, '#081f45']])
   ctx.fill(all)
-  ctx.fillStyle = vgrad(ctx, top, bottom, [[0, '#17518f'], [1, '#0e3a72']])
+  ctx.fillStyle = vgrad(ctx, top, bottom, atlas ? [[0, '#208cca'], [0.52, '#125997'], [1, '#103270']] : [[0, '#17518f'], [1, '#0e3a72']])
   ctx.fill(mine)
 
   // 3. 地形明暗：全国一层，有矿的省份再提亮一层
@@ -277,9 +277,9 @@ export function drawBase(canvas, { geo, relief, proj, W, H, dpr, small = false, 
   }
 
   // 4. 聚光：没矿的省份压暗；有矿的一条带（新疆 → 徐州）上方一团光，用"滤色"叠加，只提亮不盖色
-  ctx.fillStyle = `rgba(2, 8, 22, ${small ? 0.3 : 0.62})` // 南海小框里全是没矿的省份，压得轻一点，免得看不清
+  ctx.fillStyle = `rgba(2, 8, 22, ${small ? 0.3 : atlas ? 0.15 : 0.62})` // 南海小框里全是没矿的省份，压得轻一点，免得看不清
   ctx.fill(others)
-  if (!small) {
+  if (!small && !atlas) {
     ctx.save()
     ctx.clip(mine)
     ctx.globalCompositeOperation = 'screen'
@@ -292,9 +292,21 @@ export function drawBase(canvas, { geo, relief, proj, W, H, dpr, small = false, 
     ctx.restore()
   }
 
+  if (atlas) {
+    // 沿海岸和边境的内侧打出一圈冰蓝色的立体亮边，只绘制一次。
+    ctx.save()
+    ctx.clip(all)
+    ctx.strokeStyle = 'rgba(71, 185, 255, .26)'
+    ctx.shadowColor = '#40c3ff'
+    ctx.shadowBlur = 13 * dpr
+    ctx.lineWidth = 6
+    ctx.stroke(outline)
+    ctx.restore()
+  }
+
   // 5. 省界：细线；有矿的省份亮一些
   ctx.lineWidth = 0.7
-  ctx.strokeStyle = 'rgba(110, 185, 245, 0.3)'
+  ctx.strokeStyle = atlas ? '#58a3dd' : 'rgba(110, 185, 245, 0.3)'
   for (const p of prov) if (!p.mine) ctx.stroke(p.path)
   ctx.lineWidth = 0.8
   ctx.strokeStyle = 'rgba(140, 220, 255, 0.45)'

@@ -8,7 +8,7 @@
     <svg class="leaders" :viewBox="`0 0 ${w} ${h}`" :width="w" :height="h">
       <line v-for="l in leaders" :key="l.key" :class="{ off: off.has(l.key) }" :x1="l.x1" :y1="l.y1" :x2="l.x2" :y2="l.y2" :stroke="l.stroke" stroke-width="1" />
     </svg>
-    <div v-for="t in tags" :key="t.key + (fx && fx.code === t.key ? '/' + fx.key : '')" class="tag" :class="{ off: off.has(t.key), bump: fx && fx.code === t.key }" :data-k="t.key" :style="{ left: t.x + 'px', top: t.y + 'px' }">
+    <div v-for="t in tags" :key="t.key + (fx && fx.code === t.key ? '/' + fx.key : '')" class="tag" :class="{ tracked: atlas && t.code && t.code === focus, off: off.has(t.key), bump: fx && fx.code === t.key }" :data-k="t.key" :style="{ left: t.x + 'px', top: t.y + 'px' }">
       <div class="box" :class="[t.cls, { plain: t.plain }]" :style="t.style"
         @click="t.code && $emit('select', t.code)" @mouseenter="t.code && (tagHover = t.code)" @mouseleave="tagHover = null">
         <span class="nm">{{ t.name }}</span>
@@ -16,7 +16,7 @@
       </div>
     </div>
     <!-- 悬停提示（⑤f）：悬停矿点或标牌 150ms 后弹出 -->
-    <MapTip :mine="tipMine" :alarms="alarms" :at="tipCode && anchors ? anchors[tipCode] : null" :instant="!!pinCode && tipCode === pinCode" :left="tipDir === 'left'" :gap="20 + pad + (tipDir === 'bottom' ? 26 : 0)"
+    <MapTip :mine="tipMine" :alarms="alarms" :at="tipCode && anchors ? anchors[tipCode] : null" :instant="!!pinCode && tipCode === pinCode" :left="tipDir === 'left'" :gap="tipGap"
       @enter="tipHover = true" @leave="tipHover = false" @pick="pick" />
   </div>
 </template>
@@ -28,6 +28,8 @@ import MapTip from './MapTip.vue'
 import { liveOf, isFaultLevel } from '../../utils/alarmText'
 
 const props = defineProps({
+  atlas: Boolean,
+  focus: String,
   mines: { type: Array, required: true },
   anchors: { type: Object, default: null }, // 编码 → [x, y]，地图上点位的像素坐标；'hq' 是调度中心
   w: { type: Number, default: 1920 },
@@ -108,6 +110,18 @@ const derived = computed(() => {
   for (const a of liveOf(props.alarms, props.mines)) if (!isFaultLevel(a)) all[a.mineCode] = (all[a.mineCode] ?? true) && !!a.unreported
   return all
 })
+// 平面演示版的引线排布，以各矿实际投影点为锚点。陕甘和徐州的近邻标签分向两侧展开。
+const offsets = {
+  '652201028630': [22, -14], '652923021494': [3, -29], '652923021507': [1, 21],
+  '654226009814': [-15, -14], '654226019550': [24, -14], '610301006605': [32, 41],
+  '620823009201': [-24, 21], '620823009202': [-45, -36], '620823009203': [116, -12],
+  '110201801000': [39, -25], '141026014453': [13, -27], hq: [31, 34],
+}
+const tipGap = computed(() => {
+  const gap = 20 + props.pad
+  if (tipDir.value !== 'bottom') return gap
+  return gap + 26 + (props.atlas ? (offsets[tipCode.value]?.[1] ?? 0) + 8 : 0)
+})
 const tags = computed(() => {
   if (!props.anchors) return []
   const byCode = Object.fromEntries(props.mines.map((m) => [m.code, m]))
@@ -132,7 +146,7 @@ const tags = computed(() => {
   const a = props.anchors.hq
   if (a) out.push({ key: 'hq', code: null, x: a[0], y: a[1], name: HQ.name, dir: 'right', callout: HQ.callout, r: 7, plain: false, cls: 'hq', tone: TONE.hq, badge: null, count: null })
   return out.map((t) => {
-    const L = layout(t.dir, t.r, t.callout)
+    const L = layout(t.dir, t.r, props.atlas ? offsets[t.key] : t.callout)
     const style = { left: L.bx + 'px', top: L.by + 'px', transform: L.tf }
     if (t.tone) Object.assign(style, { '--rgb': t.tone.rgb, '--light': t.tone.light, '--dark': t.tone.dark })
     return { ...t, L, style }

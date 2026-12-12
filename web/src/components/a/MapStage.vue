@@ -6,7 +6,7 @@
     <div ref="el" class="chart" />
     <!-- decor（登录页当背景用）：不要标牌、图例，只留地图、飞线、光圈；南海诸岛小框一定要有（版图完整，第八轮评审），位置由登录页自己挪 -->
     <template v-if="!decor">
-      <MapTags :mines="mines" :alarms="alarms" :anchors="anchors" :point-hover="pointHover" :fx="fx" waves :ratio="GROUND[1] / GROUND[0]" :suppress-tip="suppressTip"
+      <MapTags :atlas="atlas" :focus="focus" :mines="mines" :alarms="alarms" :anchors="anchors" :point-hover="pointHover" :fx="fx" waves :ratio="GROUND[1] / GROUND[0]" :suppress-tip="suppressTip"
         @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" @open-alarms="(e) => emit('open-alarms', e)" />
       <MapLegend :data-bad="mines.some((m) => m.dq && m.dq.state !== 'loading')" />
     </template>
@@ -35,6 +35,8 @@ const props = defineProps({
   fx: { type: Object, default: null }, // 报警时刻（④）：{ key, code }
   cam: { type: Object, default: null }, // 3D 版报警推近用；2D 不动地图，用不到
   go: Boolean, // 3D 版入场用（开场推近从这一刻算起）；2D 的入场是 LayoutA 里的 CSS 动画，用不到
+  atlas: Boolean,
+  routes: { type: Boolean, default: true },
   decor: Boolean, // 登录页当背景用（2026-12-09）：只画地图、飞线、光圈，不要标牌、图例，也不接悬停
   suppressTip: Boolean, // 钉住了报警浮框：地图悬停框不弹（第九轮评审）
   center: { type: Array, default: null }, // 地图中心（ECharts layoutCenter），默认 ['50%', '55%']；登录页左移给登录框让位（第八轮评审）
@@ -54,9 +56,9 @@ const scale = inject('screenScale', { value: 1 })
 const MAIN = {
   map: 'china-main',
   boundingCoords: [[73.4, 53.7], [135.2, 17.9]],
-  layoutCenter: props.center || ['50%', '55%'],
-  layoutSize: 1360,
-  aspectScale: ASPECT,
+  layoutCenter: props.center || (props.atlas ? [947, 554] : ['50%', '55%']),
+  layoutSize: props.atlas ? 1000 : 1360,
+  aspectScale: props.atlas ? 0.91 : ASPECT,
   roam: false,
 }
 
@@ -78,10 +80,10 @@ const rgba = (hex, a) => {
   return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${a})`
 }
 // 贴地的椭圆：和地图厚度一样是"略微俯视"的感觉
-const GROUND = [30, 12]
+const GROUND = props.atlas ? [26, 14] : [30, 12]
 // 低功耗模式（?lite=1）：光圈都不扩散、飞线上的光点不走——ECharts 只要有一样在动，就每帧（笔记本 120Hz）重画整层；
 // 都停了它就歇着，地图上只剩边界流光（约 15 帧）在动。报警、故障照样按颜色看得出来
-const RIPPLE = LITE ? 'scatter' : 'effectScatter'
+const RIPPLE = LITE || (props.atlas && STILL) ? 'scatter' : 'effectScatter'
 
 // 报警时刻（④）：2D 地图不缩放、不平移（四层叠在一起，缩放会把底图拉糊，也容易看晕），只动光影（第三轮评审第一部分第 2 条）：
 // 该矿雷达波（MapTags 里画）、套红色双环；该矿飞线变粗变亮、光点跑快，其余飞线压暗；8 秒后和横幅一起恢复（第四轮评审：原来 6 秒，
@@ -107,6 +109,11 @@ function buildOption() {
     const red = p.m.status === 'alarm'
     if (spotPt && p === spotPt) return { lineStyle: { color: STATUS.alarm.color, width: 2.2, opacity: 0.95 }, effect: { color: '#ffd0d6', period: 2.4, symbolSize: 5 } }
     if (spotPt) return { lineStyle: { color: red ? STATUS.alarm.color : STATUS.normal.color, opacity: 0.15 }, effect: { color: rgba(ICE, 0.25) } }
+    if (props.atlas) {
+      const selected = p === focusPt
+      const c = red ? '#ff5269' : p.m.status === 'fault' ? '#ffad50' : '#61ecff'
+      return { lineStyle: { color: c, opacity: red || selected ? 0.95 : 0.55, width: red || selected ? 2 : 1.25 }, effect: { color: red ? '#ff8b95' : '#d9ffff' } }
+    }
     return { lineStyle: { color: red ? STATUS.alarm.color : STATUS.normal.color, opacity: red ? 0.65 : 0.4 }, effect: { color: red ? '#ffb3bd' : ICE } }
   }
 
@@ -123,7 +130,7 @@ function buildOption() {
         silent: true,
         effect: { show: false },
         lineStyle: { width: 1.1, curveness: 0.2, type: [4, 4], color: DATA.color, opacity: 0.45 },
-        data: points.filter((p) => p.m.status !== 'offline' && (unknown(p.m) || frozen(p.m))).map((p) => ({ coords: [[p.cfg.lon, p.cfg.lat], [HQ.lon, HQ.lat]] })),
+        data: !props.routes ? [] : points.filter((p) => p.m.status !== 'offline' && (unknown(p.m) || frozen(p.m))).map((p) => ({ coords: [[p.cfg.lon, p.cfg.lat], [HQ.lon, HQ.lat]] })),
       },
       // 飞线：各矿 → 集团调度中心（离线的矿、数据有问题的矿不画）；有报警的那条变红
       {
@@ -132,9 +139,9 @@ function buildOption() {
         coordinateSystem: 'geo',
         zlevel: 2,
         silent: true,
-        effect: { show: !LITE, period: 5, trailLength: 0.35, symbol: 'circle', symbolSize: 4 },
+        effect: { show: props.routes && !LITE && !(props.atlas && STILL), period: props.atlas ? 7 : 5, trailLength: props.atlas ? 0.13 : 0.35, symbol: 'circle', symbolSize: 4 },
         lineStyle: { width: 1.2, curveness: 0.2 },
-        data: points
+        data: !props.routes ? [] : points
           .filter((p) => p.m.status !== 'offline' && !unknown(p.m) && !frozen(p.m))
           .map((p) => ({ coords: [[p.cfg.lon, p.cfg.lat], [HQ.lon, HQ.lat]], ...flowLine(p) })),
       },
@@ -156,7 +163,7 @@ function buildOption() {
             return {
               value: [p.cfg.lon, p.cfg.lat],
               itemStyle: { color: rgba(c, unknown(p.m) ? 0 : 0.16 * k), borderColor: rgba(c, 0.8 * k), borderWidth: 1, borderType: unknown(p.m) ? 'dashed' : 'solid' },
-              rippleEffect: { brushType: 'stroke', scale: off ? 1 : 2.2, period: 4, number: 1, color: rgba(c, 0.7 * k) },
+              rippleEffect: { brushType: 'stroke', scale: off || props.atlas ? 1 : 2.2, period: 4, number: 1, color: rgba(c, 0.7 * k) },
             }
           }),
           {
@@ -175,7 +182,7 @@ function buildOption() {
         zlevel: 3,
         silent: true,
         symbol: 'rect',
-        data: points.filter((p) => !unknown(p.m)).map((p) => {
+        data: props.atlas ? [] : points.filter((p) => !unknown(p.m)).map((p) => {
           const h = 16 + ((p.m.sensors || 0) / maxSensors) * 32
           const c = color(p.m.status)
           const k = dim(p.m)
@@ -279,11 +286,11 @@ onMounted(async () => {
   const H = el.value.clientHeight
   const geo = prepareGeo(mainGeo(full), MINE_PROVINCES)
   const relief = await loadRelief().catch(() => null) // 晕渲图没加载到也照样画，只是没有地形
-  drawBase(baseEl.value, { geo, relief, proj, W, H, dpr })
+  drawBase(baseEl.value, { geo, relief, proj, W, H, dpr, atlas: props.atlas })
   stopFlow = startBorderFlow(flowEl.value, { lines: geo.mineOutline, proj, W, H, dpr, still: STILL, fps: LITE ? 15 : 30 })
   emit('ready')
 })
-watch(() => [props.mines, props.focus, spot.value], () => chart && chart.setOption(buildOption()), { deep: true })
+watch(() => [props.mines, props.focus, props.routes, spot.value], () => chart && chart.setOption(buildOption()), { deep: true })
 onBeforeUnmount(() => { chart && chart.dispose(); stopFlow && stopFlow(); clearTimeout(spotTimer) })
 </script>
 

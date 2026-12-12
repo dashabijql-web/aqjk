@@ -1,0 +1,168 @@
+/* 2D 演示版。代码与正式版共用告警、数据状态和交互，只在 .atlas 内更换版式。 */
+.layout-a.atlas {
+  --ice: #64eaff;
+  --quiet: #9ab9d6;
+  --line: #4277a95e;
+  --panel: linear-gradient(115deg, #0b223dee, #071729ed 80%);
+  background: radial-gradient(ellipse 44% 55% at 50% 51%, #0a4279, #061d3a 58%, transparent 88%), linear-gradient(#091c38, #030d1d 57%, #05142a);
+}
+.atlas .curtain { display: none; }
+.atlas .top { height: 62px; padding: 0 26px; }
+.atlas .top .title { top: 11px; }
+.atlas .top h1 { font-size: 37px; letter-spacing: 6px; line-height: 50px; background-image: linear-gradient(white 30%, #b2e8ff); filter: drop-shadow(0 3px 1px #07366f) drop-shadow(0 0 10px #409eff50); }
+.atlas .top .axis { top: 75px; width: 710px; box-shadow: 0 1px 12px #239bff; }
+.atlas .top .beam { width: 764px; }
+.atlas .top .side { color: #accee8; gap: 16px; font-size: 15px; }
+.atlas .top .demo { border: 1px solid #457aa8; background: #15365b99; color: #badaff; border-radius: 3px; letter-spacing: 1px; padding: 4px 11px; }
+.atlas .top .time { color: #e0f5ff; font-size: 30px; }
+.atlas .top .btn { display: flex; align-items: center; gap: 6px; margin: 0; padding: 5px 10px; border: 1px solid #416585; border-radius: 4px; font-size: 14px; }
+.atlas .top .btn::before { content: none; }
+.atlas .top .btn svg { width: 18px; }
+.atlas .top .btn.on { color: var(--ice); border-color: #367c9e; background: #0c324e; }
+.atlas .top .hint { font-size: 13px; color: #c4d8ed; animation: none; }
+.atlas .top .upd b { font-size: 18px; }
+.layout-a.atlas .link-down { left: 136px; top: 14px; transform: none; z-index: 5; font-size: 14px; }
+.atlas:has(.link-down) .top .dqbox { visibility: hidden; }
+
+/* 顶部刻度，状态色交给原有的 .hot / .data / .off 逻辑 */
+.layout-a.atlas .kpi { top: 94px; width: 1012px; gap: 0; }
+.atlas .kpi .k { width: 25%; justify-content: center; gap: 12px; }
+.atlas .kpi .k + .k::before { content: ''; position: absolute; left: 0; top: 0; height: 98px; width: 1px; background: linear-gradient(transparent, #518cc4, transparent); }
+.atlas .kpi .ico { width: 49px; height: 49px; margin: 0; stroke-width: 1.2; filter: none; }
+.atlas .kpi .ring { stroke-width: 1.6; stroke-dasharray: 1 2.2; }
+.atlas .kpi .body { min-width: 124px; }
+.atlas .kpi .label { color: #b6d5ef; font-size: 17px; letter-spacing: 2px; }
+.atlas .kpi .v { font-size: 52px; line-height: 54px; margin: 0; }
+.atlas .kpi .v small { font-size: 17px; margin-left: 7px; }
+.atlas .kpi .sub { margin: 3px 0 0 -61px; line-height: 20px; text-align: center; font-size: 14px; color: var(--quiet); }
+.atlas .kpi .k.hot { background: radial-gradient(ellipse 49% 68% at 50% 48%, #ff406626, transparent); }
+.atlas .kpi .k.hot .v { font-size: 56px; color: #ff566d; }
+.atlas .kpi .k.hot .label { color: #ffc1c9; }
+.atlas .kpi .k.hot .ico { filter: drop-shadow(0 0 6px #ff355965); }
+.atlas .kpi .k.hot .ring { stroke: #ff607f; }
+.atlas .kpi .k.link:hover { background-color: #c1e9ff09; }
+.atlas .kpi .k.off .label { color: #ffd49c; }
+.atlas .am .banner, .atlas .am .notice { top: 212px; max-width: 1008px; }
+.atlas:has(.am .banner, .am .notice) .map-tools { visibility: hidden; }
+.atlas .apop.src-patrol { margin-left: 12px; }
+.atlas .apop.src-kpi, .atlas .apop.src-feed { margin: 19px 0 0 -20px; }
+
+/* 地图标记和图例 */
+.atlas .map .scs { top: 714px; left: 1358px; background: #061b30d9; border-color: #5181aa; }
+.atlas .map .legend { bottom: 199px; left: 463px; transform: none; color: #bed5ec; font-size: 15px; gap: 21px; }
+.atlas .map .legend i { width: 10px; height: 10px; }
+.atlas .map .box { border-radius: 4px; height: 31px; transition: background-color .18s, box-shadow .18s; }
+.atlas .map .box.plain { padding: 0 9px; background: #04172bd9; border: 1px solid #4a91c6; box-shadow: 0 3px 7px #001c3999; }
+.atlas .map .box .nm { color: #f2faff; font-size: 16px; font-weight: 600; letter-spacing: .6px; }
+.atlas .map .box .bd { font-size: 14px; }
+.atlas .map .box .bd b { font-size: 17px; }
+.atlas .map .box.hq { border-width: 1px; padding: 0 10px; background: #d9f6ff; box-shadow: 0 0 14px #449aff80; }
+.atlas .map .box.hq .nm { color: #032956; }
+.atlas .map .box.alarm { background: #8e1633f7; border-color: #ff6781; box-shadow: 0 0 21px #e918486e; }
+.atlas .map .box.fault { background: #563012f7; border-color: #ffb154; }
+.atlas .map .tracked .box.plain, .atlas .map .box.plain:hover { border-color: #87fcff; background: #005578; box-shadow: 0 0 15px #00cafc57; }
+.atlas .map .tracked .box::after { content: ''; position: absolute; bottom: -4px; height: 2px; width: 65%; left: 17.5%; background: white; box-shadow: 0 0 6px #8ceeff; }
+.atlas .map .leaders line { stroke-width: 1.5; }
+.atlas .tip-layer .tip { border-radius: 5px; background: #06192df7; }
+
+/* 两翼共享边距和标题。左 402px，右 430px，地图独占中间区域。 */
+.layout-a.atlas .wing { top: 90px; bottom: 22px; gap: 16px; }
+.layout-a.atlas .wing.left { left: 22px; width: 402px; }
+.layout-a.atlas .wing.right { right: 22px; width: 430px; }
+.layout-a.atlas .wing > section, .layout-a.atlas .wing .patrol, .layout-a.atlas .sband {
+  border: 1px solid var(--line); border-radius: 7px;
+  background: linear-gradient(180deg, #17427545, transparent 64px), var(--panel);
+  box-shadow: inset 0 1px #7edaff24, 0 8px 22px #000d242b;
+  padding: 0 18px;
+}
+.layout-a.atlas .wing > section { position: relative; }
+.layout-a.atlas .wing .wt, .atlas .sband .hd, .atlas .patrol-label {
+  display: flex; align-items: center; gap: 11px; height: 49px; margin: 0 0 12px; padding: 0;
+  border-bottom: 1px solid #4785b348;
+}
+.layout-a.atlas .wing .wt::before, .layout-a.atlas .wing .wt::after { content: none; }
+.layout-a.atlas .wing .wt .t, .atlas .sband .hd .t, .atlas .patrol-label { color: #e2f5ff; font: 20px var(--title); letter-spacing: 2px; }
+.layout-a.atlas .wing .wt .s:not(.data), .atlas .sband .hd .s:not(.dqn) { color: var(--quiet); font-size: 14px; }
+.atlas .wt .mark, .atlas .sband .mark { transform: skewX(-24deg); margin: 0 9px 0 4px; width: 5px; height: 17px; background: #70edff; box-shadow: 7px 0 #2195ff, 0 0 11px #10b9fc66; }
+.layout-a.atlas .wing.left section:first-child { height: 288px; }
+.layout-a.atlas .wing.left section:nth-child(2) { height: 275px; }
+.atlas .rows .head, .atlas .rows .row { grid-template-columns: 80px 41px 89px 85px 69px; align-items: center; text-align: center; }
+.atlas .rows .head { color: var(--quiet); font-size: 14px; padding: 0; }
+.atlas .rows .head span:first-child { text-align: left; }
+.atlas .rows .head span:last-child { text-align: right; }
+.atlas .rows .row { height: 51px; }
+.atlas .rows .name { font-size: 16px; }
+.atlas .rows .row:last-child { border: 0; }
+.atlas .rows .row .num { font-size: 22px; }
+.atlas .rows .row .now { justify-content: center; }
+.atlas .rows .now .num { width: auto; }
+.atlas .rows .now .f.none { display: none; }
+.atlas .rows .row .num:last-child { position: relative; text-align: right; }
+.atlas .rows .ratio { position: absolute; left: 3px; bottom: 0; width: 65px; height: 3px; background: linear-gradient(90deg, #198bf4, #62e4ff) left / var(--share) 100% no-repeat #28507577; }
+.atlas .rows .num.zero { color: #7898b8; }
+.atlas .rows .row .num:last-child { padding-bottom: 4px; }
+
+/* 巡视 */
+.layout-a.atlas .wing .patrol { height: 373px; }
+.atlas .patrol::before { display: none; }
+.atlas .patrol-label svg { width: 21px; color: var(--ice); }
+.atlas .patrol-label .num { margin-left: auto; font: 500 18px var(--num); letter-spacing: 1px; color: var(--quiet); }
+.atlas .patrol .hd { align-items: center; }
+.atlas .patrol .hd .name { white-space: nowrap; font-size: 23px; letter-spacing: 1px; }
+.atlas .patrol .st { white-space: nowrap; }
+.atlas .patrol .grid { gap: 7px 24px; margin-top: 8px; }
+.atlas .patrol .k, .atlas .patrol .ft, .atlas .patrol .full { color: var(--quiet); font-size: 14px; }
+.atlas .patrol .v { font-size: 26px; line-height: 30px; }
+.atlas .patrol .w { color: #82a4c6; }
+.atlas .patrol .sum { border-radius: 3px; font-size: 14px; }
+.atlas .patrol .spark .chart { height: 38px; }
+.atlas .patrol .bar { margin-top: 5px; }
+.atlas .patrol .ft { margin-top: 2px; }
+
+.atlas .patrol .spark { margin-top: 7px; }
+.atlas .patrol .hd .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.atlas .patrol .hd .st { flex: none; }
+.atlas .patrol .hd .full { margin-right: 10px; }
+
+/* 实时事件 + 固定名册 */
+.layout-a.atlas .wing.right > section:first-child { height: 423px; }
+.atlas .live-btn { font-size: 14px; }
+.atlas .view-all { color: #77dfff; margin-left: 12px; }
+.layout-a.atlas .wing.right > section:last-child { flex: 1; }
+.layout-a.atlas .wing.right > section:last-child .wt { margin-bottom: 8px; }
+.atlas .patrol-btn { color: #86dcff; }
+.atlas .roster .head, .atlas .roster .row { padding: 0 6px; grid-template-columns: 97px 58px 61px 69px 1fr; }
+.atlas .roster .head { font-size: 14px; height: 22px; color: var(--quiet); }
+.atlas .roster .group { margin-top: 4px; font-size: 13px; height: 19px; padding: 0 6px; color: #8bb6d8; display: flex; align-items: center; gap: 11px; }
+.atlas .roster .group::after { content: ''; background: #2959837a; height: 1px; flex: 1; }
+.atlas .roster .row { height: 31px; border: 0; border-radius: 3px; }
+.atlas .roster .row.focus { background: linear-gradient(90deg, #17629091, #0b44784f); }
+.atlas .roster .row.focus::before { top: 0; bottom: 0; }
+.atlas .roster .name { font-size: 16px; gap: 9px; white-space: nowrap; }
+.atlas .roster .dot { box-shadow: none; }
+.atlas .roster .row.normal .dot { background: #4cdcec; }
+.atlas .roster .st, .atlas .roster .num.zero { color: #85a3c2; }
+.atlas .roster .alarm .st { color: #ff6b7f; }
+.atlas .roster .fault .st { color: #ffa24a; }
+.atlas .roster .unknown .st { color: var(--data-light); }
+.atlas .roster .offline .st { color: #889cb2; }
+
+/* 七类传感器：区域细目由每格原有悬浮层展示。 */
+.layout-a.atlas .sband { left: 443px; bottom: 22px; width: 1006px; height: 157px; backdrop-filter: none; }
+.atlas .sband .hd { height: 45px; margin-bottom: 9px; }
+.atlas .sband .cell { padding: 0 14px 4px; min-width: 0; }
+.atlas .sband .cell:first-child { padding-left: 2px; }
+.atlas .sband .cell:last-child { padding-right: 2px; }
+.atlas .sband .lb { display: flex; align-items: center; gap: 7px; font-size: 15px; color: #bddcf6; letter-spacing: 0; }
+.atlas .sband .lb svg { width: 27px; flex: none; color: var(--ice); }
+.atlas .sband .v { height: 43px; gap: 4px; }
+.layout-a.atlas .sband .cell .v b { font-size: 33px; color: #edfbff; }
+.atlas .sband .v i { font-size: 19px; color: var(--quiet); }
+.atlas .sband .meter { background: #284563; height: 4px; border-radius: 2px; overflow: hidden; }
+.atlas .sband .warn .meter { background: #ed9a4f; }
+.atlas .sband .meter i { display: block; height: 100%; background: linear-gradient(90deg, #1878ff, #54ebff); transition: width .45s ease; }
+.atlas .sband .meter.partial i { background: var(--data); }
+.atlas .sband .pop { bottom: calc(100% + 15px); border-radius: 5px; background: #071c32f7; }
+.atlas .map .tag[data-k=hq]::before,
+.atlas .map .tracked::before { content: ''; position: absolute; width: 56px; height: 56px; left: -28px; top: -28px; border-radius: 50%; background: repeating-conic-gradient(#e6feff 0 3deg, transparent 3deg 90deg); mask-image: radial-gradient(transparent 49%, #000 50%); }
+.atlas .map .tag[data-k=hq]::after { content: ''; position: absolute; width: 44px; height: 44px; left: -23px; top: -23px; border-radius: 50%; border: 1px solid #a5e5ff99; box-shadow: 0 0 16px #52c6ff66, inset 0 0 12px #83d6ff91; }

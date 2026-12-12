@@ -6,14 +6,15 @@
     <div class="hd">
       <i class="mark" />
       <span class="t">重点传感器在线</span>
-      <span class="s" :title="RULE">重点 7 类 · 在线 / 总数 · 悬停看各矿</span>
+      <span class="s" :class="{ dqn: atlas && partial }" :title="RULE">{{ atlas ? `${partial ? '部分数据未载入或滞后 · ' : ''}在线 / 总数　·　悬停查看各矿` : '重点 7 类 · 在线 / 总数 · 悬停看各矿' }}</span>
     </div>
     <div class="cells">
       <div v-for="k in kinds" :key="k.key" class="cell" :class="{ warn: k.online < k.total }" @mouseenter="hover = k.key" @mouseleave="hover = null">
-        <div class="lb">{{ k.name }}</div>
+        <div class="lb"><SensorIcon v-if="atlas" :kind="k.key" />{{ k.name }}</div>
         <div class="v"><b class="num">{{ k.online ?? '—' }}</b><i>/{{ k.total ?? '—' }}</i></div>
         <!-- 片区：没取到（库断）写靛紫"—"、不变橙；没有这类测点写灰"—"；停住的旧数压暗（A5） -->
-        <div class="rg">
+        <div v-if="atlas" class="meter" :class="{ partial }"><i v-if="k.total" :style="{ width: 100 * k.online / k.total + '%' }" /></div>
+        <div v-else class="rg">
           <span v-for="r in k.regions" :key="r.key" :class="{ warn: r.total != null && r.online < r.total && !frozenRegion(r.key), zero: r.total === 0, na: r.total == null, dim: frozenRegion(r.key) }">{{ r.name }}<b class="num">{{ r.total ? r.online : '—' }}</b></span>
         </div>
         <div v-if="hover === k.key" class="pop">
@@ -34,11 +35,13 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import SensorIcon from './SensorIcon.vue'
+import { ref, computed } from 'vue'
 import { REGIONS } from '../../config/mines'
 import { LITE } from '../../config/lite'
 
 const props = defineProps({
+  atlas: Boolean,
   kinds: { type: Array, required: true },
   mines: { type: Array, default: () => [] }, // 带 dq 的矿（A5：标哪些矿的数据滞后 / 中断）
 })
@@ -51,6 +54,7 @@ const tag = (code) => {
   const st = rtState(dqOf(code))
   return st === 'ok' ? '' : st === 'loading' ? '载入中' : st === 'stale' ? '滞后' : '中断'
 }
+const partial = computed(() => props.mines.some(m => m.dq?.rtFrozen || m.lastTime == null))
 const frozenRegion = (key) => props.mines.some((m) => m.region === key && m.dq?.rtFrozen)
 // ?skind=ch4 让某一格一打开就弹着（截图用）
 const hover = ref(new URLSearchParams(location.search).get('skind'))

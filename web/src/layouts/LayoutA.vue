@@ -1,15 +1,16 @@
 <template>
   <!-- 入场动画（⑥）：intro = 入场中（各块的 CSS 动画在下面"入场编排"一节），wait = 还在等地图和数据（动画停在第一帧，都看不见） -->
-  <div class="layout-a" :class="{ 'is-3d': V3D, intro: intro.phase !== 'done', wait: intro.phase === 'wait', 'keep-top': fromLogin }" :style="introVars">
+  <div class="layout-a" :class="{ atlas, 'is-3d': V3D, intro: intro.phase !== 'done', wait: intro.phase === 'wait', 'keep-top': fromLogin }" :style="introVars">
+    <AtlasFrame v-if="atlas" v-model:routes="routes" />
     <!-- 底层：全屏地图（默认 2D；?v=3d 是 B 版 3D 地图，外围共用） -->
-    <component :is="V3D ? MapStage3D : MapStage" class="map" :mines="data ? data.mines : []" :alarms="data ? data.alarms : []" :focus="focus" :paused="hovering"
+    <component :is="V3D ? MapStage3D : MapStage" class="map" v-bind="atlas ? { atlas, routes } : {}" :mines="data ? data.mines : []" :alarms="data ? data.alarms : []" :focus="focus" :paused="hovering"
       :fx="fx" :cam="cam" :go="intro.phase !== 'wait'" :suppress-tip="!!pop && pop.pinned" @select="select" @hover="(on) => (hoverMap = on)" @ready="mapReady = true" @open-alarms="openFromMap" />
     <!-- 暗幕：两侧和顶部压暗，保证文字清楚；地图在下面自然隐去 -->
     <div class="curtain l" /><div class="curtain r" /><div class="curtain t" /><div class="curtain b" />
     <!-- 地图矿点悬停提示挂在这里（MapTip 用 Teleport 送过来）：压在暗幕上面、两翼下面 -->
     <div id="map-tip-layer" class="tip-layer" />
 
-    <TopBar :mock="mock" :sound="sound" :fx="fx" :update-time="data?.updateTime" :refresh-seconds="refreshSeconds"
+    <TopBar :atlas="atlas" :mock="mock" :sound="sound" :fx="fx" :update-time="data?.updateTime" :refresh-seconds="refreshSeconds"
       :health="H.top.value" :dbs="H.dbs.value" :restricted="restricted()" :link="link"
       :ringing="snd.ringing.value.length" :snooze-left="snd.snoozeLeft.value" :audio-ready="audioReady && !speechBlocked" :voice-ready="voiceReady" :user="user" @toggle-sound="$emit('toggle-sound')" @snooze="snd.snooze" @logout="$emit('logout')" />
 
@@ -24,20 +25,20 @@
       <!-- 左翼：片区概况、近 24 小时趋势、巡视卡 -->
       <aside class="wing left">
         <section style="--i: 0">
-          <WingTitle title="片区概况" />
-          <RegionRows :regions="data.regions" />
+          <WingTitle title="片区概况" :sub="atlas ? `${data.regions.length} 个片区` : undefined" />
+          <RegionRows :atlas="atlas" :regions="data.regions" />
         </section>
         <section style="--i: 1">
           <WingTitle title="近 24 小时报警" :sub="trendSub.text" :sub-class="trendSub.cls" :sub-title="trendSub.title" />
-          <TrendChart :trend="data.trend24h" />
+          <component :is="atlas ? AtlasTrend : TrendChart" :trend="data.trend24h" />
         </section>
-        <PatrolCard class="patrol" style="--i: 2" :mine="focusMine" :alarms="data.alarms" :mines="data.mines" :index="focusIndex" :total="data.mines.length" :paused="paused" :period="wait" :cycle="cycle" :update-time="data.updateTime" :db="focusMine && H.byDb.value[focusMine.db]"
+        <PatrolCard :atlas="atlas" class="patrol" style="--i: 2" :mine="focusMine" :alarms="data.alarms" :mines="data.mines" :index="focusIndex" :total="data.mines.length" :paused="paused" :period="wait" :cycle="cycle" :update-time="data.updateTime" :db="focusMine && H.byDb.value[focusMine.db]"
           @mouseenter="hoverCard = true" @mouseleave="hoverCard = false"
           @pop-hover="(ms) => popHover('patrol', focus, ms)" @pop-pin="popPin('patrol', focus)" @pop-leave="popLeave" />
       </aside>
 
       <!-- 地图下方：传感器在线（2026-12-09 领导要） -->
-      <SensorBand v-if="data.sensorKinds" class="sband" :kinds="data.sensorKinds" :mines="data.mines" />
+      <SensorBand :atlas="atlas" v-if="data.sensorKinds" class="sband" :kinds="data.sensorKinds" :mines="data.mines" />
 
       <!-- 右翼：实时报警、11 矿名册 -->
       <aside class="wing right">
@@ -46,10 +47,10 @@
             <!-- 标题右边的计数（第九轮评审）：超过 2 条时悬停 150ms 弹出全部；有进行中就能点（钉住） -->
             <template #sub>
               <button class="live-btn" :class="{ on: liveCount > 0 }" data-pop-trigger :title="liveCount ? '点击列出全部进行中的报警和故障' : ''"
-                @mouseenter="liveCount > 2 && popHover('feed', null, 150)" @mouseleave="popLeave" @click="liveCount && popPin('feed')">{{ liveSub }}<span v-if="liveNote" class="dqn">{{ liveNote }}</span></button>
+                @mouseenter="!atlas && liveCount > 2 && popHover('feed', null, 150)" @mouseleave="popLeave" @click="liveCount && popPin('feed')">{{ liveSub }}<span v-if="liveNote" class="dqn">{{ liveNote }}</span><span v-if="atlas && liveCount" class="view-all">全部 ›</span></button>
             </template>
           </WingTitle>
-          <AlarmFeed :alarms="data.alarms" :mines="data.mines" :fresh="fx && fx.id" :al-out="H.notIn('live')" :restricted="restricted()" @select="select"
+          <AlarmFeed :atlas="atlas" :alarms="data.alarms" :mines="data.mines" :fresh="fx && fx.id" :al-out="H.notIn('live')" :restricted="restricted()" @select="select"
             @pop-hover="(ms) => popHover('feed', null, ms)" @pop-pin="popPin('feed')" @pop-leave="popLeave" />
         </section>
         <section style="--i: 1" @mouseenter="hoverRoster = true" @mouseleave="hoverRoster = false">
@@ -58,7 +59,7 @@
                  只看一个矿的账号不巡视（第十二轮 #24） -->
             <template v-if="data.mines.length > 1" #sub>
               <button class="patrol-btn" :class="{ on: userPaused }" :title="userPaused ? '点击继续自动巡视' : '点击暂停自动巡视（鼠标移开也不再轮换）'" @click="userPaused = !userPaused">
-                {{ userPaused ? '巡视已暂停' : '自动巡视' }} {{ focusIndex + 1 }}/{{ data.mines.length }} · {{ userPaused ? '点击继续' : '点击暂停' }}
+                {{ userPaused ? '巡视已暂停' : atlas && hovering ? '巡视暂驻' : '自动巡视' }} {{ focusIndex + 1 }}/{{ data.mines.length }} · {{ userPaused ? '点击继续' : '点击暂停' }}
               </button>
             </template>
           </WingTitle>
@@ -85,6 +86,9 @@
 
 <script setup>
 import { ref, computed, watch, onBeforeUnmount, defineAsyncComponent } from 'vue'
+import AtlasFrame from '../components/a/AtlasFrame.vue'
+import AtlasTrend from '../components/a/AtlasTrend.vue'
+import '../styles/atlas.css'
 import MapStage from '../components/a/MapStage.vue'
 // 3D 版用到 three.js，只在 ?v=3d 时才加载，2D 版不多下载
 const MapStage3D = defineAsyncComponent(() => import('../components/a/MapStage3D.vue'))
@@ -120,6 +124,10 @@ const props = defineProps({
   user: { type: Object, default: null }, // 登录的账号（顶栏左边显示、点开能退出）
 })
 defineEmits(['toggle-sound', 'logout'])
+
+// 仅演示模式启用这一版。?layout=classic 对比原版，两者共用数据、巡视和报警。
+const atlas = props.mock && !V3D && Q.get('layout') !== 'classic'
+const routes = ref(true)
 
 // ---- 数据新鲜度（A5）：按库判滞后 / 中断，给每个矿、片区挂上 dq；页面各处都用 data（加了 dq 的那份） ----
 const restricted = () => !!props.user && props.user.scope !== 'ALL' // 受限账号：不直接写库名（第十二轮 #3）

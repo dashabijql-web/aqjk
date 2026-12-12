@@ -1,5 +1,9 @@
 <template>
   <div class="card" v-if="mine" :class="[mine.status, { dim: rtFrozen }]">
+    <div v-if="atlas" class="patrol-label">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 0v6m0 12v6M0 12h6m12 0h6"/></svg>
+      矿井巡视<span class="num">{{ String(index + 1).padStart(2, '0') }} / {{ total }}</span>
+    </div>
     <div class="hd">
       <div class="name">{{ mine.name }}<span class="full">{{ mine.fullName }}</span></div>
       <span class="st">{{ stText }}<em v-if="badge" class="dqt" :title="badge.title">{{ badge.text }}</em></span>
@@ -94,6 +98,7 @@ import { what, full, valueText, liveOf, isFaultLevel, srcTag, isLost } from '../
 import { T, onIntroAt } from '../../composables/useIntro'
 
 const props = defineProps({
+  atlas: Boolean,
   mine: { type: Object, default: null },
   alarms: { type: Array, default: () => [] }, // 摘要行、单矿报警浮框要用（第九轮评审）
   mines: { type: Array, default: () => [] },
