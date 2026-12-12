@@ -127,6 +127,43 @@ class GasReplayLiveTest {
         }
     }
 
+    /** F 阈值摸底。复用已有采集 SQL，不导出人员、原因和处置。与 F0 原始提取分开写。 */
+    @Test
+    @EnabledIfSystemProperty(named = "aqjk.anomalies.replay", matches = "true")
+    void distributions() throws Exception {
+        var props = properties();
+        var end = LocalDate.parse(System.getProperty("aqjk.gas.end")).atStartOfDay();
+        var start = end.minusDays(30);
+        var dir = output(end);
+        var rules = new SensorRules(props.rules());
+        var settings = new DbSettings(props);
+        for (String key : List.of("tg", "sg", "xj")) {
+            var mines = props.mines().stream().filter(m -> m.db().equals(key)).toList();
+            try (var db = new OracleDb(settings.all().get(key), OracleProperties.defaults())) {
+                db.refreshTablesAsync("异常分布");
+                for (int i = 0; i < 120 && !db.tables().loaded(); i++) Thread.sleep(100);
+                var src = new OracleSource(db, mines, 35, rules.gasTypes(mines.stream().map(Mine::code).toList()));
+                var rt = src.realtime(null);
+                if (rt.now().isBefore(end)) throw new IllegalStateException("时段尚未结束");
+                Map<String, Sensor> sensors = new HashMap<>();
+                for (var s : rt.sensors()) sensors.put(s.code(), s);
+                var book = new AlarmBook();
+                book.replaceAll(src.alarmsFull(start.minusDays(1)).rows());
+                var events = book.events(sensors::get, rules);
+                write(dir, key + "-distribution", w -> {
+                    for (var s : sensors.values()) row(w, "sensor", s.mine(), s.code(), s.type(),
+                            rules.kindOf(s.mine(), s.type(), s.address()), s.address(), s.valueTime(), rt.now());
+                    for (var e : events) {
+                        var point = sensors.get(e.sensor());
+                        if (point == null || !point.mine().equals(e.mine()) || e.start().isBefore(start) || !e.start().isBefore(end)) continue;
+                        if (Codes.T_BREAK.equals(e.type()) || Codes.T_OVER.equals(e.type()) && e.level() == Codes.Level.ALARM)
+                            row(w, "event", e.mine(), e.sensor(), e.type(), e.start(), e.end(), e.low());
+                    }
+                });
+            }
+        }
+    }
+
     private static BufferedReader reader(Path file) throws Exception {
         return new BufferedReader(new InputStreamReader(new GZIPInputStream(Files.newInputStream(file)), StandardCharsets.UTF_8));
     }
