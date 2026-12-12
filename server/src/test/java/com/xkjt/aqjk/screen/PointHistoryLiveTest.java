@@ -1,0 +1,89 @@
+package com.xkjt.aqjk.screen;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.xkjt.aqjk.auth.AqjkUser;
+import com.xkjt.aqjk.auth.Role;
+import com.xkjt.aqjk.auth.scope.MineAccessGuard;
+import com.xkjt.aqjk.config.AqjkProperties;
+import com.xkjt.aqjk.config.AqjkProperties.Db;
+import com.xkjt.aqjk.config.DbSettings;
+import com.xkjt.aqjk.local.LocalDb;
+import com.xkjt.aqjk.oracle.DbTime;
+import com.xkjt.aqjk.oracle.OracleDbs;
+import com.xkjt.aqjk.oracle.OracleProperties;
+import com.xkjt.aqjk.screen.DbSnapshot.Part;
+
+/** 只读联库抽查。用临时本机库，默认不执行。 */
+@EnabledIfSystemProperty(named = "aqjk.history.live", matches = "true")
+class PointHistoryLiveTest {
+    @Test
+    void checkThree(@TempDir Path dir) throws Exception {
+        var props = new AqjkProperties("../../../项目交接-服务器及源码信息.md", Map.of(
+                "xj", new Db("新疆库", null, null, null, "新疆联网（新疆库，aqjk 只读）", "XJLW"),
+                "sg", new Db("陕甘库", null, null, null, "新疆联网（陕甘库，aqjk 只读）", "XKJT"),
+                "tg", new Db("托管库", null, null, null, "托管矿井（aqjk 只读）", "MKTG")),
+                ScreenLiveTest.MINES, Fx.rawRules(), ScreenProjectorTest.REGIONS);
+        var oracle = new OracleDbs(new DbSettings(props), props, OracleProperties.defaults());
+        var rules = new SensorRules(props.rules());
+        var guard = new MineAccessGuard(props);
+        try (var local = LocalDb.open(dir.resolve("history.db"))) {
+            var events = new HistoryEvents(oracle, local, props, DetectProperties.defaults());
+            for (String key : List.of("sg", "xj", "tg")) {
+                var db = oracle.get(key);
+                db.refreshTablesAsync("历史联测");
+                for (int i = 0; i < 100 && !db.tables().loaded(); i++) Thread.sleep(100);
+                var mines = oracle.mines(key);
+                var src = new OracleSource(db, mines, 35, rules.gasTypes(mines.stream().map(AqjkProperties.Mine::code).toList()));
+                var rt = src.realtime(null);
+                var ok = Part.NEVER.ok(Instant.now());
+                var snap = new SnapshotBuilder(rules, CollectProperties.defaults()).build(new SnapshotBuilder.Input(key, key, 1,
+                        Instant.now(), rt.now(), mines, rt.sensors(), rt.lastUpload(), rt.lastUpload(), List.of(), new StatBook(),
+                        ok, ok, ok, Part.NEVER));
+                var projector = new ScreenProjector(() -> List.of(snap), props);
+                var service = new PointHistory(projector, oracle, events);
+                String mine = mines.get(0).code();
+                var scope = guard.require(new AqjkUser(1, "test", "test", Role.VIEWER, false, Set.of(mine), 1, 1,
+                        true, true, true, true), mine);
+                var points = projector.points(scope).points();
+                var end = rt.now().withSecond(0).withNano(0);
+                for (String mode : List.of("RAW", "STATS", "SWITCH")) {
+                    var point = points.stream().filter(p -> p.valueTime() != null && DbTime.parse(p.valueTime()).isAfter(end.minusHours(1))
+                            && (mode.equals("SWITCH") ? !p.analog() : "ch4".equals(p.kind()))).findFirst().orElseThrow();
+                    var start = end.minusDays(mode.equals("STATS") ? 30 : 1);
+                    long t = System.nanoTime();
+                    var view = service.query(scope, point.code(), DbTime.fmt(start), DbTime.fmt(end));
+                    var series = view.series();
+                    System.out.printf("HISTORY %s %s %d ms rows=%d plot=%d conflicts=%d duplicates=%d events=%d%n", key, mode,
+                            (System.nanoTime() - t) / 1_000_000, series.rows().size(), series.plot() == null ? series.rows().size() : series.plot().size(),
+                            series.conflicts(), series.duplicates(), view.events().size());
+                    assertThat(view.mineCode()).isEqualTo(mine);
+                    assertThat(view.missingDates()).isEmpty();
+                    assertThat(series.mode()).isEqualTo(mode);
+                    assertThat(series.rows()).isNotEmpty().extracting(HistoryView.Row::time).isSorted().doesNotHaveDuplicates();
+                    if (series.plot() != null) {
+                        assertThat(series.plot()).hasSizeLessThanOrEqualTo(1600);
+                        var max = series.rows().stream().filter(r -> !r.missing()).mapToDouble(HistoryView.Row::value).max();
+                        assertThat(series.plot().stream().map(series.rows()::get).mapToDouble(HistoryView.Row::value).max()).isEqualTo(max);
+                    }
+                    if (mode.equals("RAW")) {
+                        var raw = src.readings(point.code(), start, end);
+                        assertThat(raw.size()).isEqualTo(series.rows().size() + series.duplicates());
+                    }
+                }
+            }
+        } finally {
+            oracle.destroy();
+        }
+    }
+}

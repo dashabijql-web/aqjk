@@ -52,7 +52,7 @@ final class OracleSource implements Source {
 
     static final String MINES_SQL = "select MINE_CODE, LAST_TIME_SERVER from %s where MINE_CODE in (%s)";
 
-    private static final String ALARM_COLS = "a.ID, a.SENSOR_CODE, a.MINE_CODE, a.SENSOR_ADDRESS, a.SENSOR_VALUE_UNIT, a.EXCEPTION_TYPE,"
+    static final String ALARM_COLS = "a.ID, a.SENSOR_CODE, a.MINE_CODE, a.SENSOR_ADDRESS, a.SENSOR_VALUE_UNIT, a.EXCEPTION_TYPE,"
             + " a.STARTTIME, a.ENDTIME, a.MAX_VALUE, a.UPDATETIME, a.MIN_VALUE, a.REASON, a.HANDLE, a.ADDTIME";
 
     /**
@@ -280,7 +280,7 @@ final class OracleSource implements Source {
         return t;
     }
 
-    private static ReadSession.RowCallback alarmInto(List<Alarm> out) {
+    static ReadSession.RowCallback alarmInto(List<Alarm> out) {
         return rs -> {
             LocalDateTime start = DbTime.parse(rs.getString(7));
             if (start == null) return; // 开始时间读不出来的行不要

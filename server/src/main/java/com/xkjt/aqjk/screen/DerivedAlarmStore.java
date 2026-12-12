@@ -112,6 +112,14 @@ final class DerivedAlarmStore {
                 (rs, i) -> row(rs, rules), dbKey, ms(from), ms(from));
     }
 
+    /** 供历史和报警中心使用。即使同库，仍按已授权的单矿过滤。 */
+    List<Derived> history(com.xkjt.aqjk.auth.scope.AuthorizedMines scope, String mine, LocalDateTime from,
+            LocalDateTime to, SensorRules rules) {
+        if (!scope.contains(mine)) throw new IllegalArgumentException("矿井不在授权范围");
+        return jdbc.query("SELECT * FROM derived_alarm WHERE mine_code = ? AND start_ms < ? AND (end_ms IS NULL OR end_ms >= ?)",
+                (rs, i) -> row(rs, rules), mine, ms(to), ms(from));
+    }
+
     /** 这个测点 [from, to] 里有过的平台判出的（实时的、统计的；统计判的看要不要另算） */
     List<Derived> overlapping(String sensor, LocalDateTime from, LocalDateTime to, SensorRules rules) {
         return jdbc.query("SELECT * FROM derived_alarm WHERE sensor_code = ? AND start_ms <= ? AND (end_ms IS NULL OR end_ms >= ?)",

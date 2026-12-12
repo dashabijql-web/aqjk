@@ -144,6 +144,22 @@ class ScreenApiTest {
     }
 
     @Test
+    void 历史_按矿与真实测点归属双重校验_限制时段() throws Exception {
+        var session = login("xinan");
+        String from = "2026-11-01 00:00:00", to = "2026-11-02 00:00:00";
+        for (String mine : List.of(XINAN, ZHANG)) {
+            mvc.perform(get("/api/mine/history").session(session).param("mineCode", mine)
+                    .param("sensorCode", code(ZHANG, "0004", "A1")).param("from", from).param("to", to))
+                    .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        }
+        for (String end : List.of(from, "2026-12-01 00:00:01", "2026-11-31 00:00:00", "2026-10-31 23:59:59")) {
+            mvc.perform(get("/api/mine/history").session(session).param("mineCode", XINAN)
+                    .param("sensorCode", code(XINAN, "0004", "A1")).param("from", from).param("to", end))
+                    .andExpect(status().isBadRequest());
+        }
+    }
+
+    @Test
     void 单矿测点_同库只返回所选矿_首页不带明细() throws Exception {
         var session = login("xinan");
         String json = mvc.perform(get("/api/mine/points").param("mineCode", XINAN).session(session))

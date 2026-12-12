@@ -133,7 +133,7 @@ final class SnapshotBuilder {
     }
 
     /** 每个测点每种报警类型最新的一条（只看矿上报的：判进行中、遮曲线都按矿上的；平台判的另外并进计数，见 DbCollector.derivedEvents） */
-    private static Map<String, Map<String, AlarmEvent>> latest(List<AlarmEvent> events) {
+    static Map<String, Map<String, AlarmEvent>> latest(List<AlarmEvent> events) {
         Map<String, Map<String, AlarmEvent>> latest = new HashMap<>();
         if (events != null)
             for (AlarmEvent e : events)
