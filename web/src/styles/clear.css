@@ -1,0 +1,18 @@
+/* 无玻璃试看版（2026-12-12 用户要看的：毛玻璃加了还不如不加，所有地方都去掉，底栏也去掉）。
+   只在 ?layout=clear 时生效：排布、地图大小、明暗都还是 A（线上那版）。两翼加毛玻璃也试过，用户看了不要。 */
+.layout-a.clear * { backdrop-filter: none !important; }
+
+/* 底栏看着像玻璃主要是那块半透明底板（只关模糊几乎看不出变化）：底板、顶边线都去掉，数字直接浮在地图上；巡视卡的底板同样去掉，只留左边状态色竖条 */
+.layout-a.clear .sband { background: none; border-top-color: transparent; }
+.layout-a.clear .wing .patrol { background: none; }
+
+/* 底部暗幕加高，地图往下自然暗下去（和两侧一个道理）。只盖两翼之间，右边到南海诸岛小框（x=1366）之前淡完——小框一定要看得清；
+   最底下一段回到原来的浓度，图例不被压没 */
+.layout-a.clear > .curtain.b {
+  right: auto;
+  width: 1366px;
+  height: 300px;
+  background: linear-gradient(0deg, rgba(3, 9, 22, 0.66) 0%, rgba(3, 9, 22, 0.66) 12%, rgba(3, 9, 22, 0.88) 20%, rgba(3, 9, 22, 0.84) 56%, rgba(3, 9, 22, 0) 100%);
+  -webkit-mask-image: linear-gradient(90deg, #000 94%, transparent);
+  mask-image: linear-gradient(90deg, #000 94%, transparent);
+}

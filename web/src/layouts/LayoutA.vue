@@ -1,6 +1,6 @@
 <template>
   <!-- 入场动画（⑥）：intro = 入场中（各块的 CSS 动画在下面"入场编排"一节），wait = 还在等地图和数据（动画停在第一帧，都看不见） -->
-  <div class="layout-a" :class="{ fusion, 'is-3d': V3D, intro: intro.phase !== 'done', wait: intro.phase === 'wait', 'keep-top': fromLogin }" :style="introVars">
+  <div class="layout-a" :class="{ fusion, clear, 'is-3d': V3D, intro: intro.phase !== 'done', wait: intro.phase === 'wait', 'keep-top': fromLogin }" :style="introVars">
     <MapTools v-if="fusion" v-model:routes="routes" />
     <!-- 底层：全屏地图（默认 2D；?v=3d 是 B 版 3D 地图，外围共用） -->
     <component :is="V3D ? MapStage3D : MapStage" class="map" v-bind="fusion ? { fusion, routes } : {}" :mines="data ? data.mines : []" :alarms="data ? data.alarms : []" :focus="focus" :paused="hovering"
@@ -89,6 +89,7 @@ import { ref, computed, watch, onBeforeUnmount, defineAsyncComponent } from 'vue
 import MapTools from '../components/a/MapTools.vue'
 import FusionTrend from '../components/a/FusionTrend.vue'
 import '../styles/fusion.css'
+import '../styles/clear.css'
 import MapStage from '../components/a/MapStage.vue'
 // 3D 版用到 three.js，只在 ?v=3d 时才加载，2D 版不多下载
 const MapStage3D = defineAsyncComponent(() => import('../components/a/MapStage3D.vue'))
@@ -128,6 +129,8 @@ defineEmits(['toggle-sound', 'logout'])
 // 首页融合版（第十六轮，2026-12-12）：B（GPT 那版）的排布 + A（现在线上）的气质，网址加 ?layout=fusion 打开，真数据、演示数据都行；
 // 用户点头前默认还是 A。两版共用数据、巡视、报警和声音，只换排布和样式（styles/fusion.css，都在 .fusion 下面）
 const fusion = !V3D && Q.get('layout') === 'fusion'
+// 无玻璃试看版（?layout=clear，2026-12-12）：还是 A 的排布和大地图，毛玻璃和底栏、巡视卡的底板都去掉（styles/clear.css）
+const clear = !V3D && Q.get('layout') === 'clear'
 const routes = ref(true)
 
 // ---- 数据新鲜度（A5）：按库判滞后 / 中断，给每个矿、片区挂上 dq；页面各处都用 data（加了 dq 的那份） ----
