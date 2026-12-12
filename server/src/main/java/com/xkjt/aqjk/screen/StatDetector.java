@@ -11,6 +11,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 import com.xkjt.aqjk.oracle.DbTime;
 import com.xkjt.aqjk.screen.Codes.Level;
@@ -56,6 +57,11 @@ final class StatDetector {
         List<Reading> readings(String sensor, LocalDateTime from, LocalDateTime to);
 
         List<Derived> nearby(String sensor, LocalDateTime from, LocalDateTime to);
+
+        /** 内存里看到过这个测点在这段时间带着故障位：肯定不算，不用再去查日表（一个分站掉线几十个测点一起，一个个查会把采集线程占住，第十五轮 #28） */
+        default boolean faultSeen(String sensor, LocalDateTime from, LocalDateTime to) {
+            return false;
+        }
     }
 
     private final String db;
@@ -180,13 +186,18 @@ final class StatDetector {
         // 极值时刻落在矿上的标校记录（007）开始～结束之间：算标校（用户 12-11 22:1x 定，只对统计；不留余量）。
         // 哈密能源的实时比它的统计、标校记录晚 2～3 分钟，标校刚开始那几分钟实时读数上还没有标校位（12-09、12-10 回放 14 条全是这种）
         if (ycbjAround(calOf.get(s.code()), ext, ext, now)) return;
-        // 那 5 分钟里标校、故障：查日表；平台已经判出的：内存里没有就查本机库（候选很少）。哪个查不了都下一轮再判
+        if (lookup.faultSeen(s.code(), slotStart, slotEnd)) return;
+        // 那 5 分钟里标校、故障：查日表；平台已经判出的：内存里没有就查本机库（候选很少）。哪个查不了都下一轮再判。
+        // 只认没对上矿上记录的（对上了的不显示，并进去这次就丢了，第十五轮 #12）、方向一样或只靠状态位判的（先低后高是两回事，#13）
         List<Derived> near = new ArrayList<>();
+        Predicate<Derived> same = d -> d.unmatched() && (d.dir == dir || d.dir == Dir.STATUS);
         try {
             List<Reading> rd = lookup.readings(s.code(), slotStart.minus(p.calibrateStuck()).minusMinutes(5), slotEnd);
             if (excluded(rd, slotStart, slotEnd, p.calibrateStuck())) return;
-            for (Derived d : recent) if (d.sensor.equals(s.code()) && d.overlaps(ext.minus(p.mergeGap()), ext.plus(p.mergeGap()), now)) near.add(d);
-            if (near.isEmpty()) near.addAll(lookup.nearby(s.code(), ext.minus(p.mergeGap()), ext.plus(p.mergeGap())));
+            for (Derived d : recent)
+                if (d.sensor.equals(s.code()) && same.test(d) && d.overlaps(ext.minus(p.mergeGap()), ext.plus(p.mergeGap()), now)) near.add(d);
+            if (near.isEmpty())
+                for (Derived d : lookup.nearby(s.code(), ext.minus(p.mergeGap()), ext.plus(p.mergeGap()))) if (same.test(d)) near.add(d);
         } catch (RuntimeException e) { // 取数、查库的那边自己记日志
             decided.remove(key);
             return;

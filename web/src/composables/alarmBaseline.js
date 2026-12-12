@@ -17,14 +17,18 @@ export function sensorOf(id) {
 /**
  * 页面上当同一条报警用的 id。平台先判出、矿上的记录后到时，平台那条换成矿上那条（id 变了、mergedFromId 是平台那条的）：
  * 静音、响过没有、弹过没有、横幅、浮框冻结的行、列表的 key 都按它认，换的时候不重弹、不重响、行不跳（3.11b）。
- * 第一次见到一个 id 时定下来，以后不变（矿上一条先后对上平台两条时 mergedFromId 会变，不跟着变）
+ * 第一次见到一个 id 时定下来，以后不变（矿上一条先后对上平台两条时 mergedFromId 会变，不跟着变）。
+ * 页面一直开着，别越攒越多：满了只丢最久没用到的——原来整张清掉，正在报的那条会换一个 id，重弹、重响、静音也丢（第十五轮 #29）
  */
 const roots = new Map()
+const ROOTS_MAX = 5000
 export function rootId(a) {
   let r = roots.get(a.id)
-  if (r) return r
-  if (roots.size > 5000) roots.clear() // 页面一直开着：别越攒越多（清了以后照 mergedFromId 还认得出来）
-  r = a.mergedFromId ? roots.get(a.mergedFromId) || a.mergedFromId : a.id
+  if (r) roots.delete(a.id) // 用到了就挪到最后（Map 按放进去的先后排）
+  else {
+    if (roots.size >= ROOTS_MAX) for (const k of [...roots.keys()].slice(0, 1000)) roots.delete(k)
+    r = a.mergedFromId ? roots.get(a.mergedFromId) || a.mergedFromId : a.id
+  }
   roots.set(a.id, r)
   return r
 }

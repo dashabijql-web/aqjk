@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 import com.xkjt.aqjk.oracle.DbTime;
 import com.xkjt.aqjk.screen.Codes.Level;
@@ -29,7 +30,7 @@ import com.xkjt.aqjk.screen.Rows.Sensor;
  *     读数 30 分钟没更新；矿离线；<b>标校只认实时状态位带标校（4）</b>，前后不留余量，标校位连着挂 30 分钟以上不再信</li>
  * <li>矿上已经报着（或刚结束 90 秒以内的旧读数；哈密能源实时晚将近 3 分钟，放宽到 4 分钟）的不另开；平台先判出、矿上后来报的，记"对上了"，以矿上那条为准；
  *     矿上那条结束 90 秒后读数还超着，另开一条接着报</li>
- * <li>读数回到解除值以下就结束；3 分钟内又越限算同一次（接着原来那条，次数 +1）</li>
+ * <li>读数回到解除值以下就结束；3 分钟内又越限算同一次（接着原来那条，次数 +1；方向不同、或原来那条已经对上矿上记录的另开，第十五轮 #1）</li>
  * <li>中途断线 / 故障：井下甲烷、CO 照挂（读不到不等于安全，用户 12-11 同意），别的就此结束；测点连着两轮不见了算删了、结束；矿离线结束</li>
  * <li>判出来先算"等矿上的报警记录"，90 秒还没对上才记"矿上没传"</li>
  * </ul>
@@ -95,8 +96,6 @@ final class RealtimeDetector {
         String meta;
         /** 开的时候矿上这个测点已经结束了的报警（矿上结束后读数还超才另开的这条，不能再拿它们来"对上"） */
         Set<String> knownEnded = Set.of();
-        /** 重启后从本机库接回来的：knownEnded 没存，对矿上记录时按时间看（见 match） */
-        boolean restored;
         /** 上次写本地库时库的时钟；null = 还没写过 */
         LocalDateTime writtenAt;
         boolean dirty = true;
@@ -146,9 +145,9 @@ final class RealtimeDetector {
             return !start.isAfter(to) && !until(now).isBefore(from);
         }
 
-        /** 持续到什么时候：结束了是结束时间，没结束是 now */
+        /** 持续到什么时候：结束了是结束时间，没结束是 now（矿的钟比库快时是最后那条读数的时间） */
         LocalDateTime until(LocalDateTime now) {
-            return active ? now : end;
+            return !active ? end : now.isAfter(lastSeen) ? now : lastSeen;
         }
 
         @Override
@@ -166,8 +165,15 @@ final class RealtimeDetector {
     private final List<Derived> settling = new ArrayList<>();
     /** 只靠状态位的：测点 → 这一段状态位第一次看到时的读数时间（连着两次读数都带着才算） */
     private final Map<String, LocalDateTime> statusRun = new HashMap<>();
+    /**
+     * 测点 → 不是因为读数恢复收尾的（矿离线、测点没了、断线……）那条报警的最后一条读数。恢复以后实时表里还是这同一条时不拿它重开：
+     * 不是新情况，编号（开始时间）也会和收了尾的那条一样、在本机库里互相覆盖（第十五轮 #6）
+     */
+    private final Map<String, LocalDateTime> closedFrame = new HashMap<>();
     /** 正在按日表回放（停机补算，3.8）：这时判出的记"补算出的"（backfilled） */
     private boolean replaying;
+    /** 矿上的报警记录取到库的几点为止；null = 和 now 一样新。取不到的时候判出来的先等着，不说"矿上没传"（第十五轮 #14） */
+    private LocalDateTime alarmsAsOf;
 
     RealtimeDetector(String db, SensorRules rules, DetectProperties p) {
         this.db = db;
@@ -187,19 +193,24 @@ final class RealtimeDetector {
         for (Derived d : sorted) {
             d.dirty = false;
             d.writtenAt = null;
-            d.restored = true;
+            if (!d.active && !"VALUE_RECOVERED".equals(d.closeReason)) closedFrame.put(d.sensor, d.lastSeen);
             Derived older = open.put(d.sensor, d);
             if (older != null) settling.add(older);
         }
+    }
+
+    /** 矿上的报警记录最后一次取成功时库的时钟（每轮之前设；不设就当和 now 一样新）。 */
+    void alarmsAsOf(LocalDateTime t) {
+        alarmsAsOf = t;
     }
 
     /**
      * 对上了的矿上报警里，平台按实时值看着还没完的（key）：矿上没结束它就是在进行中，不管实时表的报警状态跟没跟上
      * （对上以后平台那条不再显示，矿上那条又因为报警状态对不上不算进行中的话，两边都没有；3.10e）。
      */
-    Set<String> confirmedYcbj() {
+    Set<String> confirmedYcbj(Predicate<Derived> pick) {
         Set<String> out = new HashSet<>();
-        for (Derived d : open.values()) if (d.active && d.ycbj.matched() && d.matchedKey != null) out.add(d.matchedKey);
+        for (Derived d : open.values()) if (d.active && d.ycbj.matched() && d.matchedKey != null && pick.test(d)) out.add(d.matchedKey);
         return out;
     }
 
@@ -223,17 +234,21 @@ final class RealtimeDetector {
      */
     List<Derived> cycle(LocalDateTime now, List<Sensor> sensors, Set<String> offline, List<AlarmEvent> ycbj, CalibrationClock cal) {
         Map<String, List<AlarmEvent>> mine = new HashMap<>();
-        Set<String> faulty = new HashSet<>();
+        Set<String> faulty = new HashSet<>(), calTail = new HashSet<>();
+        Map<String, LocalDateTime> timeOf = new HashMap<>();
+        if (!p.mineEndSlack().isEmpty()) for (Sensor s : sensors) if (s.valueTime() != null) timeOf.put(s.code(), s.valueTime());
         for (AlarmEvent e : ycbj) {
             Level lv = e.level();
             if (lv == Level.ALARM) mine.computeIfAbsent(e.sensor(), k -> new ArrayList<>(2)).add(e);
             else if (!e.ended() && e.type() != null && FAULT_TYPES.contains(e.type())) faulty.add(e.sensor());
+            else if (calibrationTail(e, timeOf.get(e.sensor()))) calTail.add(e.sensor());
         }
         Set<String> present = new HashSet<>();
         for (Sensor s : sensors) {
             present.add(s.code());
-            judge(now, s, offline.contains(s.mine()), mine.getOrDefault(s.code(), List.of()), faulty.contains(s.code()), cal);
+            judge(now, s, offline.contains(s.mine()), mine.getOrDefault(s.code(), List.of()), faulty.contains(s.code()), calTail.contains(s.code()), cal);
         }
+        statusRun.keySet().retainAll(present);
         // 实时表里没了的测点：连着两轮不见算删了
         for (Derived d : open.values()) {
             if (present.contains(d.sensor)) d.missing = 0;
@@ -280,9 +295,22 @@ final class RealtimeDetector {
 
     private void judgeAt(LocalDateTime now, Sensor s, Set<String> offline, Function<String, List<AlarmEvent>> ycbjAt, CalibrationClock cal) {
         List<AlarmEvent> es = ycbjAt.apply(s.code());
-        boolean faulty = false;
-        for (AlarmEvent e : es) if (!e.ended() && e.type() != null && FAULT_TYPES.contains(e.type())) faulty = true;
-        judge(now, s, offline.contains(s.mine()), alarmsOf(es), faulty, cal);
+        boolean faulty = false, calTail = false;
+        for (AlarmEvent e : es) {
+            if (!e.ended() && e.type() != null && FAULT_TYPES.contains(e.type())) faulty = true;
+            if (calibrationTail(e, s.valueTime())) calTail = true;
+        }
+        judge(now, s, offline.contains(s.mine()), alarmsOf(es), faulty, calTail, cal);
+    }
+
+    /**
+     * 读数时间 t 落在矿上这条标校记录（007）结束后的放宽时间里：只有实时比自己的记录晚的矿（哈密能源）有，别的矿标校只认实时状态位、前后不留余量。
+     * 12-09 哈密 CO：标校 11:11:52 结束，实时 11:15:36 标校位没了、读数还停在标气 141 上（用户 12-12 定和报警一样放宽 4 分钟）。
+     */
+    private boolean calibrationTail(AlarmEvent e, LocalDateTime t) {
+        Duration slack = p.mineEndSlack().get(e.mine());
+        return slack != null && t != null && Codes.T_CALIBRATE.equals(e.type()) && e.ended() && e.end() != null && !t.isBefore(e.end())
+                && !t.isAfter(e.end().plus(slack));
     }
 
     private static List<AlarmEvent> alarmsOf(List<AlarmEvent> es) {
@@ -310,19 +338,36 @@ final class RealtimeDetector {
         return out;
     }
 
-    private void judge(LocalDateTime now, Sensor s, boolean mineOffline, List<AlarmEvent> ycbj, boolean ycbjFault, CalibrationClock cal) {
-        if (s.valueTime() == null || s.type() == null) return;
-        if (Codes.FAULT_SENSOR_TYPES.contains(s.type())) return;
-        boolean analog = "MN".equals(s.valueType());
-        if (!analog && !switchJudged(s)) return;
+    private void judge(LocalDateTime now, Sensor s, boolean mineOffline, List<AlarmEvent> ycbj, boolean ycbjFault, boolean calTail, CalibrationClock cal) {
         Derived d = open.get(s.code());
-        // 停机补算从"判到哪了"往后喂，最多有一分钟是停机前已经判过的（上一段没写成、从断点重新喂也一样）：跳过，
-        // 不然开始前的正常读数会把它结束掉、再续上多算一次，刚结束的会又开一条（3.12a）
-        if (replaying && d != null && now.isBefore(d.active ? d.lastSeen : d.end)) return;
-        int st = s.status();
+        boolean live = d != null && d.active;
+        boolean analog = "MN".equals(s.valueType());
+        if (s.type() == null || Codes.FAULT_SENSOR_TYPES.contains(s.type()) || (!analog && !switchJudged(s))) {
+            // 报着的时候测点改了类型、值类型、名字（带上了"局扇"）：以后不再判它，收掉，不然永远停在进行中（第十五轮 #8）
+            statusRun.remove(s.code());
+            if (live) close(d, d.lastSeen, "RULE_CHANGED");
+            return;
+        }
         LocalDateTime t = s.valueTime();
+        if (t == null) { // 读数时间没了：读不到。甲烷、CO 照挂，别的结束
+            if (live && (mineOffline || d.gas == null)) close(d, d.lastSeen, mineOffline ? "MINE_OFFLINE" : "COLLECT_GAP");
+            return;
+        }
+        // 停机补算从"判到哪了"往后喂，最多有一分钟是停机前已经判过的（上一段没写成、从断点重新喂也一样）：跳过，
+        // 不然开始前的正常读数会把它结束掉、再续上多算一次，刚结束的会又开一条（3.12a；正好是收尾那条读数的由 closedFrame 挡）
+        if (replaying && d != null) {
+            if (now.isBefore(live ? d.lastSeen : d.end)) return;
+            if (live && t.isBefore(d.lastSeen)) {
+                // 别的测点带着扫一遍、这个测点手上还是停机前的旧读数：不看它的值，只看矿离没离线、是不是太久没读数了（第十五轮 #17）
+                if (mineOffline) close(d, d.lastSeen, "MINE_OFFLINE");
+                else if (d.gas == null && d.lastSeen.isBefore(now.minusMinutes(rules.onlineWindowMinutes()))) close(d, d.lastSeen, "COLLECT_GAP");
+                return;
+            }
+        }
+        int st = s.status();
         boolean stale = t.isBefore(now.minusMinutes(rules.onlineWindowMinutes()));
-        boolean notReal = (st & Codes.ST_NOT_REAL) != 0 || (s.warn() != null && FAULT_TYPES.contains(s.warn())) || ycbjFault || stale;
+        // 断线看状态位和矿上的报警记录，不看实时表的报警状态（WARN_STATUS 会卡在断线上，断线早结束了还挡着判；真断着的话报警记录里有，第十五轮 #9）
+        boolean notReal = (st & Codes.ST_NOT_REAL) != 0 || ycbjFault || stale;
         Double v = s.value();
         boolean hi = analog && v != null && positive(s.alarmMax()) && v >= s.alarmMax();
         boolean lo = analog && v != null && lowEnabled(s) && v <= s.alarmMin();
@@ -331,8 +376,8 @@ final class RealtimeDetector {
         if (bits == 0 || calibrating || notReal) statusRun.remove(s.code());
         else statusRun.putIfAbsent(s.code(), t);
 
-        boolean live = d != null && d.active;
         if (mineOffline) {
+            statusRun.remove(s.code()); // 恢复以后从新读数重新数（不然开始时间、编号和离线前那条一样，第十五轮 #7）
             if (live) close(d, d.lastSeen, "MINE_OFFLINE");
             return;
         }
@@ -351,6 +396,7 @@ final class RealtimeDetector {
             LocalDateTime end = d.lastSeen;
             for (AlarmEvent e : ycbj) if (e.key().equals(d.matchedKey)) end = e.until(now);
             close(d, end, "YCBJ_ENDED");
+            closedFrame.remove(s.code()); // 就是要拿这条读数另开
             live = false;
             if (bits != 0) statusRun.put(s.code(), t); // 只靠状态位的从这时候重新数，另开那条的开始（和编号）不能和原来那条一样
         }
@@ -374,7 +420,8 @@ final class RealtimeDetector {
             return;
         }
         Dir dir = hi ? Dir.HIGH : lo ? Dir.LOW : bits != 0 ? Dir.STATUS : null;
-        if (dir == null || coveredByYcbj(s.mine(), t, ycbj, now)) return;
+        if (dir == null || coveredByYcbj(s.mine(), t, ycbj, now) || calTail) return;
+        if (t.equals(closedFrame.get(s.code()))) return; // 矿离线、断线恢复了，可还是收尾前那条读数：等新的来
         LocalDateTime start = t;
         if (dir == Dir.STATUS) {
             // 只靠状态位：连着两次读数都带着；矿上的或平台的报警刚结束 6 分钟内的不算（状态位比报警多挂几分钟）
@@ -383,8 +430,9 @@ final class RealtimeDetector {
             if (d != null && d.dir != Dir.STATUS && !d.end.isBefore(t.minus(p.statusTrail()))) return;
             start = run;
         }
-        // 读数恢复后 3 分钟内又越限：接着原来那条（中间标校、断线过的另开一条）
-        if (d != null && "VALUE_RECOVERED".equals(d.closeReason) && !t.isAfter(d.end.plus(p.mergeGap()))) {
+        // 读数恢复后 3 分钟内又越限：接着原来那条（中间标校、断线过的另开一条）。方向不同的不能接（原来那条按原来的方向看是正常的，
+        // 下一轮又收掉，来回开关）；已经对上矿上记录的也不能接（那条不显示，接上去这次就看不到了）——第十五轮 #1、#3
+        if (d != null && d.dir == dir && d.unmatched() && "VALUE_RECOVERED".equals(d.closeReason) && !t.isAfter(d.end.plus(p.mergeGap()))) {
             resume(d, s);
             return;
         }
@@ -393,6 +441,7 @@ final class RealtimeDetector {
         Set<String> ended = new HashSet<>();
         for (AlarmEvent e : ycbj) if (e.ended()) ended.add(e.key());
         n.knownEnded = ended;
+        closedFrame.remove(s.code());
         open.put(s.code(), n);
     }
 
@@ -433,8 +482,8 @@ final class RealtimeDetector {
 
     /** 矿上已经报着，或者刚结束、这条读数还是结束前的（读数时间 ≤ 结束 + 90 秒；哈密能源 4 分钟，见 {@link DetectProperties#mineEndSlack}）：不另开 */
     private boolean coveredByYcbj(String mine, LocalDateTime t, List<AlarmEvent> ycbj, LocalDateTime now) {
-        for (AlarmEvent e : ycbj)
-            if (!e.start().isAfter(t.plus(p.matchSlack())) && !e.until(now).isBefore(t.minus(p.endSlack(mine)))) return true;
+        for (AlarmEvent e : ycbj) // 没结束的就是正报着（不拿 now 去比：矿的钟可能比库快）
+            if (!e.start().isAfter(t.plus(p.matchSlack())) && (!e.ended() || !e.until(now).isBefore(t.minus(p.endSlack(mine))))) return true;
         return false;
     }
 
@@ -487,7 +536,8 @@ final class RealtimeDetector {
         }
     }
 
-    private static void close(Derived d, LocalDateTime end, String reason) {
+    private void close(Derived d, LocalDateTime end, String reason) {
+        if (!"VALUE_RECOVERED".equals(reason)) closedFrame.put(d.sensor, d.lastSeen);
         d.active = false;
         d.end = end.isBefore(d.start) ? d.start : end;
         d.closeReason = reason;
@@ -500,18 +550,26 @@ final class RealtimeDetector {
         LocalDateTime from = d.start.minus(p.matchSlack()), to = d.until(now).plus(p.matchSlack());
         for (AlarmEvent e : ycbj) {
             if (e.start().isAfter(to) || e.until(now).isBefore(from) || d.knownEnded.contains(e.key())) continue;
-            // 重启接回来的不知道开的时候矿上哪几条已经结束了：开始早于它 2 分钟以前、又在它开始前就结束了的，就是"矿上结束后读数还超才另开"的那种
-            if (d.restored && e.ended() && e.start().isBefore(from) && e.until(now).isBefore(d.start)) continue;
+            if (endedBefore(d, e, now)) continue;
             d.ycbj = d.ycbj == Ycbj.UNREPORTED && !d.active ? Ycbj.LATE_MERGED : Ycbj.MERGED;
             d.matchedKey = e.key();
             d.matchedAt = now;
             d.dirty = true;
             return;
         }
-        if (d.ycbj == Ycbj.PENDING && !now.isBefore(d.detectedAt.plus(p.ycbjGrace()))) {
+        LocalDateTime seen = replaying || alarmsAsOf == null || alarmsAsOf.isAfter(now) ? now : alarmsAsOf;
+        if (d.ycbj == Ycbj.PENDING && !seen.isBefore(d.detectedAt.plus(p.ycbjGrace()))) {
             d.ycbj = Ycbj.UNREPORTED;
             d.dirty = true;
         }
+    }
+
+    /**
+     * 矿上这条在平台那条开始以前就结束了、隔得超过"旧读数"的时限：是"矿上结束后读数还超才另开"的那种，不能拿它来对
+     * （重启后 knownEnded 没了、30 分钟对账时都靠它认；第十五轮 #10）。
+     */
+    boolean endedBefore(Derived d, AlarmEvent e, LocalDateTime now) {
+        return e.ended() && e.until(now).isBefore(d.start.minus(p.endSlack(d.mine)));
     }
 
     static boolean positive(Double v) {

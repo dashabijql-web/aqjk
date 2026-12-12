@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -63,11 +64,11 @@ final class Incidents {
         Map<At, Level> top = new HashMap<>();
         for (AlarmEvent e : events)
             if (listed(e) && e.ended()) top.merge(at(e), e.level(), (a, b) -> rank(a) <= rank(b) ? a : b);
-        Map<At, Set<String>> absorbed = new HashMap<>();
+        Map<At, List<AlarmEvent>> absorbed = new HashMap<>();
         List<AlarmEvent> rest = new ArrayList<>(), ahead = new ArrayList<>();
         for (AlarmEvent e : events) {
             if (!listed(e)) continue;
-            if (e.ended() && top.get(at(e)) != e.level()) absorbed.computeIfAbsent(at(e), k -> new TreeSet<>()).add(e.type());
+            if (e.ended() && top.get(at(e)) != e.level()) absorbed.computeIfAbsent(at(e), k -> new ArrayList<>(1)).add(e);
             else (AlarmTally.effectiveStart(e, now) == null ? ahead : rest).add(e);
         }
         List<Run> runs = AlarmTally.runs(rest, now, merge, e -> true);
@@ -75,6 +76,7 @@ final class Incidents {
         if (!ahead.isEmpty())
             runs.addAll(AlarmTally.runs(ahead, ahead.stream().map(AlarmEvent::start).max(Comparator.naturalOrder()).orElseThrow(), merge, e -> true));
 
+        List<AlarmEvent> back = new ArrayList<>(); // 并给了超限的断线，超限自己又并进了正在报的那一行：断线单独给一行，别凭空没了（第十五轮 #25）
         for (Run r : runs) {
             List<AlarmEvent> done = r.members().stream().filter(AlarmEvent::ended).toList();
             LiveAlarm a = liveOf.get(r.first().sensor());
@@ -83,10 +85,12 @@ final class Incidents {
                 types.add(a.event().type());
                 List<AlarmEvent> same = r.members().stream().filter(e -> types.contains(e.type())).toList();
                 live.put(a.event().key(), new Repeat(AlarmTally.times(same), same.get(0).start()));
+                for (AlarmEvent e : done) if (types.contains(e.type())) back.addAll(Optional.ofNullable(absorbed.remove(at(e))).orElse(List.of()));
                 done = done.stream().filter(e -> !types.contains(e.type())).toList();
             }
             if (!done.isEmpty()) ended.add(endedOf(done, absorbed));
         }
+        for (Run r : AlarmTally.runs(back, now, merge, e -> true)) ended.add(endedOf(r.members(), Map.of()));
     }
 
     List<Ended> ended() {
@@ -99,7 +103,7 @@ final class Incidents {
         return r != null ? r : new Repeat(e.repeat(), e.start());
     }
 
-    private static Ended endedOf(List<AlarmEvent> done, Map<At, Set<String>> absorbed) {
+    private static Ended endedOf(List<AlarmEvent> done, Map<At, List<AlarmEvent>> absorbed) {
         String type = done.stream().map(AlarmEvent::type).min(Comparator.naturalOrder()).orElseThrow(); // 001 超限 < 002 断电 < 003 馈电异常
         List<AlarmEvent> same = done.stream().filter(e -> e.type().equals(type)).toList();
         AlarmEvent main = same.get(same.size() - 1);
@@ -108,13 +112,21 @@ final class Incidents {
         Double peak = null;
         for (AlarmEvent e : done) {
             others.add(e.type());
-            others.addAll(absorbed.getOrDefault(at(e), Set.of()));
-            if (e.end() != null && (end == null || e.end().isAfter(end))) end = e.end();
-            peak = worse(peak, e);
+            end = later(end, e);
+            for (AlarmEvent x : absorbed.getOrDefault(at(e), List.of())) {
+                others.add(x.type());
+                end = later(end, x);
+            }
+            // 只比和主报警同一个方向的：馈电异常的最大值库里全是 0，会把"氧气最低 17.5"改成 0（第十五轮 #24）
+            if (e.low() == main.low()) peak = worse(peak, e);
         }
         others.remove(type);
         return new Ended(main, List.copyOf(others), AlarmTally.times(done), done.get(0).start(), end, seconds(same), peak,
                 same.stream().allMatch(AlarmEvent::estimated));
+    }
+
+    private static LocalDateTime later(LocalDateTime end, AlarmEvent e) {
+        return e.end() != null && (end == null || e.end().isAfter(end)) ? e.end() : end;
     }
 
     /** 报着的总秒数：几条的 [开始, 结束] 并起来（es 按开始时间排好）。 */

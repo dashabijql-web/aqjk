@@ -1,6 +1,7 @@
 package com.xkjt.aqjk.screen;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -64,6 +65,11 @@ public class ScreenProjector {
 
     /** 已结束的报警给多少条（按结束时间新的在前）。 */
     static final int ENDED_MAX = 40;
+    /**
+     * 5 分钟统计判出、矿上没传的井下甲烷 / CO 超限：结束在这么久以内的，排不进前 40 条也照给——统计晚 5～20 分钟才到，这中间别的报警结束得多了
+     * 会把它挤出去，页面收不到就不念、不出横幅（第十五轮 #26；和前端 useStatNotice 的 1 小时一致）
+     */
+    static final Duration STAT_GAS_KEEP = Duration.ofMinutes(60);
     /** 曲线、逐小时多少个小时。 */
     static final int HOURS = 24;
     /** 缓存最多存几种矿的组合（账号的矿范围就那么几种；超过就不缓存，照样算）。 */
@@ -389,7 +395,12 @@ public class ScreenProjector {
         live.sort(Comparator.comparing(AlarmRow::start).reversed().thenComparing(AlarmRow::id));
         ended.sort(Comparator.comparing(Done::end).reversed().thenComparing(d -> d.row().id()));
         List<AlarmRow> out = new ArrayList<>(live);
-        ended.stream().limit(ENDED_MAX).map(Done::row).forEach(out::add);
+        int n = 0;
+        for (Done d : ended) {
+            AlarmRow r = d.row();
+            boolean statGas = AlarmEvent.STAT.equals(r.source()) && r.unreported() && r.gas() != null && !d.end().isBefore(now.minus(STAT_GAS_KEEP));
+            if (n++ < ENDED_MAX || statGas) out.add(r);
+        }
         return out;
     }
 

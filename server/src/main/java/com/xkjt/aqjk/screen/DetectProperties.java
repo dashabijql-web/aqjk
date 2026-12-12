@@ -25,7 +25,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param watermarkEvery "判到哪了"隔多久记一次本机库（collect_watermark；重启后从这算缺口）
  * @param mineEndSlack   个别矿的 ycbjEndSlack（矿编码 → 多久；没写的矿用上面那个）。哈密能源的实时数据比它自己的报警、统计晚将近 3 分钟：
  *                       12-05 风速超限矿上报到 10:20:59，同一次 10:22:41～10:23:41 才在实时里出现，90 秒挡不住、平台又另开一条"矿上没传"。
- *                       用户 12-12 定哈密放宽到 4 分钟，矿上把延迟修好就从 application.yml 去掉
+ *                       用户 12-12 定哈密放宽到 4 分钟，矿上把延迟修好就从 application.yml 去掉。矿上的标校记录（007）结束后这么久以内的实时超限也不判（同一天定）：
+ *                       12-09 CO 标校 11:11:52 结束，实时 11:15:36 标校位没了、读数还停在标气上
  */
 @ConfigurationProperties("aqjk.detect")
 public record DetectProperties(

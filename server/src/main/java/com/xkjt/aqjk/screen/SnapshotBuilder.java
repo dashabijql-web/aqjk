@@ -198,7 +198,7 @@ final class SnapshotBuilder {
         }
         for (AlarmEvent e : events) {
             if (e.fromMine() || e.ended()) continue;
-            LiveAlarm a = platformLive(e, byCode.get(e.sensor()), bySensor.get(e.sensor()));
+            LiveAlarm a = platformLive(e, byCode.get(e.sensor()), bySensor.get(e.sensor()), now);
             if (a != null) bySensor.put(e.sensor(), a);
         }
         List<LiveAlarm> live = new ArrayList<>(bySensor.values());
@@ -263,7 +263,7 @@ final class SnapshotBuilder {
             recent = List.copyOf(recent);
             if (rtLoaded) {
                 ongoing = offline ? List.of() : List.copyOf(live);
-                gasBefore = !offline ? List.of() : gasBeforeOffline(live, events, byCode, lastSeen);
+                gasBefore = !offline ? List.of() : gasBeforeOffline(live, events, byCode, lastSeen, now);
             }
         }
 
@@ -314,7 +314,7 @@ final class SnapshotBuilder {
                 .orElseGet(() -> hit != null && hit.level() == Level.ALARM ? hit
                         : group.stream().filter(e -> e.level() == Level.ALARM).findFirst().orElse(group.get(0)));
         List<String> comp = group.stream().filter(e -> e != main).map(AlarmEvent::type).sorted().toList();
-        boolean lost = broken || comp.stream().anyMatch(FAULT_TYPES::contains);
+        boolean lost = !online(s, now) || comp.stream().anyMatch(FAULT_TYPES::contains) || broken;
 
         // 读数正常从几点起（采集器按状态位、读数记的，见 readingNormal；实时表报警状态卡在断线上不算数——第十四轮 ④ 说的"WARN_STATUS 卡死"）
         LocalDateTime recovered = null;
@@ -366,7 +366,7 @@ final class SnapshotBuilder {
      * 平台判的、没结束的一条（3.9a）。同一测点矿上正报着报警档的：只出矿上那条（平台这条马上会"对上"）；矿上只报着断线 / 故障 / 预警的：
      * 合成一条，平台这条为主、矿上的做伴生。测点断线 / 故障时读数不可信（平台判的甲烷 / CO 断线照挂，峰值是断线前的）。
      */
-    private static LiveAlarm platformLive(AlarmEvent e, Sensor s, LiveAlarm mine) {
+    private LiveAlarm platformLive(AlarmEvent e, Sensor s, LiveAlarm mine, LocalDateTime now) {
         if (mine != null && mine.event().level() == Level.ALARM) return null;
         List<String> comp = List.of();
         if (mine != null) {
@@ -374,7 +374,7 @@ final class SnapshotBuilder {
             c.add(mine.event().type());
             comp = c.stream().distinct().sorted().toList();
         }
-        boolean lost = s == null || broken(s) || comp.stream().anyMatch(FAULT_TYPES::contains);
+        boolean lost = s == null || broken(s) || !online(s, now) || comp.stream().anyMatch(FAULT_TYPES::contains); // 读数太久没更新的也不可信
         return new LiveAlarm(e, comp, s == null ? null : s.value(), s == null ? null : s.other(), s == null ? null : switchText(s), lost, null, null);
     }
 
@@ -383,8 +383,8 @@ final class SnapshotBuilder {
      * 收了尾（MINE_OFFLINE），离线前没恢复的照样给（3.9a，第十四轮 ④：离线前气体报警照旧进 gasBeforeOffline）——只要这次离线收的
      * （结束时刻不早于最后看到这个矿 30 分钟以前）。
      */
-    private static List<LiveAlarm> gasBeforeOffline(List<LiveAlarm> live, List<AlarmEvent> events, Map<String, Sensor> byCode,
-            LocalDateTime lastSeen) {
+    private List<LiveAlarm> gasBeforeOffline(List<LiveAlarm> live, List<AlarmEvent> events, Map<String, Sensor> byCode, LocalDateTime lastSeen,
+            LocalDateTime now) {
         List<LiveAlarm> out = new ArrayList<>();
         for (LiveAlarm a : live) if (a.event().gas() != null && a.event().level() == Level.ALARM) out.add(a);
         if (lastSeen != null)
@@ -392,7 +392,7 @@ final class SnapshotBuilder {
                 if (e.fromMine() || !e.ended() || !"MINE_OFFLINE".equals(e.closeReason()) || e.gas() == null || e.level() != Level.ALARM) continue;
                 if (e.end() == null || e.end().isBefore(lastSeen.minusMinutes(30))) continue;
                 if (out.stream().anyMatch(a -> a.event().sensor().equals(e.sensor()))) continue;
-                out.add(platformLive(e, byCode.get(e.sensor()), null));
+                out.add(platformLive(e, byCode.get(e.sensor()), null, now));
             }
         out.sort(Comparator.comparing((LiveAlarm a) -> a.event().start()).reversed().thenComparing(a -> a.event().key()));
         return List.copyOf(out);

@@ -5,9 +5,15 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZonedDateTime;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.TransactionException;
 
 import com.xkjt.aqjk.local.LocalDb;
 import com.xkjt.aqjk.oracle.DbTime;
@@ -32,8 +38,16 @@ final class DerivedAlarmStore {
               address = excluded.address, unit = excluded.unit, peak_value = excluded.peak_value, peak_time = excluded.peak_time,
               last_value = excluded.last_value, end_time = excluded.end_time, last_seen_time = excluded.last_seen_time,
               end_ms = excluded.end_ms, repeat_count = excluded.repeat_count, state = excluded.state, close_reason = excluded.close_reason,
-              ycbj_match_state = excluded.ycbj_match_state, matched_ycbj_key = excluded.matched_ycbj_key,
-              matched_at = excluded.matched_at, updated_at = excluded.updated_at""";
+              ycbj_match_state = %s, matched_ycbj_key = %s, matched_at = %s, updated_at = excluded.updated_at"""
+            .formatted(keepMatched("ycbj_match_state"), keepMatched("matched_ycbj_key"), keepMatched("matched_at"));
+
+    /** 库里已经对上矿上记录的，晚写回来的旧对象（补峰值那次没写成的）不能把它改回没对上（第十五轮 #15） */
+    private static String keepMatched(String col) {
+        return "CASE WHEN derived_alarm.ycbj_match_state IN ('MERGED', 'LATE_MERGED') AND excluded.ycbj_match_state NOT IN ('MERGED', 'LATE_MERGED')"
+                + " THEN derived_alarm." + col + " ELSE excluded." + col + " END";
+    }
+
+    private static final Logger log = LoggerFactory.getLogger(DerivedAlarmStore.class);
 
     private final JdbcTemplate jdbc;
     private final LocalDb db;
@@ -45,9 +59,40 @@ final class DerivedAlarmStore {
         this.ruleVersion = ruleVersion;
     }
 
-    /** 写一批（一个事务）；写成了给每条补上本机库的 id。 */
+    /**
+     * 写一批（一个事务）；写成了给每条补上本机库的 id。写不进去（磁盘满、被锁住）整批抛出去，下一轮再写；
+     * 是哪一条自己的内容不对（违反约束、缺东西）就一条条写：好的照样写进去，坏的记 ERROR、跳过——不然它一条能让这个库以后什么都写不进去（第十五轮 #21）。
+     */
     void save(List<Derived> ds, long nowMs) {
         if (ds.isEmpty()) return;
+        try {
+            write(ds, nowMs);
+            return;
+        } catch (RuntimeException e) {
+            if (!badRow(e)) throw e;
+        }
+        for (Derived d : ds) {
+            try {
+                write(List.of(d), nowMs);
+            } catch (RuntimeException e) {
+                if (!badRow(e)) throw e;
+                log.error("平台判出的这条写不进本机库，跳过（别的照写）：{}（矿 {} 测点 {} 开始 {} 结束 {}）", d, d.mine, d.sensor, d.start, d.end, e);
+            }
+        }
+    }
+
+    /** 是这一行自己的内容不对（SQLite 约束错误 19，或拼参数时就出错），不是库写不进去 */
+    private static boolean badRow(Throwable e) {
+        boolean db = false;
+        for (Throwable x = e; x != null; x = x.getCause()) {
+            if (x instanceof SQLException s && (s.getErrorCode() & 0xff) == 19) return true;
+            db |= x instanceof SQLException || x instanceof DataAccessException || x instanceof TransactionException;
+        }
+        return !db;
+    }
+
+    private void write(List<Derived> ds, long nowMs) {
+        Map<Derived, Long> ids = new IdentityHashMap<>(); // 事务成了才补到对象上（没成的话库里没有这一行）
         db.tx().executeWithoutResult(st -> {
             for (Derived d : ds) {
                 jdbc.update(UPSERT, d.uid, d.db, d.mine, d.sourceKind(), d.sensor, d.sensorType, nz(d.address), nz(d.unit), d.alarmType,
@@ -55,15 +100,16 @@ final class DerivedAlarmStore {
                         fmt(d.lastSeen), ms(d.start), d.end == null ? null : ms(d.end), d.repeat, d.active ? "ACTIVE" : "ENDED",
                         d.closeReason, d.ycbj.name(), d.matchedKey, d.matchedAt == null ? null : ms(d.matchedAt), ruleVersion,
                         d.backfilled ? 1 : 0, fmt(d.slotStart), fmt(d.slotEnd), d.estimated ? 1 : 0, d.meta, nowMs, nowMs);
-                if (d.id == null) d.id = jdbc.queryForObject("SELECT id FROM derived_alarm WHERE event_uid = ?", Long.class, d.uid);
+                if (d.id == null) ids.put(d, jdbc.queryForObject("SELECT id FROM derived_alarm WHERE event_uid = ?", Long.class, d.uid));
             }
         });
+        ids.forEach((d, id) -> d.id = id);
     }
 
-    /** 这个库近期的（start 不早于 from 的，和还没结束的）：并进计数、对账时用 */
+    /** 这个库近期的（from 以后开始的、还没结束的、from 以后才结束的——持续好几天的长报警刚恢复也要）：并进计数、对账时用 */
     List<Derived> loadSince(String dbKey, LocalDateTime from, SensorRules rules) {
-        return jdbc.query("SELECT * FROM derived_alarm WHERE db_key = ? AND (state = 'ACTIVE' OR start_ms >= ?)", (rs, i) -> row(rs, rules),
-                dbKey, ms(from));
+        return jdbc.query("SELECT * FROM derived_alarm WHERE db_key = ? AND (state = 'ACTIVE' OR start_ms >= ? OR end_ms >= ?)",
+                (rs, i) -> row(rs, rules), dbKey, ms(from), ms(from));
     }
 
     /** 这个测点 [from, to] 里有过的平台判出的（实时的、统计的；统计判的看要不要另算） */

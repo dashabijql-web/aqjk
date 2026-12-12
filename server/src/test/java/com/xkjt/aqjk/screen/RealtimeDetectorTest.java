@@ -163,6 +163,7 @@ class RealtimeDetectorTest {
         Sensor power = s(code(GJH, "4002", "P1"), "4002", "分站电源", 1.0, Codes.ST_OVER, "2026-12-11 10:00:00", 0.5, null, null, null, "MN", null);
         run("2026-12-11 10:00:05", ch4("2026-12-11 10:00:00", 1.5, 0), tempHot, power);
         assertThat(det.current()).hasSize(2);
+        ycbj.add(ycbj(TEMP, Codes.T_BREAK, "2026-12-11 10:00:50", null)); // 温度的断线矿上报了（状态位没带）
         run("2026-12-11 10:01:05", ch4("2026-12-11 10:01:00", 0.0, Codes.ST_SENSOR_FAULT),
                 s(TEMP, "0003", "机电硐室温度", 0.0, 0, "2026-12-11 10:01:00", 30.0, null, null, null, "MN", Codes.T_BREAK), power);
         Derived ch4 = det.current().stream().filter(x -> x.sensor.equals(CH4)).findFirst().orElseThrow();

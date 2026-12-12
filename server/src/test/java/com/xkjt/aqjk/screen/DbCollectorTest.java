@@ -79,6 +79,8 @@ class DbCollectorTest {
         DbException alarmError;
         boolean failRealtime, failFull;
         LocalDateTime failStatsFrom;
+        /** 查一次日表花多久（拨钟） */
+        Duration readingCost = Duration.ZERO;
         /** 库的时钟比本机快多少 */
         Duration skew = Duration.ofSeconds(30);
 
@@ -108,6 +110,7 @@ class DbCollectorTest {
         @Override
         public List<Rows.Reading> readings(String sensorCode, LocalDateTime from, LocalDateTime to) {
             calls.add("readings " + sensorCode + " " + DbTime.fmt(from) + " ~ " + DbTime.fmt(to));
+            clock.plus(readingCost);
             return List.copyOf(readings);
         }
 

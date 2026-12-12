@@ -565,15 +565,24 @@ public class Reconcile {
         Map<String, Integer> top = new HashMap<>();
         List<String> rank = List.of("alarm", "warn", "fault");
         for (Alarm a : all) if (a.end() != null) top.merge(a.key(), rank.indexOf(a.lv()), Math::min);
-        Map<String, Set<String>> absorbed = new HashMap<>();
+        Map<String, List<Alarm>> absorbed = new HashMap<>();
         List<Alarm> rest = new ArrayList<>();
         for (Alarm a : all) {
-            if (a.end() != null && rank.indexOf(a.lv()) > top.get(a.key())) absorbed.computeIfAbsent(a.key(), k -> new TreeSet<>()).add(a.type());
+            if (a.end() != null && rank.indexOf(a.lv()) > top.get(a.key())) absorbed.computeIfAbsent(a.key(), k -> new ArrayList<>()).add(a);
             else rest.add(a);
         }
         record Row(String id, String end, long sec, String comp, long times, String first, String src, boolean unreported, Double value, Double limit, boolean low, String from) {}
         Map<String, Row> rows = new HashMap<>();
-        for (List<Alarm> run : runs(rest, now)) {
+        // 并给超限的断线，超限自己又归了正在报的那一行：断线单独成行
+        List<Alarm> back = new ArrayList<>();
+        List<List<Alarm>> runs = new ArrayList<>(runs(rest, now));
+        for (List<Alarm> run : runs) {
+            String sensor = run.get(0).sensor();
+            if (run.stream().anyMatch(a -> a.id().equals(liveId.get(sensor))))
+                for (Alarm a : run) if (a.end() != null && live.get(sensor).contains(a.type())) back.addAll(Optional.ofNullable(absorbed.remove(a.key())).orElse(List.of()));
+        }
+        runs.addAll(runs(back, now));
+        for (List<Alarm> run : runs) {
             List<Alarm> done = run.stream().filter(a -> a.end() != null).toList();
             String sensor = run.get(0).sensor();
             if (run.stream().anyMatch(a -> a.id().equals(liveId.get(sensor)))) done = done.stream().filter(a -> !live.get(sensor).contains(a.type())).toList();
@@ -583,7 +592,13 @@ public class Reconcile {
             Alarm main = same.get(same.size() - 1);
             Set<String> comp = new TreeSet<>();
             Map<String, Integer> times = new HashMap<>();
-            for (Alarm a : done) { comp.add(a.type()); comp.addAll(absorbed.getOrDefault(a.key(), Set.of())); times.merge(a.start(), a.times(), Math::max); }
+            String end = "";
+            for (Alarm a : done) {
+                times.merge(a.start(), a.times(), Math::max);
+                List<Alarm> both = new ArrayList<>(absorbed.getOrDefault(a.key(), List.of()));
+                both.add(a);
+                for (Alarm x : both) { comp.add(x.type()); if (x.end().compareTo(end) > 0) end = x.end(); }
+            }
             comp.remove(type);
             long sec = 0;
             LocalDateTime reach = LocalDateTime.MIN;
@@ -595,9 +610,9 @@ public class Reconcile {
             Sensor x = sensors.get(sensor);
             boolean low = x != null && low(x, main);
             Double value = null;
-            for (Alarm a : done) { boolean l = x != null && low(x, a); value = worst(value, l ? a.min() : a.max(), !l); }
+            for (Alarm a : done) if ((x != null && low(x, a)) == low) value = worst(value, low ? a.min() : a.max(), !low); // 只比和主报警同一个方向的
             String from = f.matched.stream().filter(p -> main.id().equals(p.matched())).max(Comparator.comparing(Alarm::start)).map(Alarm::id).orElse(null);
-            rows.put(main.id(), new Row(main.id(), done.stream().map(Alarm::end).max(Comparator.naturalOrder()).get(), sec, String.join(",", comp),
+            rows.put(main.id(), new Row(main.id(), end, sec, String.join(",", comp),
                     times.values().stream().mapToInt(Integer::intValue).sum(), done.get(0).start(), main.src(), main.unreported(), value,
                     main.platform() ? main.limit() : x == null ? null : low ? x.alarmMin() : x.alarmMax(), low, from));
         }

@@ -68,9 +68,9 @@ public record AlarmEvent(String key, String mine, String sensor, String sensorTy
         return Codes.level(type, sensorType);
     }
 
-    /** 报警持续到什么时候：结束了是结束时间（读不出来当开始时间），没结束是 now。 */
+    /** 报警持续到什么时候：结束了是结束时间（读不出来当开始时间），没结束是 now（矿的钟比库快、开始时间比 now 还晚时是开始时间，别倒过来）。 */
     public LocalDateTime until(LocalDateTime now) {
-        return ended ? (end == null ? start : end) : now;
+        return ended ? (end == null ? start : end) : now.isAfter(start) ? now : start;
     }
 
     /** 报警期间 [start, until] 和 [from, to) 有没有重叠（开始、结束在同一秒的也算占了那一刻）。 */
