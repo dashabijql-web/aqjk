@@ -41,6 +41,26 @@ class OracleDbTest {
     }
 
     @Test
+    void queryTimingsSeparateStatementsEvenWhenErrorsAreHandledInsideTransaction() {
+        open();
+        jdbc.responder = sql -> { if (sql.contains("bad")) throw new SQLTimeoutException(); return List.of(); };
+        db.read(QueryKind.REALTIME, "采集", session -> {
+            session.named("测点").list("select x from t", rs -> 1);
+            var alarms = session.named("增量").withTimeout(8);
+            assertThrows(SQLTimeoutException.class, () -> alarms.list("select bad from t", rs -> 1));
+            alarms.list("select x from t", rs -> 1);
+            return null;
+        });
+        var samples = db.timings.drain();
+        assertEquals(2, samples.size());
+        assertEquals(1, samples.get("测点").count());
+        assertEquals(2, samples.get("增量").count());
+        assertEquals(1, samples.get("增量").errors());
+        assertTrue(samples.get("增量").totalMicros() >= samples.get("增量").maxMicros());
+        assertTrue(db.timings.drain().isEmpty());
+    }
+
+    @Test
     void readOnlyTransactionFirstThenRollback() {
         jdbc.responder = sql -> List.<Object[]>of(new Object[] { "a" }, new Object[] { "b" });
         List<String> r = open().read(QueryKind.REALTIME, "实时表", s -> s.list("select x from t where c = ?", rs -> rs.getString(1), "652201028630"));

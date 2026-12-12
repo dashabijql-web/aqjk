@@ -29,13 +29,17 @@ public final class ReadSession {
     private final int timeoutSeconds;
     private final int fetchSize;
     private final int maxRows;
+    private final QueryTimings timings;
+    private final String label;
 
-    ReadSession(String db, Connection conn, int timeoutSeconds, int fetchSize, int maxRows) {
+    ReadSession(String db, Connection conn, int timeoutSeconds, int fetchSize, int maxRows, QueryTimings timings, String label) {
         this.db = db;
         this.conn = conn;
         this.timeoutSeconds = timeoutSeconds;
         this.fetchSize = fetchSize;
         this.maxRows = maxRows;
+        this.timings = timings;
+        this.label = label;
     }
 
     /**
@@ -43,7 +47,12 @@ public final class ReadSession {
      * 增量偶尔取得多时不至于撞上实时表的 3 秒限时、把整轮拖垮）。
      */
     public ReadSession withTimeout(int seconds) {
-        return new ReadSession(db, conn, Math.max(1, seconds), fetchSize, maxRows);
+        return new ReadSession(db, conn, Math.max(1, seconds), fetchSize, maxRows, timings, label);
+    }
+
+    /** 区分同一事务内不同查询，传固定业务名，不能传查询参数。 */
+    public ReadSession named(String name) {
+        return new ReadSession(db, conn, timeoutSeconds, fetchSize, maxRows, timings, name);
     }
 
     /** 查出所有行，每行用 mapper 转成一个对象。 */
@@ -56,6 +65,8 @@ public final class ReadSession {
     /** 逐行回调（行很多时不用先攒成列表）。 */
     public void each(String sql, RowCallback cb, Object... params) throws SQLException {
         SqlGuard.check(sql);
+        long start = System.nanoTime();
+        boolean failed = true;
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setQueryTimeout(timeoutSeconds);
             ps.setFetchSize(fetchSize);
@@ -69,6 +80,12 @@ public final class ReadSession {
                     cb.row(rs);
                 }
             }
+            failed = false;
+        } catch (SQLException e) {
+            failed = true;
+            throw e;
+        } finally {
+            timings.record(label, (System.nanoTime() - start) / 1000, failed);
         }
     }
 

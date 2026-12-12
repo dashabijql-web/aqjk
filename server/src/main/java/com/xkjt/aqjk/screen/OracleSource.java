@@ -114,9 +114,9 @@ final class OracleSource implements Source {
         return db.read(QueryKind.REALTIME, "实时", s -> {
             LocalDateTime now = now(s);
             Map<String, LocalDateTime> last = new HashMap<>();
-            s.each(MINES_SQL.formatted(mineInfo.name(), marks), rs -> last.put(rs.getString(1), DbTime.parse(rs.getString(2))),
+            s.named("矿井上传").each(MINES_SQL.formatted(mineInfo.name(), marks), rs -> last.put(rs.getString(1), DbTime.parse(rs.getString(2))),
                     mineCodes.toArray());
-            List<Sensor> sensors = s.list(SENSORS_SQL.formatted(sensorInfo.name(), marks), OracleSource::sensor, mineCodes.toArray());
+            List<Sensor> sensors = s.named("实时测点").list(SENSORS_SQL.formatted(sensorInfo.name(), marks), OracleSource::sensor, mineCodes.toArray());
             List<Alarm> changes = null;
             DbException alarmError = null;
             if (alarmSince != null) {
@@ -126,7 +126,7 @@ final class OracleSource implements Source {
                     List<Alarm> rows = new ArrayList<>();
                     for (Table t : alarmTables(now)) {
                         Object[] params = params(DbTime.fmt(alarmSince), UPDATETIME_MAX, List.of());
-                        inc.each(ALARM_INC_SQL.formatted(t.name(), marks), alarmInto(rows), params);
+                        inc.named("报警增量").each(ALARM_INC_SQL.formatted(t.name(), marks), alarmInto(rows), params);
                     }
                     changes = rows;
                 } catch (DbException e) {
@@ -138,7 +138,7 @@ final class OracleSource implements Source {
             List<Rows.Station> stations = null;
             try {
                 String sql = STATIONS_SQL.formatted(tc.fixed(TableCatalog.STATION_INFO).name(), marks);
-                stations = s.list(sql, rs -> new Rows.Station(trim(rs.getString(1)), trim(rs.getString(2)), trim(rs.getString(3)),
+                stations = s.named("分站状态").list(sql, rs -> new Rows.Station(trim(rs.getString(1)), trim(rs.getString(2)), trim(rs.getString(3)),
                         DbTime.parse(rs.getString(4)), trim(rs.getString(5)), trim(rs.getString(6))), mineCodes.toArray());
             } catch (SQLException | DbException e) {
                 // 详情缺分站状态时明确标未载入，不拖掉同轮已读的首页测点和报警。
@@ -274,7 +274,7 @@ final class OracleSource implements Source {
     }
 
     private LocalDateTime now(ReadSession s) throws SQLException {
-        List<String> r = s.list(NOW_SQL, rs -> rs.getString(1));
+        List<String> r = s.named("库时钟").list(NOW_SQL, rs -> rs.getString(1));
         LocalDateTime t = r.isEmpty() ? null : DbTime.parse(r.get(0));
         if (t == null) throw new DbException(db.key(), DbException.Kind.SQL, db.name() + "取不到库的时钟");
         return t;

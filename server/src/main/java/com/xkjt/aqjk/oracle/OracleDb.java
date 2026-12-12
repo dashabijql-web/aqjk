@@ -60,6 +60,8 @@ public final class OracleDb implements AutoCloseable {
     private final ScheduledExecutorService collector;
     private final AtomicBoolean retryPending = new AtomicBoolean();
 
+    final QueryTimings timings = new QueryTimings();
+
     private final Object healthLock = new Object();
     private Instant lastOk;
     private Instant lastFail;
@@ -168,7 +170,7 @@ public final class OracleDb implements AutoCloseable {
                     st.setQueryTimeout(timeout);
                     st.execute("SET TRANSACTION READ ONLY");
                 }
-                T r = work.run(new ReadSession(key, c, timeout, p.fetchSize(), p.maxRows()));
+                T r = work.run(new ReadSession(key, c, timeout, p.fetchSize(), p.maxRows(), timings, label));
                 ok();
                 return r;
             } finally {

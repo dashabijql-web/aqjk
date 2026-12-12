@@ -1,5 +1,6 @@
 package com.xkjt.aqjk.oracle;
 
+import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -62,6 +63,23 @@ public class OracleDbs implements DisposableBean {
     @Scheduled(cron = "0 1,5,15 0 * * *", zone = "Asia/Shanghai")
     public void dailyRefresh() {
         dbs.values().forEach(db -> db.refreshTablesAsync("每天换表"));
+    }
+
+    /** A9 每五分钟记录 JVM 内存与各库上一周期的单条查询耗时，无查询参数，不触发 GC、不额外查库。 */
+    @Scheduled(fixedDelay = 300_000, initialDelay = 60_000)
+    public void performance() {
+        if (dbs.isEmpty()) return;
+        var memory = ManagementFactory.getMemoryMXBean();
+        var heap = memory.getHeapMemoryUsage();
+        var runtime = ManagementFactory.getRuntimeMXBean();
+        log.info("A9 JVM startMs={} uptimeMs={} heapBytes={} committedBytes={} maxBytes={} nonHeapBytes={}",
+                runtime.getStartTime(), runtime.getUptime(), heap.getUsed(), heap.getCommitted(), heap.getMax(),
+                memory.getNonHeapMemoryUsage().getUsed());
+        for (var db : dbs.values()) {
+            db.timings.drain().forEach((name, t) ->
+                    log.info("A9 SQL db={} query={} count={} errors={} avgUs={} maxUs={}", db.key(), name, t.count(),
+                            t.errors(), t.totalMicros() / t.count(), t.maxMicros()));
+        }
     }
 
     /** 库的键（xj / sg / tg）→ 库；没配或没启用时抛 IllegalArgumentException。 */
