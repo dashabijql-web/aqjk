@@ -11,9 +11,10 @@
         <div v-else class="r2">测点有数据 <b class="num">{{ mine.sensorsOnline }}</b><span class="num">/{{ mine.sensors }}</span>（{{ pct }}%）</div>
         <!-- 有进行中的报警、故障：直接列出前 3 条（排法和实时报警一样），多的写还有几条；没有就写今天的次数 -->
         <template v-if="live.length">
-          <div v-for="a in live.slice(0, 3)" :key="a.id" class="r3 hot" :class="a.level">
+          <div v-for="a in live.slice(0, 3)" :key="rootId(a)" class="r3 hot" :class="a.level">
             <span class="w">{{ what(a) }}</span>
-            <b v-if="typeof a.value === 'number'" class="num v">{{ valueText(a) }}</b>
+            <i v-if="srcTag(a)" class="src-tag">{{ srcTag(a).text }}</i>
+            <b v-if="typeof a.value === 'number'" class="num v"><span v-if="isLost(a)" class="lost">断线前</span>{{ valueText(a) }}</b>
             <em>{{ a.address }}</em>
             <span class="du num">{{ duration(liveSeconds(a)) }}</span>
           </div>
@@ -22,6 +23,7 @@
         <!-- 离线前还有没恢复的甲烷 / CO 报警：优先提示（第十二轮第 6 题 10） -->
         <div v-else-if="mine.status === 'offline' && before.length" class="r3 hot alarm"><span class="w">离线前未恢复：{{ what(before[0]) }}</span><b v-if="typeof before[0].value === 'number'" class="num v">{{ valueText(before[0]) }}</b><em>{{ before[0].address }}</em></div>
         <div v-else-if="mine.status === 'unknown'" class="r3 dq">{{ mine.dq?.state === 'loading' ? '数据载入中…' : mine.lastTime != null ? '报警数据没取到，有没有报警暂时不知道' : '数据库连接中断，暂时取不到这个矿的数据' }}</div>
+        <div v-else-if="mine.status !== 'offline' && gone.length" class="r3 hot alarm"><span class="w">测点已失效，未收到结束：{{ what(gone[0].alarm) }}</span><em>{{ gone[0].alarm.address }}</em></div>
         <div v-else class="r3">今日报警 <b class="num">{{ mine.alarmToday ?? '—' }}</b> 次 · 故障 <b class="num">{{ mine.faultToday ?? '—' }}</b> 次</div>
         <div class="r4"><span v-if="rtFrozen" class="dq">数据停在 {{ mine.dq.rtP.stop }}（{{ lagText(mine.dq.rtP.lag) }}）</span><span v-else>最后上传 {{ ago(mine.lastTime, serverNow(now) - (mine.dbOffset || 0)) }}</span><span class="act" :class="{ hot: live.length, fault: live.length && live.every((a) => a.level === 'fault') }">{{ actText }}</span></div>
       </div>
@@ -35,7 +37,8 @@ import { statusOf } from '../../config/dict'
 import { useNow, serverNow } from '../../composables/useNow'
 import { lagText } from '../../composables/useDataHealth'
 import { ago, duration, parseTime } from '../../utils/format'
-import { what, valueText, liveOf } from '../../utils/alarmText'
+import { what, valueText, liveOf, srcTag, isLost } from '../../utils/alarmText'
+import { rootId } from '../../composables/alarmBaseline'
 import { LITE } from '../../config/lite'
 
 const props = defineProps({
@@ -80,6 +83,7 @@ const pct = computed(() => {
 const live = computed(() => (props.mine ? liveOf(props.alarms, [props.mine], props.mine.code) : []))
 const liveSeconds = (a) => Math.max(0, Math.round((serverNow(now.value) - parseTime(a.start)) / 1000)) // 按后端的钟（第十二轮 #26），连不上时停住（第十三轮 #9）
 const before = computed(() => props.mine?.gasBeforeOffline || [])
+const gone = computed(() => props.mine?.gasRemoved || [])
 // 数据新鲜度（A5）：有旧数但滞后 / 中断。实时、报警分开看（第十三轮 #4）：实时停了才把"最后上传"换成"数据停在"
 const rtFrozen = computed(() => !!props.mine?.dq?.rtFrozen)
 const stName = computed(() => {
@@ -135,6 +139,7 @@ const actText = computed(() => (!live.value.length ? '切至巡视卡 ›' : liv
 .r3.hot .w { color: #ffa3b0; }
 .r3.hot.fault .w { color: #ffc47e; }
 .r3.hot .v { color: #ff8091; }
+.r3 .src-tag { font-size: 11px; line-height: 15px; padding: 0 3px; }
 .r3 em { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-style: normal; color: #7f9cbd; }
 .r3 .du { flex: none; font-size: 13px; font-weight: 500; color: #a9bdd2; }
 .more { font-size: 12px; line-height: 18px; color: #8fa8c4; }

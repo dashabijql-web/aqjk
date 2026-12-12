@@ -1,6 +1,6 @@
 // 报警提示音：用 WebAudio 现场合成，不依赖音频文件，内网也能用
 import { ref } from 'vue'
-import { sayParts, sayText, clipId } from './voiceText'
+import { sayParts, sayText, statText, clipId } from './voiceText'
 
 let ctx
 // 浏览器让不让出声：Edge / Chrome 默认"受限"，页面没被点过（或网站没加进"允许自动播放"）时 AudioContext 停在 suspended
@@ -256,6 +256,13 @@ export async function speakAlarm(list, demo = false) {
     if (r.ok || g !== speakGen || r.why === 'not-allowed') return r
     console.warn('[语音播报] 语音包这次念不了（' + r.why + '），换本机语音')
   }
+  return sayLocal(sayText(list, demo), g)
+}
+// 统计判出、早过去了的（3.11f）：只用本机语音（语音包里没有"曾超限"）。返回 null = 这台电脑念不了
+export const speakStat = (list, demo = false) => sayLocal(statText(list, demo), ++speakGen)
+
+// 本机语音念一句（g 是这一次的编号：等的时候被静音、关声音，或换成念别的，就不念了）
+async function sayLocal(text, g) {
   if (!('speechSynthesis' in window)) return null
   if (!localVoice) pickVoice() // 语音列表还没加载好：现场再挑一次（第七轮评审）
   if (!localVoice) return null
@@ -265,9 +272,9 @@ export async function speakAlarm(list, demo = false) {
     // 等它停下来再念；这 150ms 里被静音、关声音时 stopSpeak 会让这里马上结束（第十三轮 #1：原来只清定时器、这里永远等着，整页不再出声）
     await new Promise((r) => { pendingResolve = r; pendingTimer = setTimeout(r, 150) })
     pendingResolve = null
-    if (g !== speakGen) return null // 这 150ms 里被静音、关声音了
+    if (g !== speakGen) return { ok: false, why: 'stopped' } // 这 150ms 里被静音、关声音了
   }
-  const r = await say(sayText(list, demo))
+  const r = await say(text)
   if (r.why === 'not-allowed') speechBlocked.value = true
   return r
 }

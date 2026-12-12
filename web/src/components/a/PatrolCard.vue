@@ -32,16 +32,18 @@
     </div>
     <!-- 摘要行（第九轮评审）：所有矿都有、一样高，巡视换矿时下面的曲线不跳。
          有进行中：最要紧的 1 条 + 全部几条（投到大屏没人动鼠标也看得到头一条）；悬停 150ms / 点击打开这个矿的报警浮框 -->
-    <div v-if="live.length" class="sum hot" :class="{ fault: !hasAlarm }" data-pop-trigger
+    <div v-if="live.length" class="sum hot" :class="{ fault: !hasAlarm, derived: live[0].unreported }" data-pop-trigger
       @mouseenter="$emit('pop-hover', 150)" @mouseleave="$emit('pop-leave')" @click="$emit('pop-pin')">
       <span class="sw">{{ what(live[0]) }}</span>
-      <b v-if="typeof live[0].value === 'number'" class="sv num">{{ valueText(live[0]) }}</b>
-      <span class="sa" :title="live[0].address">{{ live[0].address }}</span>
+      <span v-if="srcTag(live[0])" class="src-tag">{{ srcTag(live[0]).text }}</span>
+      <b v-if="typeof live[0].value === 'number'" class="sv num"><span v-if="isLost(live[0])" class="lost">断线前峰值</span>{{ valueText(live[0]) }}</b>
+      <span class="sa" :title="full(live[0])">{{ live[0].address }}</span>
       <span class="sg">{{ live.length > 1 ? `全部 ${live.length} 条 ›` : '明细 ›' }}</span>
     </div>
     <!-- 离线前还有没恢复的甲烷 / CO 报警（第十一轮 #10、第十二轮第 6 题 5）：红边提示，悬停看位置 -->
     <div v-else-if="mine.status === 'offline' && before.length" class="sum hot before" :title="before.map((a) => `${what(a)} ${valueText(a)} · ${a.address}`).join('\n')">
       <span class="sw">离线前未恢复：</span><span class="sw">{{ what(before[0]) }}</span>
+      <span v-if="srcTag(before[0])" class="src-tag">{{ srcTag(before[0]).text }}</span>
       <b v-if="typeof before[0].value === 'number'" class="sv num">{{ valueText(before[0]) }}</b>
       <span class="sa">{{ before[0].address }}</span>
       <span v-if="before.length > 1" class="sg">共 {{ before.length }} 条</span>
@@ -54,6 +56,13 @@
     <div v-else-if="rtFrozen && mine.status !== 'offline'" class="sum data">数据停在 {{ dq.rtP.stop }}（{{ lagText(dq.rtP.lag) }}）<template v-if="mine.alarmToday != null"> · 今日报警 <b class="num">{{ mine.alarmToday }}</b> 次</template></div>
     <!-- 只有报警停住（实时正常）：实时的数照常亮、"最后上传"照常走，只在这里说报警停在几点（第十三轮 #4） -->
     <div v-else-if="alFrozen && mine.status !== 'offline'" class="sum data">报警数据停在 {{ dq.alP.stop }}（{{ lagText(dq.alP.lag) }}）</div>
+    <!-- 报着甲烷 / CO 报警、测点却没了（3.11g） -->
+    <div v-else-if="mine.status !== 'offline' && gone.length" class="sum hot before" :title="gone.map((r) => `${full(r.alarm)}\n${hhmmss(r.removedAt).slice(0, 5)} 起测点失效，原报警没有收到结束`).join('\n')">
+      <span class="sw">测点已失效：{{ what(gone[0].alarm) }}</span>
+      <b v-if="typeof gone[0].alarm.value === 'number'" class="sv num">{{ valueText(gone[0].alarm) }}</b>
+      <span class="sa">{{ gone[0].alarm.address }}</span>
+      <span class="sg">未收结束</span>
+    </div>
     <div v-else class="sum" :class="{ off: mine.status === 'offline' }">
       <template v-if="mine.status === 'offline'">矿井离线 · 进行中的报警暂不统计</template>
       <template v-else>当前无进行中报警 · 今日报警 <b class="num">{{ mine.alarmToday ?? '—' }}</b> 次</template>
@@ -80,8 +89,8 @@ import { ref, computed } from 'vue'
 import { useChart, tooltipStyle } from '../../utils/echarts'
 import { useNow, serverNow } from '../../composables/useNow'
 import { lagText } from '../../composables/useDataHealth'
-import { ago, parseTime } from '../../utils/format'
-import { what, valueText, liveOf, isFaultLevel } from '../../utils/alarmText'
+import { ago, parseTime, hhmmss } from '../../utils/format'
+import { what, full, valueText, liveOf, isFaultLevel, srcTag, isLost } from '../../utils/alarmText'
 import { T, onIntroAt } from '../../composables/useIntro'
 
 const props = defineProps({
@@ -123,6 +132,7 @@ const stText = computed(() => {
   return ({ alarm: '报警', fault: '故障', offline: '离线', normal: '正常' })[m?.status] || ''
 })
 const before = computed(() => props.mine?.gasBeforeOffline || [])
+const gone = computed(() => props.mine?.gasRemoved || [])
 // "最后上传 X 前" = 这个库的此刻 − 最后上传（同一个库的钟，第十二轮 #6；dbOffset 见 useDataHealth）；和后端连不上时停住（第十三轮 #9）
 const dbNow = computed(() => serverNow(now.value) - (props.mine?.dbOffset || 0))
 // 曲线（统计）没载入 / 停了：只在曲线标题那里写
@@ -278,6 +288,7 @@ onIntroAt(T.wing + 2 * T.wingStep, replay)
 .sum.data { color: var(--data-light); background: rgba(18, 22, 52, 0.7); border-left: 2px dashed var(--data); }
 .sum.hot { cursor: pointer; color: #e8f3ff; background: rgba(255, 61, 87, 0.14); border-left-color: #ff3d57; transition: background 0.2s; }
 .sum.hot:hover { background: rgba(255, 61, 87, 0.24); }
+.sum.hot.derived { border-left-style: dashed; }
 .sum.hot.fault { background: rgba(255, 154, 46, 0.14); border-left-color: #ff9a2e; }
 .sum.hot.fault:hover { background: rgba(255, 154, 46, 0.24); }
 /* 离线前未恢复：点不了，不出手型、悬停不变亮（要写在 .sum.hot 后面才压得住，第十三轮 #12） */

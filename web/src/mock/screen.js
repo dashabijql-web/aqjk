@@ -238,12 +238,14 @@ for (const pair of (new URLSearchParams(location.search).get('states') || '').sp
 }
 // 截图、联调用：?cases=rt,handover 让少见的情况一打开就有（3.10 的接口字段；平时 8 天也碰不到一次，所以默认不放）
 //   rt        平台按实时值判出、矿上没传的 CO 超限，进行中（小标"实时值"）
-//   handover  平台刚判出的 CO 超限，开页 40 秒后矿上的记录到了：换成矿上那条，带 mergedFromId
+//   handover  开页 5 秒后平台判出 CO 超限（弹、响），25 秒后矿上的记录到了：换成矿上那条，带 mergedFromId，不该重弹、重响、丢静音
 //   stat      5 分钟统计判出的 CO 超限（早过去了、矿上没传），开页 15 秒后才出来；时长是估的
 //   repeat    一个馈电测点 49 秒报一次、连着 12 次，刚停（合成一行"反复 12 次"）
 //   again     局扇停，刚恢复 1 分钟又停了：进行中，第 2 次
 //   lost      CO 超限报着断了线：读数是断线前峰值
 //   back      矿上还报着 CO 超限、读数 20 分钟前就回到报警值以下
+//   low       风速低于下限（张双楼 12-12 真报过）：进行中，报警值给的是下限
+//   calib     平台判的 CO 超限，读数没恢复、进了标校才结束（"最近恢复"里要写明）
 //   removed   报着 CO 超限、测点被删了（mines[].gasRemoved）
 const CASES = new Set((new URLSearchParams(location.search).get('cases') || '').split(',').filter(Boolean))
 const REMOVED = [] // 报着气体报警被删的测点：{ e, at }
@@ -251,10 +253,12 @@ const REMOVED = [] // 报着气体报警被删的测点：{ e, at }
   const has = (k) => CASES.has(k)
   const co = (i, ago, dur, more) => Object.assign(makeCoEvent(CO_EVENTS[i], now0 - ago * 1000, dur), more)
   if (has('rt')) state.events.push(co(1, 240, 3600, { id: 'RT|62082300920101MN0004A1|HIGH|demo', source: 'REALTIME' }))
-  if (has('handover')) state.events.push(co(2, 20, 900, { id: 'RT|62082300920201MN0004A1|HIGH|demo', source: 'REALTIME', mineAt: now0 + 40000, mineId: '62082300920201MN0004A1|001|demo' }))
+  if (has('handover')) state.events.push(co(2, -5, 900, { id: 'RT|62082300920201MN0004A1|HIGH|demo', source: 'REALTIME', mineAt: now0 + 25000, mineId: '62082300920201MN0004A1|001|demo' }))
   if (has('stat')) state.events.push(co(4, 480, 0, { id: 'STAT|65422600981401MN0004A1|HIGH|demo', source: 'STAT', closeReason: 'STAT_POINT', visibleFrom: now0 + 15000 }))
   if (has('lost')) state.events.push(co(3, 1200, 7200, { lost: true, companions: ['004'] }))
   if (has('back')) state.events.push(co(1, 3600, 7200, { backSince: now0 - 1200000 }))
+  if (has('low')) state.events.push({ id: `m${seq++}`, mineCode: '620823009203', type: '001', sensorType: '0002', sensorName: '风速', address: '21采区回风风速', value: 0.1, unit: 'm/s', alarmValue: 0.25, low: true, start: now0 - 150000, dur: 3600 })
+  if (has('calib')) state.events.push(co(1, 400, 250, { id: 'RT|62082300920101MN0004A2|HIGH|demo', source: 'REALTIME', closeReason: 'ENTERED_CALIBRATION' }))
   if (has('removed')) REMOVED.push({ e: co(2, 900, 7200), at: now0 - 120000 })
   const feed = ['001', '1004', 0, 12, [['A4301采面-回风巷馈电', null]]] // 赛尔六矿，12-11 真有一天报了 515 次
   if (has('repeat')) for (let i = 0; i < 12; i++) state.events.push(Object.assign(makeEvent('654226009814', feed, now0 - 90000 - i * 49000), { dur: 12 }))
@@ -389,6 +393,7 @@ function toAlarm(e, now) {
     durationEstimated: source === 'STAT',
     readingLost: ongoing && !!e.lost,
     recoveredSince: ongoing && e.backSince ? fmt(e.backSince) : null,
+    low: !!e.low, // 低于下限报的：alarmValue 是下限（3.11a）
     mergedFromId: e.mineAt && source === 'MINE' ? e.id : null,
   }
 }

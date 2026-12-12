@@ -8,10 +8,11 @@
       <div v-if="moment && alarm" :key="moment.key" class="banner" @mouseenter="$emit('hover', true)" @mouseleave="$emit('hover', false)">
         <!-- 断电、馈电异常也出（12-10 用户定）：小标按真实类型写，一起报的连着写"甲烷超限·断电"（第十二轮 #21） -->
         <span class="chip">{{ gasName }}{{ typeText(alarm) }}</span>
+        <span v-if="srcTag(alarm)" class="src-tag" :title="srcTag(alarm).title">{{ srcTag(alarm).text }}</span>
         <span class="mine">{{ alarm.mineName }}</span>
         <span class="addr" :title="alarm.address">{{ place }}</span>
         <!-- 没有读数、报警值是空的或 0：不写，免得出现孤零零的"%""报警值 %" -->
-        <span v-if="typeof alarm.value === 'number'" class="val"><b class="num">{{ alarm.value }}</b>{{ unit }}</span>
+        <span v-if="typeof alarm.value === 'number'" class="val"><span v-if="isLost(alarm)" class="lost">断线前峰值</span><b class="num">{{ alarm.value }}</b>{{ unit }}</span>
         <span class="lim"><template v-if="alarm.alarmValue > 0">报警值 <b class="num">{{ alarm.alarmValue }}</b>{{ unit }}<i class="sep">·</i></template><span class="t num">{{ hhmmss(alarm.start) }}</span></span>
         <!-- 只写数，矿名放悬停：长地址 + 几个按钮一起出现时横幅会超过两翼之间的宽度（第七轮评审） -->
         <button v-if="others.length" class="cap" :title="others.map((a) => a.mineName + ' ' + a.address).join('\n')" @click="$emit('switch', others[0].id)">
@@ -22,13 +23,25 @@
         <button class="x" title="关闭" @click="$emit('close')">×</button>
       </div>
     </Transition>
+
+    <!-- 统计补检（3.11f）：5 分钟统计判出、矿上没传的甲烷 / CO 超限，判出来时早过去了。短横幅 8 秒，没有红晕；点一下看这个矿 -->
+    <Transition name="bn">
+      <div v-if="notice && !(moment && alarm)" :key="'s' + notice.key" class="notice" :title="notice.list.map((a) => `${a.mineName} ${full(a)}`).join('\n\n')" @click="$emit('notice-pick', past.mineCode)">
+        <span class="src-tag">统计补检</span>
+        <span class="mine">{{ past.mineName }}</span>
+        <span class="addr">{{ placeOf(past) }}</span>
+        <span class="say">{{ gasOf(past) === 'co' ? 'CO' : '甲烷' }} 曾超限<template v-if="typeof past.value === 'number'"> <b class="num">{{ valueText(past) }}</b></template> · <span class="t num">{{ hhmmss(past.start).slice(0, 5) }}</span>，已回落</span>
+        <span v-if="notice.list.length > 1" class="say">另有 {{ notice.list.length - 1 }} 条</span>
+        <button class="x" title="关闭" @click.stop="$emit('notice-close')">×</button>
+      </div>
+    </Transition>
   </div>
 </template>
 
 <script setup>
 import { computed } from 'vue'
 import { gasOf } from '../../config/dict'
-import { typeText } from '../../utils/alarmText'
+import { typeText, srcTag, isLost, valueText, full } from '../../utils/alarmText'
 import { hhmmss } from '../../utils/format'
 
 const props = defineProps({
@@ -37,13 +50,16 @@ const props = defineProps({
   alarm: { type: Object, default: null }, // 横幅上那条报警（每次刷新带最新读数）
   others: { type: Array, default: () => [] },
   muteable: Boolean, // 这条在响：给"静音 10 分钟"
+  notice: { type: Object, default: null }, // 统计补检的短横幅 { key, list }（useStatNotice）
 })
-defineEmits(['close', 'locate', 'switch', 'hover', 'snooze'])
+defineEmits(['close', 'locate', 'switch', 'hover', 'snooze', 'notice-close', 'notice-pick'])
 
 const gasName = computed(() => (props.alarm && gasOf(props.alarm) === 'co' ? 'CO' : '甲烷'))
 const unit = computed(() => (props.alarm?.unit === '%CH4' ? '%' : props.alarm?.unit || ''))
 // 测点位置名末尾常带着"一氧化碳""CO""甲烷"，前面的小标已经写了，去掉
-const place = computed(() => (props.alarm?.address || '').replace(/(一氧化碳|CO|甲烷|激光甲烷)$/, ''))
+const placeOf = (a) => (a?.address || '').replace(/(一氧化碳|CO|甲烷|激光甲烷)$/, '')
+const place = computed(() => placeOf(props.alarm))
+const past = computed(() => props.notice?.list[0])
 </script>
 
 <style scoped>
@@ -129,6 +145,33 @@ button { font-family: inherit; cursor: pointer; background: transparent; border:
 .mute:hover { color: #fff; border-color: #ff8a99; }
 .x { width: 26px; height: 26px; font-size: 20px; line-height: 24px; color: #c9a0a8; }
 .x:hover { color: #fff; }
+
+/* 统计补检短横幅：和上面同一个位置，矮一截、深蓝底、红虚线边（已经过去的事，不抢眼） */
+.notice {
+  position: absolute;
+  top: 194px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  max-width: 1000px;
+  padding: 0 6px 0 12px;
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: pointer;
+  background: rgba(8, 20, 42, 0.94);
+  border: 1px dashed rgba(255, 107, 127, 0.6);
+  border-left: 3px dashed #ff3d57;
+  border-radius: 2px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+.notice .mine { font-size: 17px; letter-spacing: 1px; }
+.notice .addr { flex: 0 1 auto; max-width: 320px; color: #cfe0f2; }
+.notice .say { font-size: 14px; color: #d6c2c6; }
+.notice .say b { font-family: var(--num); font-size: 17px; font-weight: 600; color: #ff8091; }
+.notice .say .t { color: #d6c2c6; }
 
 /* 进出：往下滑入 0.35 秒，往上滑出 0.45 秒 */
 .bn-enter-active { transition: opacity 0.35s ease-out, transform 0.35s ease-out; }

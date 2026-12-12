@@ -70,12 +70,24 @@ export function rank(list) {
 // 本机语音念的整句（和 12-09 上线时一样）："演示数据，注意，新安矿，一采区轨道上山回风，一氧化碳超限，当前 24 ppm；另有1处。"
 export function sayText(list, demo = false) {
   const parts = rank(list).slice(0, 3).map((a) => {
-    const v = num(a.value)
+    const v = a.readingLost ? null : num(a.value) // 断线了：value 是断线前峰值，不能念成"当前"
     const reading = v == null ? '' : isCh4(a) ? `，当前百分之${v}` : `，当前 ${v} ppm`
     return `${placeLine(a.mineName, a.address, isCh4(a), typeWord(a))}${reading}`
   })
   // 演示数据时开头先说"演示数据"，免得听的人当成真报警
   return `${demo ? '演示数据，' : ''}注意，${parts.join('；')}${list.length > 3 ? `；另有${list.length - 3}处` : ''}。`
+}
+
+// 5 分钟统计判出、矿上没传的（早过去了，3.11f）：语音包里只有"超限、当前多少"，念了会以为此刻还在超，所以整句用本机语音念：
+// "提示，5分钟统计补检，新安矿，一采区轨道上山回风，一氧化碳曾超限，最高 35 ppm，10点04分，已回落。"
+export function statText(list, demo = false) {
+  const parts = rank(list).slice(0, 3).map((a) => {
+    const v = num(a.value)
+    const top = v == null ? '' : isCh4(a) ? `，最高百分之${v}` : `，最高 ${v} ppm`
+    const [h, m] = (a.start || '').slice(11, 16).split(':')
+    return `${mineSpoken(a.mineName)}，${spoken(a.address)}，${isCh4(a) ? '甲烷' : '一氧化碳'}曾超限${top}${m ? `，${Number(h)}点${m}分` : ''}`
+  })
+  return `${demo ? '演示数据，' : ''}提示，5分钟统计补检，${parts.join('；')}${list.length > 3 ? `；另有${list.length - 3}处` : ''}，已回落。`
 }
 
 // 用语音包念：拆成一段段，按顺序首尾相接放。key = 这段的字（找文件用）；alt = 找不到时换这一句；
@@ -92,7 +104,7 @@ export function sayParts(list, demo = false) {
     // 断电、馈电异常：语音包（12-09 生成）里没有这类句子，直接整句退回本机语音，不去白取两段（第十三轮 #7）
     if (t !== '超限') out.push({ key: null, gap: i ? GAP_LONG : GAP_SHORT })
     else out.push({ key: placeLine(a.mineName, a.address, ch4, t), alt: genericLine(a.mineName, ch4, t), gap: i ? GAP_LONG : GAP_SHORT })
-    const r = readingLine(a.value, ch4)
+    const r = a.readingLost ? null : readingLine(a.value, ch4) // 断线了不念读数
     if (r !== null) out.push({ key: r || null, gap: GAP_SHORT }) // key 为 null：语音包里没有这个读数，整句退回本机语音
   })
   if (list.length > 3) out.push({ key: moreLine(list.length - 3), gap: GAP_LONG })

@@ -17,7 +17,7 @@
         <span class="num" :class="{ over: over(m.ch4At), zero: !m.ch4At?.value }">{{ m.ch4At ? m.ch4At.value.toFixed(2) : '—' }}</span>
         <span class="num" :class="{ over: over(m.coAt), zero: !m.coAt?.value }">{{ m.coAt ? m.coAt.value : '—' }}</span>
         <span class="num today" :class="{ zero: !m.alarmToday }">{{ m.alarmToday ?? '—' }}</span>
-        <span class="st">{{ stText(m) }}<em v-if="m.status === 'alarm' && m.faultNow" class="fc" :title="`另有 ${m.faultNow} 条故障进行中`">故{{ m.faultNow }}</em><em v-if="frozen(m)" class="dqt">{{ m.dq.state === 'down' ? '断' : '滞' }}</em></span>
+        <span class="st">{{ stText(m) }}<em v-if="m.status === 'alarm' && m.faultNow" class="fc" :title="`另有 ${m.faultNow} 条故障进行中`">故{{ m.faultNow }}</em><em v-if="derived[m.code] && !(m.faultNow && frozen(m))" class="src-c" :title="`含 ${derived[m.code]} 条由实时读数判出的报警，暂未收到矿上的报警记录`">实</em><em v-if="frozen(m)" class="dqt">{{ m.dq.state === 'down' ? '断' : '滞' }}</em></span>
       </div>
     </template>
   </div>
@@ -26,10 +26,18 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { REGIONS } from '../../config/mines'
+import { platformLive } from '../../utils/alarmText'
 
-const props = defineProps({ mines: { type: Array, required: true }, focus: String, fx: { type: Object, default: null } })
+const props = defineProps({ mines: { type: Array, required: true }, alarms: { type: Array, default: () => [] }, focus: String, fx: { type: Object, default: null } })
 defineEmits(['select'])
 const GAS_TIP = '井下环境测点此刻的最高值（不含抽采管道、正在标校和故障的测点）；超过该测点自己的报警值才变红'
+
+// 各矿有几条是实时读数判出、矿上没有记录的：状态后面一个"实"（3.11e）。故障、滞后、实三样一起时放不下，"实"让位（悬停、浮框里有）
+const derived = computed(() => {
+  const n = {}
+  for (const a of platformLive(props.alarms, props.mines)) n[a.mineCode] = (n[a.mineCode] || 0) + 1
+  return n
+})
 
 // 名册顺序固定（按片区），不随状态跳来跳去，领导找自己关心的矿位置不变；出问题的行靠颜色区分
 // 只看部分矿的账号：没有矿的片区不画标题（第十二轮 #24）
@@ -125,6 +133,7 @@ function stText(m) {
 .alarm .st { color: #ff6b7f; }
 .st { white-space: nowrap; }
 .st .fc { margin-left: 4px; padding: 0 4px; font-style: normal; font-size: 12px; line-height: 16px; color: #ffb066; border: 1px solid rgba(255, 154, 46, 0.45); border-radius: 2px; vertical-align: 1px; }
+.st .src-c { margin-left: 4px; padding: 0 2px; font-style: normal; font-size: 12px; line-height: 16px; color: #ffb3bd; border: 1px dashed rgba(255, 107, 127, 0.78); border-radius: 2px; vertical-align: 1px; }
 .fault .st { color: #ffa24a; }
 .offline .st, .offline .name { color: #7d8ba0; }
 /* 报警时刻（④）：这一行底色泛红两次（0.8 秒一次） */

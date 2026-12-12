@@ -25,13 +25,14 @@
       <div ref="list" class="list" @scroll="checkMore">
         <template v-for="r in shownRows" :key="r.id">
           <div v-if="r.sep" class="sep">设备故障 · {{ r.n }} 条</div>
-          <div v-else class="row" :class="[isFaultLevel(r.a) ? 'fault' : 'alarm', { gas: isGasAlert(r.a), gone: r.gone, hit: hit === r.id }]" :title="full(r.a)" @click="pick(r)">
+          <div v-else class="row" :class="[isFaultLevel(r.a) ? 'fault' : 'alarm', { gas: isGasAlert(r.a), gone: r.gone, hit: hit === r.id, derived: r.a.unreported }]" :title="full(r.a)" @click="pick(r)">
             <div class="l1">
               <span class="chip">{{ what(r.a) }}</span>
+              <span v-if="srcTag(r.a)" class="src-tag" :class="{ off: r.gone }">{{ srcTag(r.a).text }}</span>
               <span v-if="!code" class="m">{{ r.a.mineName }}</span>
               <span class="gap" />
-              <b v-if="typeof r.a.value === 'number'" :key="r.id + '-' + (rise.has(r.id) ? riseKey : 0)" class="v num" :class="{ up: rise.has(r.id) }">{{ valueText(r.a) }}</b>
-              <span class="d" :class="{ num: !r.gone }">{{ r.gone ? goneText(r.id) : duration(liveSeconds(r.a)) }}</span>
+              <b v-if="typeof r.a.value === 'number'" :key="r.id + '-' + (rise.has(r.id) ? riseKey : 0)" class="v num" :class="{ up: rise.has(r.id) }"><span v-if="isLost(r.a)" class="lost">断线前峰值</span>{{ valueText(r.a) }}</b>
+              <span class="d" :class="{ num: !r.gone }">{{ r.gone ? goneText(r) : duration(liveSeconds(r.a)) }}</span>
             </div>
             <div class="l2">
               <span class="addr">{{ r.a.address }}</span>
@@ -43,7 +44,7 @@
       <i v-if="more" class="fade" />
     </div>
 
-    <div class="ft"><span>{{ footText }}</span><span>共 <b class="num">{{ liveNow.length }}</b> 条进行中</span></div>
+    <div class="ft"><span>{{ footText }}</span><span>共 <b class="num">{{ liveNow.length }}</b> 条进行中<template v-if="platformCount"> · 含实时值 <b class="num">{{ platformCount }}</b> 条</template></span></div>
   </div>
 </template>
 
@@ -51,7 +52,8 @@
 import { ref, computed, watch, nextTick, onMounted, onUpdated, onBeforeUnmount } from 'vue'
 import { useNow, serverNow } from '../../composables/useNow'
 import { parseTime, duration, hhmmss } from '../../utils/format'
-import { what, full, valueText, unitText, liveOf, isFaultLevel } from '../../utils/alarmText'
+import { what, full, valueText, liveOf, isFaultLevel, srcTag, limitText, startText, repeatText, backText, isLost, notRecovered } from '../../utils/alarmText'
+import { rootId, sensorOf } from '../../composables/alarmBaseline'
 import { isGasAlert } from '../../config/dict'
 import { LITE } from '../../config/lite'
 
@@ -70,18 +72,19 @@ const emit = defineEmits(['close', 'pin', 'select', 'enter', 'leave'])
 const now = useNow()
 
 const liveNow = computed(() => liveOf(props.alarms, props.mines, props.code))
-const liveMap = computed(() => new Map(liveNow.value.map((a) => [a.id, a])))
+const liveMap = computed(() => new Map(liveNow.value.map((a) => [rootId(a), a]))) // 按 rootId：平台那条换成矿上那条，行不跳、不算恢复
+const platformCount = computed(() => liveNow.value.filter((a) => a.unreported && !isFaultLevel(a)).length)
 
 // ---- 冻结行序：打开时（和点"更新列表"时）按当时的排法记下 id，之后刷新只原位更新读数和时长 ----
 const frozen = ref([])
-const last = new Map() // id → 最后一次见到的样子（恢复以后照它画灰行）
+const last = new Map() // rootId → 最后一次见到的样子（恢复以后照它画灰行）
 const rise = ref(new Set()) // 这次刷新读数变大的：读数底下闪一下
 const riseKey = ref(0)
 let riseTimer
 function rebuild() {
-  frozen.value = liveNow.value.map((a) => a.id)
+  frozen.value = liveNow.value.map(rootId)
   last.clear()
-  for (const a of liveNow.value) last.set(a.id, a)
+  for (const a of liveNow.value) last.set(rootId(a), a)
   rise.value = new Set()
   nextTick(() => {
     if (list.value) list.value.scrollTop = 0
@@ -92,9 +95,10 @@ rebuild()
 watch(liveNow, (cur) => {
   const up = new Set()
   for (const a of cur) {
-    const old = last.get(a.id)
-    if (old && typeof a.value === 'number' && typeof old.value === 'number' && a.value > old.value) up.add(a.id)
-    if (old) last.set(a.id, a) // 只更新冻结里有的；新来的等点了"更新列表"再进来
+    const id = rootId(a)
+    const old = last.get(id)
+    if (old && !a.readingLost && typeof a.value === 'number' && typeof old.value === 'number' && a.value > old.value) up.add(id)
+    if (old) last.set(id, a) // 只更新冻结里有的；新来的等点了"更新列表"再进来
   }
   if (up.size) {
     rise.value = up
@@ -109,7 +113,7 @@ const rows = computed(() => frozen.value.map((id) => {
   return a ? { id, a, gone: false } : { id, a: last.get(id), gone: true }
 }).filter((r) => r.a))
 const frozenSet = computed(() => new Set(frozen.value))
-const newOnes = computed(() => liveNow.value.filter((a) => !frozenSet.value.has(a.id)))
+const newOnes = computed(() => liveNow.value.filter((a) => !frozenSet.value.has(rootId(a))))
 const newCount = computed(() => newOnes.value.length)
 const newGas = computed(() => newOnes.value.some(isGasAlert))
 const goneCount = computed(() => rows.value.filter((r) => r.gone).length)
@@ -144,12 +148,17 @@ const title = computed(() => (props.code ? `${mineName.value} · 进行中` : '�
 const footText = computed(() => (props.code ? '仅显示当前进行中 · 点一行在左下巡视卡查看' : '仅显示当前进行中 · 点一行定位到该矿') + (props.code ? '' : props.partial === 'empty' ? '（不含未载入片区）' : props.partial === 'stale' ? '（含滞后数据）' : ''))
 
 const liveSeconds = (a) => Math.max(0, Math.round((serverNow(now.value) - parseTime(a.start)) / 1000)) // 按后端的钟（第十二轮 #26），连不上时停住（第十三轮 #9）
-// 第二行右边：模拟量写报警值，都写几点开始
-const basis = (a) => `${typeof a.value === 'number' && a.alarmValue > 0 ? `报警值 ${a.alarmValue}${unitText(a.unit)} · ` : ''}${hhmmss(a.start)} 开始`
-// 恢复了的行：已结束的列表里找得到就写几点恢复
-function goneText(id) {
-  const e = props.alarms.find((x) => x.id === id && !x.ongoing)
-  return e && e.end ? `已恢复 · ${hhmmss(e.end)}` : '已结束'
+// 第二行右边：模拟量写报警值，都写几点开始；反复第几次、读数已经下来了
+const basis = (a) => [limitText(a), startText(a), repeatText(a), backText(a)].filter(Boolean).join(' · ')
+// 没了的行：已结束的列表里找得到就写几点恢复。几种类型合成一行的（超限后接着馈电异常，行的 id 是超限那条），按同一测点、时间套得上找。
+// 平台判的不是读数恢复才结束的（矿离线、测点断线等），写明，不写"恢复"；测点被删了的在 mines[].gasRemoved 里
+function goneText({ id, a }) {
+  const done = props.alarms.filter((x) => !x.ongoing && x.end)
+  const e = done.find((x) => rootId(x) === id)
+    || done.find((x) => sensorOf(x.id) && sensorOf(x.id) === sensorOf(a.id) && x.level === a.level && x.firstStart <= a.start && x.end >= a.start)
+  if (e) return `${notRecovered(e)?.text || '已恢复'} · ${hhmmss(e.end)}`
+  const rm = (props.mines.find((m) => m.code === a.mineCode)?.gasRemoved || []).find((x) => rootId(x.alarm) === id || (sensorOf(a.id) && sensorOf(x.alarm.id) === sensorOf(a.id)))
+  return rm ? `测点失效 · ${hhmmss(rm.removedAt)}` : '已结束'
 }
 
 // 点一行：定位到这个矿（LayoutA 里：钉住的不关，悬停弹出的关掉让出地图）
@@ -292,6 +301,7 @@ onBeforeUnmount(() => { clearTimeout(riseTimer); clearTimeout(clearTimer); clear
   transition: background 0.3s;
 }
 .row::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--rc); }
+.row.derived::before { background: repeating-linear-gradient(180deg, var(--rc) 0 5px, transparent 5px 9px); }
 .row.gas { background: rgba(255, 61, 87, 0.16); }
 .row.fault { --rc: #ff9a2e; background: rgba(255, 154, 46, 0.06); }
 .row:hover { filter: brightness(1.2); }

@@ -25,6 +25,7 @@
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { MINES, HQ } from '../../config/mines'
 import MapTip from './MapTip.vue'
+import { liveOf, isFaultLevel } from '../../utils/alarmText'
 
 const props = defineProps({
   mines: { type: Array, required: true },
@@ -101,6 +102,12 @@ function layout(dir, r, callout) {
   return { bx, by, tf, line: callout ? [bx, by] : null }
 }
 
+// 进行中的报警全是实时读数判出、矿上没有记录的矿：标牌外框画虚线（还是报警红）；混着的照旧实线，细节在悬停框里看（3.11e）
+const derived = computed(() => {
+  const all = {}
+  for (const a of liveOf(props.alarms, props.mines)) if (!isFaultLevel(a)) all[a.mineCode] = (all[a.mineCode] ?? true) && !!a.unreported
+  return all
+})
 const tags = computed(() => {
   if (!props.anchors) return []
   const byCode = Object.fromEntries(props.mines.map((m) => [m.code, m]))
@@ -117,7 +124,7 @@ const tags = computed(() => {
     out.push({
       key: cfg.code, code: cfg.code, x: a[0], y: a[1], name: m.name, dir: cfg.label, callout: cfg.callout,
       r: s === 'alarm' || s === 'fault' ? 5.5 : 3.5, // 点的半径（MapStage 里报警、故障的点大一号）
-      plain: s === 'normal' && !frozen, cls: [s, { dq: dataTag }], tone: dataTag ? TONE.unknown : TONE[s],
+      plain: s === 'normal' && !frozen, cls: [s, { dq: dataTag, rt: s === 'alarm' && derived.value[cfg.code] }], tone: dataTag ? TONE.unknown : TONE[s],
       badge: s === 'unknown' ? (m.dq?.state === 'loading' ? '载入中' : '中断') : frozen && s === 'normal' ? (m.dq.state === 'down' ? '中断' : '滞后') : BADGE[s] || null,
       count: s === 'alarm' ? m.alarmNow : s === 'fault' ? m.faultNow : null,
     })
@@ -179,6 +186,7 @@ const leaders = computed(() => tags.value.filter((t) => t.L.line).map((t) => {
 }
 .box.hq { padding-right: 9px; cursor: default; }
 .box.dq { border-style: dashed; border-left-style: dashed; box-shadow: none; }
+.box.rt { border-style: dashed; border-left-style: dashed; }
 .bd {
   display: flex;
   align-items: baseline;

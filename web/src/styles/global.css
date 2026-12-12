@@ -43,3 +43,22 @@ html, body, #app {
 @keyframes blink { 50% { opacity: 0.25; } }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(400%); } }
+
+/* 来源小标"实时值""统计"（3.11，第十四轮第 6 题）：颜色还是报警红，虚线表示是平台判出、矿上没有记录的 */
+.src-tag {
+  flex: none;
+  padding: 0 5px;
+  font-size: 12px;
+  font-style: normal;
+  font-weight: normal;
+  line-height: 17px;
+  white-space: nowrap;
+  color: #ffb3bd;
+  background: rgba(255, 61, 87, 0.1);
+  border: 1px dashed rgba(255, 107, 127, 0.78);
+  border-radius: 2px;
+}
+/* 已经结束的：一律冷灰 */
+.src-tag.off { color: #9db4cc; background: none; border-color: rgba(143, 168, 196, 0.5); }
+/* 读数前面的"断线前峰值" */
+.lost { font-family: var(--cn); font-size: 12px; font-weight: normal; color: #c9b3b8; margin-right: 4px; }

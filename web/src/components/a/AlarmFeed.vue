@@ -8,18 +8,19 @@
     <!-- 进行中这一块（第九轮评审）：超过 2 条时，悬停大卡 300ms、"另有…"一行 150ms 弹出全部；点"另有…"钉住。"最近恢复"不算在里面（鼠标往下去名册时别误弹） -->
     <div v-if="live.length" class="live-zone" @mouseleave="$emit('pop-leave')">
     <!-- 点卡片：地图、巡视卡跳到这个矿（第三轮评审第二部分第 3 条） -->
-    <div v-for="a in live.slice(0, MAX_LIVE)" :key="a.id" class="card" :class="[a.level, { sweep: a.id === fresh }]" :title="`点击查看${a.mineName}`" @click="$emit('select', a.mineCode)"
+    <div v-for="a in live.slice(0, MAX_LIVE)" :key="rootId(a)" class="card" :class="[a.level, { sweep: rootId(a) === fresh, derived: a.unreported }]" :title="`${full(a)}\n点击查看${a.mineName}`" @click="$emit('select', a.mineCode)"
       @mouseenter="live.length > MAX_LIVE && $emit('pop-hover', 300)">
       <div class="l1">
         <span class="chip">{{ typeText(a) }}</span>
+        <span v-if="srcTag(a)" class="src-tag">{{ srcTag(a).text }}</span>
         <span class="mine">{{ a.mineName }}</span>
         <span class="dur">已持续 <b class="num">{{ duration(liveSeconds(a)) }}</b></span>
       </div>
       <div class="l2">
-        <span class="addr" :title="a.address">{{ a.address }}</span>
-        <span class="val" v-if="valueText(a)">{{ valueText(a) }}</span>
+        <span class="addr">{{ a.address }}</span>
+        <span class="val" v-if="valueText(a)"><span v-if="isLost(a)" class="lost">断线前峰值</span>{{ valueText(a) }}</span>
       </div>
-      <div class="l3" v-if="typeof a.value === 'number' && a.alarmValue > 0">报警值 <span class="num">{{ a.alarmValue }}</span>{{ unitText(a.unit) }} · {{ hhmmss(a.start) }} 开始</div>
+      <div class="l3" v-if="note(a)">{{ note(a) }}</div>
     </div>
     <!-- 放不下的：常驻一行写还有几条、哪几个矿（投到大屏没人动鼠标也看得出来不止 2 条） -->
     <div v-if="rest.n" class="more" :class="{ fault: !rest.alarm }" data-pop-trigger title="点击列出全部进行中的报警和故障"
@@ -29,14 +30,22 @@
     </div>
     </div>
 
-    <!-- 最近恢复：一律冷灰，不再挂红橙标签 -->
+    <!-- 报着甲烷 / CO 报警、测点却没了的（3.11g，后端留 30 分钟）：不是恢复，单独写在上面，"最近恢复"让出一样多的行 -->
+    <div v-for="r in removed" :key="'rm' + r.alarm.id" class="row removed" :title="`${full(r.alarm)}\n${hhmmss(r.removedAt).slice(0, 5)} 起测点失效，原报警没有收到结束`" @click="$emit('select', r.alarm.mineCode)">
+      <span class="t num">{{ hhmmss(r.removedAt).slice(0, 5) }}</span>
+      <span class="m">{{ r.alarm.mineName }}</span>
+      <span class="a"><b>测点已失效</b>{{ what(r.alarm) }}<em>{{ r.alarm.address }}</em></span>
+      <span class="d">未收结束</span>
+    </div>
+
+    <!-- 最近恢复：一律冷灰，不再挂红橙标签。平台判的写来源；不是读数恢复才结束的写明（3.11） -->
     <div class="sub-t">最近恢复</div>
     <TransitionGroup name="row" tag="div" class="ended">
-      <div v-for="a in ended" :key="a.id" class="row">
+      <div v-for="a in ended" :key="rootId(a)" class="row">
         <span class="t num">{{ hhmmss(a.end).slice(0, 5) }}</span>
         <span class="m">{{ a.mineName }}</span>
-        <span class="a" :title="full(a)">{{ what(a) }}<em>{{ a.address }}</em></span>
-        <span class="d num">{{ duration(a.seconds) }}</span>
+        <span class="a" :title="full(a)"><i v-if="srcTag(a)" class="src-tag off">{{ srcTag(a).text }}</i><i v-if="notRecovered(a)" class="src-tag off">{{ notRecovered(a).text }}</i>{{ what(a) }}<u v-if="repeatText(a)">{{ repeatText(a) }}</u><em>{{ a.address }}</em></span>
+        <span class="d num">{{ endedDur(a) }}</span>
       </div>
     </TransitionGroup>
   </div>
@@ -46,7 +55,8 @@
 import { computed } from 'vue'
 import { useNow, serverNow } from '../../composables/useNow'
 import { parseTime, duration, hhmmss } from '../../utils/format'
-import { what, full, unitText, valueText, liveOf, isFaultLevel, typeText } from '../../utils/alarmText'
+import { what, full, valueText, liveOf, isFaultLevel, typeText, srcTag, limitText, startText, repeatText, backText, isLost, endedDur, notRecovered } from '../../utils/alarmText'
+import { rootId } from '../../composables/alarmBaseline'
 import { LITE } from '../../config/lite'
 
 const props = defineProps({
@@ -64,8 +74,15 @@ const now = useNow()
 const shown = computed(() => props.alarms.filter((a) => a.level !== 'info'))
 // 进行中：甲烷、CO 超限最前（只有它们触发报警时刻），然后是其余报警、故障；同级按开始时间新的在前（liveOf 排好的）
 const live = computed(() => liveOf(props.alarms, props.mines))
-// 最近恢复：没有进行中 7 行，1～2 条 4 行，超过 2 条多了"另有…"一行，再让出一行（实时报警这块锁高 392，见 LayoutA）
-const ended = computed(() => shown.value.filter((a) => !a.ongoing).slice(0, !live.value.length ? 7 : live.value.length <= MAX_LIVE ? 4 : 3))
+// 大卡第三行：报警值、几点开始；反复第几次；矿上还报着但读数已经下来了。开关量没有报警值，平常不写这一行
+const note = (a) => {
+  const more = [repeatText(a), backText(a)].filter(Boolean)
+  return limitText(a) || more.length || a.unreported ? [limitText(a), startText(a), ...more].filter(Boolean).join(' · ') : ''
+}
+// 测点失效的短提示：新的在前，最多 2 条
+const removed = computed(() => props.mines.flatMap((m) => m.gasRemoved || []).sort((a, b) => (a.removedAt < b.removedAt ? 1 : -1)).slice(0, 2))
+// 最近恢复：没有进行中 7 行，1～2 条 4 行，超过 2 条多了"另有…"一行，再让出一行（实时报警这块锁高 392，见 LayoutA）；测点失效的占几行就少几行
+const ended = computed(() => shown.value.filter((a) => !a.ongoing).slice(0, (!live.value.length ? 7 : live.value.length <= MAX_LIVE ? 4 : 3) - removed.value.length))
 // 没放进大卡的：报警几条、故障几条、哪几个矿（按排法先出现的矿在前，最多写 2 个）
 const rest = computed(() => {
   const r = live.value.slice(MAX_LIVE)
@@ -111,6 +128,7 @@ const outText = computed(() => {
 .card { cursor: pointer; }
 .card:hover { filter: brightness(1.18); }
 .card.fault { background: linear-gradient(90deg, rgba(255, 154, 46, 0.16), rgba(255, 154, 46, 0.03)); border-left-color: var(--fault); }
+.card.derived { border-left-style: dashed; } /* 平台判出、矿上没有记录：同样的红，虚线条 */
 .card.alarm { animation: breathe 2.4s ease-in-out infinite; }
 @keyframes breathe { 50% { background-color: rgba(255, 61, 87, 0.08); } }
 /* 报警时刻（④）：新卡从上面滑进来，扫过一道亮光 */
@@ -144,8 +162,7 @@ const outText = computed(() => {
 .addr { flex: 1; min-width: 0; font-size: 14px; color: #e4eef8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .val { font-family: var(--num); font-size: 20px; font-weight: 600; color: #ff8091; white-space: nowrap; }
 .fault .val { color: #ffb066; }
-.l3 { margin-top: 2px; font-size: 13px; color: #b79aa0; }
-.l3 .num { font-family: var(--num); font-size: 14px; }
+.l3 { margin-top: 2px; font-size: 13px; color: #b79aa0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* "另有…"一行（第九轮评审）：剩下的里有报警用红，只剩故障用橙 */
 .more {
@@ -187,6 +204,11 @@ const outText = computed(() => {
 .row .a { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #9db4cc; }
 .row .a em { font-style: normal; font-size: 13px; color: #6f8aa8; margin-left: 8px; }
 .row .d { text-align: right; font-family: var(--num); font-size: 15px; color: #7f9cbd; }
+.row .a .src-tag { margin-right: 5px; }
+.row .a u { text-decoration: none; margin-left: 6px; color: #b4c9de; }
+.row.removed { cursor: pointer; color: #d6c2c6; background: rgba(255, 61, 87, 0.08); border-bottom: 1px dashed rgba(255, 107, 127, 0.45); }
+.row.removed .a b { font-weight: normal; color: #ffb3bd; margin-right: 6px; }
+.row.removed .d { font-family: inherit; font-size: 13px; color: #c9a0a8; }
 .row-enter-active { transition: all 0.6s ease; }
 .row-enter-from { opacity: 0; transform: translateY(-8px); }
 .row-leave-active { display: none; }

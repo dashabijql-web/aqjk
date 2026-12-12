@@ -1,7 +1,7 @@
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { isGasAlert } from '../config/dict'
 import { rank } from '../utils/voiceText'
-import { keyOf, makeBaseline } from './alarmBaseline'
+import { keyOf, rootId, makeBaseline } from './alarmBaseline'
 
 // 报警时刻的状态机（④，2026-12-08）。2D、3D 两版共用；规则照第三轮评审第一部分第 3 条：
 //   - 只认井下甲烷、CO 的超限、断电、馈电异常（isGasAlert；断电、馈电异常 12-10 用户定加上）；页面打开时已经在报的不弹（那时已经是稳态红色了）；
@@ -13,7 +13,8 @@ import { keyOf, makeBaseline } from './alarmBaseline'
 //   - 超限恢复了：横幅立刻退（列表里转入"最近恢复"）
 //   - 用户正在操作（鼠标停在地图、名册、巡视卡上，或刚点过某个矿 30 秒内）：横幅和红晕照常（高危警情不能漏），
 //     但不抢巡视卡和地图镜头，横幅上给"定位查看"让用户自己决定
-// moment：{ key（每次弹出 +1，各处 CSS 动画按它重放）, id, code, light（接力的那次，效果轻一点）, steal（要不要抢镜头和巡视）}
+//   - 平台先判出、横幅还在时矿上的记录到了：还是同一条，横幅不退、不重放，只去掉小标（3.11b，按 rootId 认）
+// moment：{ key（每次弹出 +1，各处 CSS 动画按它重放）, id（rootId）, code, light（接力的那次，效果轻一点）, steal（要不要抢镜头和巡视）}
 export const DEBOUNCE_MS = 10 * 60000
 export const RELAY_MS = 15000
 export const LIGHT_MS = 60000
@@ -22,7 +23,7 @@ export function useAlarmMoment(data, { seconds, operating, onStart }) {
   const moment = ref(null)
   const gasLive = computed(() => (data.value?.alarms || []).filter((a) => a.ongoing && isGasAlert(a)))
   // 横幅上的那条（每次刷新取最新读数）
-  const alarm = computed(() => moment.value && gasLive.value.find((a) => a.id === moment.value.id))
+  const alarm = computed(() => moment.value && gasLive.value.find((a) => rootId(a) === moment.value.id))
   // 别的矿也在超限：横幅右边的小胶囊
   const others = computed(() => {
     const m = moment.value
@@ -46,7 +47,7 @@ export function useAlarmMoment(data, { seconds, operating, onStart }) {
     clearTimeout(timer)
     last.set(keyOf(a), Date.now())
     lastStart = Date.now()
-    moment.value = { key: ++seq, id: a.id, code: a.mineCode, light, steal: steal ?? !operating(), t0: Date.now() }
+    moment.value = { key: ++seq, id: rootId(a), code: a.mineCode, light, steal: steal ?? !operating(), t0: Date.now() }
     if (!hovering) timer = setTimeout(end, seconds() * 1000)
     onStart && onStart(moment.value, a)
   }
@@ -57,8 +58,8 @@ export function useAlarmMoment(data, { seconds, operating, onStart }) {
 
   watch(data, (d) => {
     if (!d) return
-    const fresh = gasLive.value.filter((a) => !seen.has(a.id))
-    fresh.forEach((a) => seen.add(a.id))
+    const fresh = gasLive.value.filter((a) => !seen.has(rootId(a)))
+    fresh.forEach((a) => seen.add(rootId(a)))
     const now = Date.now()
     // 开页时已经在报的、后来才载入的库里早就在报的：只记进 seen（不弹），不进 10 分钟防抖表——
     // 它恢复后同一测点再报是新的一次，要弹（第十三轮 #6）

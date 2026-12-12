@@ -7,10 +7,26 @@ import { parseTime } from '../utils/format'
  * （12-12 以前一律取第一段：平台判的全成了"RT"，一个测点响过，别的测点 10 分钟内的超限不弹不响）；演示数据的 id 没有"|"
  */
 export const keyOf = (a) => `${sensorOf(a.id) || `${a.mineCode}|${a.address}`}|${a.type}`
-function sensorOf(id) {
+/** 从报警 id 里取测点编码；演示数据的 id 没有，给 null */
+export function sensorOf(id) {
   if (!id || !id.includes('|')) return null
   const p = id.split('|')
   return p[0] === 'RT' || p[0] === 'STAT' ? p[1] : p[0]
+}
+
+/**
+ * 页面上当同一条报警用的 id。平台先判出、矿上的记录后到时，平台那条换成矿上那条（id 变了、mergedFromId 是平台那条的）：
+ * 静音、响过没有、弹过没有、横幅、浮框冻结的行、列表的 key 都按它认，换的时候不重弹、不重响、行不跳（3.11b）。
+ * 第一次见到一个 id 时定下来，以后不变（矿上一条先后对上平台两条时 mergedFromId 会变，不跟着变）
+ */
+const roots = new Map()
+export function rootId(a) {
+  let r = roots.get(a.id)
+  if (r) return r
+  if (roots.size > 5000) roots.clear() // 页面一直开着：别越攒越多（清了以后照 mergedFromId 还认得出来）
+  r = a.mergedFromId ? roots.get(a.mergedFromId) || a.mergedFromId : a.id
+  roots.set(a.id, r)
+  return r
 }
 
 /** 库第一次载入（开页那一刻之后才载入）时，开始超过这么久的存量报警只记下、不弹不连响（交给 3 分钟一次的提醒） */

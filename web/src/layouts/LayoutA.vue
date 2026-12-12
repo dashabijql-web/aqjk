@@ -19,7 +19,7 @@
     </div>
 
     <template v-if="data">
-      <KpiRow class="kpi" :kpi="data.kpi" :regions="data.regions" :mines="data.mines" :rt-out="H.notIn('rt')" :al-out="H.notIn('al')" :live-out="H.notIn('live')" @open-alarms="(tab) => popPin('kpi', null, tab)" />
+      <KpiRow class="kpi" :kpi="data.kpi" :regions="data.regions" :mines="data.mines" :rt-out="H.notIn('rt')" :al-out="H.notIn('al')" :live-out="H.notIn('live')" :platform-now="platformNow" @open-alarms="(tab) => popPin('kpi', null, tab)" />
 
       <!-- 左翼：片区概况、近 24 小时趋势、巡视卡 -->
       <aside class="wing left">
@@ -62,7 +62,7 @@
               </button>
             </template>
           </WingTitle>
-          <MineRoster :mines="data.mines" :focus="focus" :fx="fx" @select="select" />
+          <MineRoster :mines="data.mines" :alarms="data.alarms" :focus="focus" :fx="fx" @select="select" />
         </section>
       </aside>
     </template>
@@ -77,6 +77,7 @@
 
     <!-- 报警时刻（④）：四边红晕 + 横幅（只给甲烷、CO 超限） -->
     <AlarmMoment :fx="fx" :moment="am.moment.value" :alarm="am.alarm.value" :others="am.others.value"
+      :notice="sn.notice.value" @notice-close="sn.close" @notice-pick="(code) => { sn.close(); select(code) }"
       :muteable="sound && audioReady && !!am.alarm.value && snd.isRinging(am.alarm.value.id)"
       @close="am.close" @locate="locate" @switch="am.switchTo" @hover="am.hover" @snooze="snd.snooze" />
   </div>
@@ -99,8 +100,9 @@ import PatrolCard from '../components/a/PatrolCard.vue'
 import SensorBand from '../components/a/SensorBand.vue'
 import AlarmMoment from '../components/a/AlarmMoment.vue'
 import AlarmPopover from '../components/a/AlarmPopover.vue'
-import { liveOf } from '../utils/alarmText'
+import { liveOf, platformLive } from '../utils/alarmText'
 import { useAlarmMoment } from '../composables/useAlarmMoment'
+import { useStatNotice } from '../composables/useStatNotice'
 import { provideIntro, introVars, T } from '../composables/useIntro'
 import { audioReady, voiceReady, speechBlocked } from '../utils/sound'
 import { useAlarmSound } from '../composables/useAlarmSound'
@@ -132,6 +134,8 @@ const liveSub = computed(() => {
   // 有片区的进行中没算进来 / 停住：不能说"当前无"，和下面框里"已知矿井无报警"一致（第十三轮 #8）
   return H.notIn('live').length ? '已知矿无进行中报警' : '当前无进行中的报警'
 })
+// 进行中的报警里，实时读数判出、矿上没有记录的几条（KPI 副行，3.11e）
+const platformNow = computed(() => (data.value ? platformLive(data.value.alarms, data.value.mines).length : 0))
 const liveCount = computed(() => (data.value ? liveOf(data.value.alarms, data.value.mines).length : 0))
 // 有进行中的、同时有库的报警没取到 / 停住：计数旁边一个靛紫小字"· 1库中断"（第十二轮第 6 题 7；没有进行中的由 AlarmFeed 自己写）
 const liveNote = computed(() => {
@@ -324,7 +328,10 @@ function locate() {
 }
 // 3D 镜头推近：横幅在、而且抢了镜头（或点了定位查看）
 // 报警时刻的横幅在：右上打开的报警浮框往下让
-const bannerOn = computed(() => !!(am.moment.value && am.alarm.value))
+const momentOn = computed(() => !!(am.moment.value && am.alarm.value))
+// 统计判出、矿上没传的甲烷 / CO 超限：念一遍 + 8 秒短横幅（3.11f）
+const sn = useStatNotice(data, { seconds: BANNER_S, busy: () => momentOn.value, onNew: (list) => snd.sayOnce(list) })
+const bannerOn = computed(() => momentOn.value || !!sn.notice.value)
 const cam = computed(() => {
   const m = am.moment.value
   return m && m.steal ? { key: m.key, code: m.code } : null

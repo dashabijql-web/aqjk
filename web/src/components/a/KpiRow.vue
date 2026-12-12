@@ -28,20 +28,22 @@
     </div>
     <!-- 第九轮评审：有进行中的就能点——点整块列出全部进行中的报警和故障，点"另有故障 N 条"直接看故障。
          已知的矿有报警照常标红（不因为别的库断了压掉红色） -->
-    <div class="k" :class="{ hot: kpi.alarmNow > 0, link: live, data: kpi.alarmNow == null }" :data-pop-trigger="live ? '' : null" :title="live ? '点击列出全部进行中的报警和故障' : null" @click="live && $emit('open-alarms', 'all')">
+    <div class="k" :class="{ hot: kpi.alarmNow > 0, link: live, data: kpi.alarmNow == null }" :data-pop-trigger="live ? '' : null" :title="liveTitle" @click="live && $emit('open-alarms', 'all')">
       <svg class="ico" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" class="ring" /><g transform="translate(4 4)"><path d="M12 5 L19.5 18.5 H4.5 Z M12 10 V13.6 M12 15.6 V16" /></g></svg>
       <div class="body">
         <div class="label">当前报警</div>
         <div class="v"><CountUp :value="kpi.alarmNow" :delay="roll(2)" /><small>条</small></div>
         <div v-if="kpi.alarmNow == null" class="sub"><span class="dq">报警数据{{ liveLoading ? '载入中' : '连接中断' }}</span></div>
         <div v-else-if="liveOut.length" class="sub" :class="{ link: kpi.faultNow > 0 }" @click.stop="kpi.faultNow > 0 ? $emit('open-alarms', 'fault') : live && $emit('open-alarms', 'all')">故障 <span class="num">{{ kpi.faultNow ?? '—' }}</span> 条<span class="dq" :title="liveOutTitle"> · {{ liveOutText }}</span></div>
+        <!-- 有平台判的：副行宽度有限，"另有故障 N 条进行中"缩成"故障 N 条"让位（3.11e） -->
+        <div v-else-if="platformNow" class="sub" :class="{ link: kpi.faultNow > 0 }" @click.stop="$emit('open-alarms', kpi.faultNow > 0 ? 'fault' : 'all')">故障 <span class="num">{{ kpi.faultNow }}</span> 条<span class="rt"> · 含实时值 <span class="num">{{ platformNow }}</span> 条</span></div>
         <div v-else class="sub" :class="{ link: kpi.faultNow > 0 }" @click.stop="kpi.faultNow > 0 ? $emit('open-alarms', 'fault') : live && $emit('open-alarms', 'all')">另有故障 <span class="num">{{ kpi.faultNow }}</span> 条进行中</div>
       </div>
     </div>
-    <div class="k" :class="{ data: kpi.alarmToday == null || allOut(alOut) }">
+    <div class="k" :class="{ data: kpi.alarmToday == null || allOut(alOut) }" :title="todayTitle">
       <svg class="ico" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" class="ring" /><g transform="translate(4 4)"><circle cx="12" cy="12" r="7" /><path d="M12 8 V12 L14.8 13.8" /></g></svg>
       <div class="body">
-        <div class="label">今日报警</div>
+        <div class="label">今日报警<i v-if="kpi.alarmTodayPlatform > 0" class="rt-dot" /></div>
         <div class="v"><CountUp :value="kpi.alarmToday" :delay="roll(3)" /><small>次</small></div>
         <div v-if="kpi.alarmToday == null" class="sub"><span class="dq">报警数据{{ alLoading ? '载入中' : '连接中断' }}</span></div>
         <div v-else class="sub">
@@ -67,9 +69,20 @@ const props = defineProps({
   mines: { type: Array, default: () => [] },
   rtOut: { type: Array, default: () => [] }, // 实时没算进来 / 停住的片区（useDataHealth.notIn('rt')）
   alOut: { type: Array, default: () => [] }, // 报警没算进来 / 停住的片区（今日报警）
+  platformNow: { type: Number, default: 0 }, // 进行中的报警里，实时读数判出、矿上没有记录的几条
   liveOut: { type: Array, default: () => [] }, // 进行中的报警没算进来 / 停住的片区（当前报警：实时、报警两张表都要有，notIn('live')）
 })
 defineEmits(['open-alarms'])
+// 3.11e：平台判出、矿上没有记录的写在副行（当前）、悬停（今日）；短时间反复报的合成一次，悬停写矿上原始报了几条
+const liveTitle = computed(() => (live.value ? `点击列出全部进行中的报警和故障${props.platformNow ? `\n其中 ${props.platformNow} 条由实时读数判出，暂未收到矿上的报警记录` : ''}` : null))
+const todayTitle = computed(() => {
+  const k = props.kpi
+  if (k.alarmToday == null || k.alarmTodayRaw == null) return null
+  const own = k.alarmTodayPlatform || 0
+  return [`报警 ${k.alarmToday} 次（同一测点短时间内反复报的算一次），矿上原始上报 ${k.alarmTodayRaw - own} 条`,
+    own ? `另有 ${own} 条由实时读数、5 分钟统计判出，矿上没有报警记录` : null,
+    k.faultToday != null && k.faultTodayRaw != null ? `故障 ${k.faultToday} 次，矿上原始上报 ${k.faultTodayRaw} 条` : null].filter(Boolean).join('\n')
+})
 const live = computed(() => (props.kpi.alarmNow ?? 0) + (props.kpi.faultNow ?? 0) > 0)
 // 入场（⑥）：第 i 项上浮出来后 0.1 秒开始滚（上浮的时间表在 LayoutA 的 CSS 里，同一个 T）
 const roll = (i) => T.kpi + i * T.kpiStep + 0.1
@@ -172,4 +185,8 @@ const diff = computed(() => {
 .k.data .ico { stroke: var(--data-light); filter: drop-shadow(0 0 4px rgba(149, 158, 255, 0.5)); }
 .k.data .ico .ring { stroke: rgba(149, 158, 255, 0.45); stroke-dasharray: 3 3; }
 .sub .dq { color: var(--data-light); }
+.sub .rt { color: #ffb3bd; }
+.sub .rt .num { color: #ffd0d6; }
+/* 今天有平台判出的：标签旁一个浅红虚线小圈，悬停看几条 */
+.rt-dot { display: inline-block; width: 7px; height: 7px; margin-left: 4px; border: 1px dashed rgba(255, 138, 153, 0.95); border-radius: 50%; vertical-align: 1px; }
 </style>
