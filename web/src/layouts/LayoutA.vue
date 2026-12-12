@@ -1,6 +1,6 @@
 <template>
   <!-- 入场动画（⑥）：intro = 入场中（各块的 CSS 动画在下面"入场编排"一节），wait = 还在等地图和数据（动画停在第一帧，都看不见） -->
-  <div class="layout-a" :class="{ fusion, clear, 'is-3d': V3D, intro: intro.phase !== 'done', wait: intro.phase === 'wait', 'keep-top': fromLogin }" :style="introVars">
+  <div class="layout-a" :class="{ fusion, clear, 'glow-strong': glowStrong, 'is-3d': V3D, intro: intro.phase !== 'done', wait: intro.phase === 'wait', 'keep-top': fromLogin }" :style="introVars">
     <MapTools v-if="fusion" v-model:routes="routes" />
     <!-- 底层：全屏地图（默认 2D；?v=3d 是 B 版 3D 地图，外围共用） -->
     <component :is="V3D ? MapStage3D : MapStage" class="map" v-bind="fusion ? { fusion, routes } : {}" :mines="data ? data.mines : []" :alarms="data ? data.alarms : []" :focus="focus" :paused="hovering"
@@ -131,6 +131,8 @@ defineEmits(['toggle-sound', 'logout'])
 const fusion = !V3D && Q.get('layout') === 'fusion'
 // 无玻璃试看版（?layout=clear，2026-12-12）：还是 A 的排布和大地图，毛玻璃和底栏、巡视卡的底板都去掉（styles/clear.css）
 const clear = !V3D && Q.get('layout') === 'clear'
+// 试看：网址再加 &glow=strong，报警时四边的红光更亮、闪三下（2026-12-12 用户问要不要更明显）
+const glowStrong = clear && Q.get('glow') === 'strong'
 const routes = ref(true)
 
 // ---- 数据新鲜度（A5）：按库判滞后 / 中断，给每个矿、片区挂上 dq；页面各处都用 data（加了 dq 的那份） ----
