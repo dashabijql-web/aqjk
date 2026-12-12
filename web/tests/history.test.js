@@ -86,3 +86,14 @@ test('演示恒值复核对应曲线从同一组读数生成', async () => {
   expect(view.series.rows.filter(p=>p.time<=end).every(p=>p.value===.13 && !p.calibration)).toBe(true)
   expect(view.series.rows.at(-1).value).not.toBe(.13)
 })
+test('局扇矿报演示仅在同时有局扇和甲烷的矿出现，曲线对应前后五分钟',async()=>{
+  const { mockHistory } = await import('../src/mock/history')
+  const m = {code:'A', sensors:2, sensorsOnline:2, stations:1}
+  const data = {sensorKinds:['ch4','fanLocal'].map(key=>({key,name:key,mines:[{code:m.code,total:1}]})),updateTime:end,alarms:[]}
+  const r = (await fetchReviews(true,m,data)).find(r=>r.rule==='FAN_GAS')
+  const {series, events} = mockHistory(m,{code:r.sensorCode,analog:true},...reviewPeriod(r),null,r)
+  expect(events).toHaveLength(0)
+  const i=series.rows.findIndex(p=>p.time===r.start)
+  expect(series.rows.slice(i-5,i+5).map(p=>p.value)).toEqual([.11,.11,.11,.11,.11,.14,.14,.14,.14,.14])
+  for (const k of data.sensorKinds) expect((await fetchReviews(true,m,{...data,sensorKinds:[k]})).some(r=>r.rule==='FAN_GAS')).toBe(false)
+})

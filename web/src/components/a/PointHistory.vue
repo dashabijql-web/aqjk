@@ -39,9 +39,10 @@
     </div>
     <template v-else>
       <div class="plot">
-        <HistoryChart v-if="hasData" :views="views" :colors="colors" :hide-cal="hideCal" :recover="recover" :zoomed="zoomed" :full="full" :trial="trial" />
+        <HistoryChart v-if="hasData" :views="views" :colors="colors" :hide-cal="hideCal" :recover="recover" :zoomed="zoomed" :full="full" :trial="marker" />
         <p v-else class="empty">此时段没有可用读数</p>
         <div class="foot"><span>{{ from }} 至 {{ to }} · {{ mode }}</span>
+          <span v-if="marker?.kind==='FAN_GAS'">虚线为局扇矿报时刻，前后各 5 分钟用于比较</span>
           <span v-if="trial?.kind==='B'">五分钟统计峰值 {{ trial.value }} {{ trial.gas==='CO' ? 'ppm' : '%' }}，原始采样可能未记录该峰值</span>
           <span v-if="warning" class="warn" :title="warning">{{ warning }}</span>
           <span class="legend"><i/>报警<i/>标校<i/>故障</span></div>
@@ -82,6 +83,11 @@ const emit = defineEmits(['lost'])
 const colors = ['#43e5ff','#ffcc76','#bf99ff','#66f0a3']
 const hours = ref(props.target.review ? -2 : props.target.alarm ? 0 : 24)
 const trial = computed(()=>hours.value===-2 && props.target.review?.rule==='GAS_TRIAL' ? props.target.review : null)
+const marker = computed(() => {
+  const r = props.target.review
+  if (hours.value === -2 && r?.rule === 'FAN_GAS') return {sensorCode:r.sensorCode, time:r.start, kind:r.rule}
+  return trial.value
+})
 const from = ref(''), to = ref(''), begin = ref(''), finish = ref(''), query = ref('')
 const chosen = shallowRef([]), options = shallowRef([]), views = shallowRef([])
 const main = computed(() => views.value[0])

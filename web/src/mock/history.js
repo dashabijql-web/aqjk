@@ -5,7 +5,8 @@ export function mockHistory(mine, point, from, to, alarm, review) {
   const start = tick(from), end = tick(to)
   const trial = review?.rule === 'GAS_TRIAL' && review.sensorCode === point.code
   const stable = review?.rule === 'STABLE' && review.sensorCode === point.code
-  const comparison = stable || trial
+  const fan = review?.rule === 'FAN_GAS' && review.sensorCode === point.code
+  const comparison = stable || trial || fan
   const stats = p.analog && end - start > 24 * HOUR
   const rows = []
   const events = []
@@ -27,6 +28,10 @@ export function mockHistory(mine, point, from, to, alarm, review) {
     const elevated = alarm && t >= tick(alarm.start) && (!alarm.end || t <= tick(alarm.end))
     const held = stable && t >= tick(review.start) && t <= tick(review.observed)
     let v = held ? review.stableValue : calibration ? p.alarmMax * 1.07 : (alarm && !elevated ? (p.alarmMax || 1) * .16 : base) * (1 + wave)
+    if (fan) {
+      const offset = t - tick(review.start)
+      if (offset >= -300000 && offset < 300000) v = offset < 0 ? review.before : review.after
+    }
     if (trial) {
       const offset = t - tick(review.time)
       if (offset < 0) v = review.before
