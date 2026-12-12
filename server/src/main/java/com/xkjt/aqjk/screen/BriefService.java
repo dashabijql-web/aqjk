@@ -23,7 +23,7 @@ public class BriefService {
         if (selected == null || !dates.contains(selected)) return new View(dates, latest.toString(), null);
         var day = LocalDate.parse(selected);
         var state = store.state(day);
-        var rows = store.scoped(scope, day);
+        var rows = store.scoped(scope, day, state.publishedCodes());
         if (state.published() == null || rows.isEmpty()) return new View(dates, latest.toString(), null);
         var menu = BriefWriter.prepare(rows);
         var draft = store.validated(state, scope.codes(), menu);

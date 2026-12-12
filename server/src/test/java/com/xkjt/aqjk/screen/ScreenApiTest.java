@@ -340,6 +340,28 @@ class ScreenApiTest {
     }
 
     @Autowired BriefStore briefStore;
+    @Test void 缺矿补取未发布时_目录和正文都保持上次发布范围() throws Exception {
+        var day = BriefJob.latest(Instant.now());
+        db.jdbc().update("DELETE FROM daily_brief");
+        db.jdbc().update("DELETE FROM brief_mine_day");
+        for (var m : props.mines()) if (m.code().equals(XINAN) || m.code().equals(ZHANG)) {
+            var a = BriefFactsTest.sample(m.code(),m.code().equals(XINAN) ? 6789 : 2,3);
+            briefStore.save(new BriefFacts.MineDay(day.toString(),m.code(),m.name(),m.db(),a.health(),a.alarms(),a.faults(),List.of(),List.of()));
+        }
+        long at = System.currentTimeMillis();
+        briefStore.record(day,at+900000,4,1,at,java.util.Set.of(ZHANG),null);
+        var one = login("xinan");
+        var all = login("xkjt");
+        mvc.perform(get("/api/briefs").session(one)).andExpect(jsonPath("$.dates").isEmpty()).andExpect(jsonPath("$.report").doesNotExist());
+        mvc.perform(get("/api/briefs").session(all)).andExpect(jsonPath("$.report.mines").value(1))
+                .andExpect(jsonPath("$.report.overview").value("已收报警2次，故障0次。"));
+        briefStore.record(day,at+1800000,5,1,at+900000,java.util.Set.of(ZHANG,XINAN),null);
+        mvc.perform(get("/api/briefs").session(one)).andExpect(jsonPath("$.dates.length()").value(1))
+                .andExpect(jsonPath("$.report.overview").value("已收报警6789次，故障0次。"));
+        mvc.perform(get("/api/briefs").session(all)).andExpect(jsonPath("$.report.mines").value(2))
+                .andExpect(jsonPath("$.report.overview").value("已收报警6791次，故障0次。"));
+    }
+
     @Test void 简报同库隔离_指定范围才重用全文_最多三十个自然日() throws Exception {
         var latest = BriefJob.latest(Instant.now());
         db.jdbc().update("DELETE FROM daily_brief");

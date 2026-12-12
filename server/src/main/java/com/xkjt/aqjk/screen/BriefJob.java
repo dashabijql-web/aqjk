@@ -69,7 +69,9 @@ class BriefJob {
         if (!codes.equals(collector.codes())) {
             // 缺矿先补取，三轮后显示可用范围，继续等待缺矿。缺矿时不向模型发送部分事实。
             data++;
-            Long partial = data > 3 && !rows.isEmpty() ? Long.valueOf(ms) : null;
+            Long partial = state.published();
+            if (data > 3 && !codes.isEmpty() && (partial == null || !BriefStore.scope(codes).equals(state.scope())))
+                partial = ms;
             store.record(day, retry, data, attempts, partial, codes, null);
             log.warn("简报 {} 第 {} 次取数，已取 {} 矿，共 {} 矿",day,data,codes.size(),collector.codes().size());
             return;
@@ -82,7 +84,9 @@ class BriefJob {
         } catch (IOException e) {
             attempts++;
             if (attempts <= 3) {
-                store.record(day, retry, data, attempts, state.published(), codes, null);
+                // 补齐后模型仍在重试时，保留已发布的那一版，避免旧时间配上新数据。
+                var publishedCodes = state.published() == null ? codes : state.publishedCodes();
+                store.record(day, retry, data, attempts, state.published(), publishedCodes, null);
                 log.warn("简报 {} 模型不可用，15 分钟后第 {} 次重试",day,attempts);
                 return;
             }

@@ -58,10 +58,19 @@ class BriefJobTest {
             verifyNoInteractions(model);
             assertThat(store.state(DAY).published()).isNotNull();
             assertThat(store.state(DAY).draft()).isNull();
-            when(collector.collect(eq(DAY),anyList(),any())).thenReturn(List.of(a,b));
-            when(model.compose(any())).thenReturn(new BriefModel.Draft(BriefWriter.template(BriefWriter.prepare(List.of(a,b))),true));
+            var published = store.state(DAY).published();
             job.run(start.plusSeconds(3600));
-            verify(model).compose(any());
+            assertThat(store.state(DAY).published()).isEqualTo(published);
+            when(collector.collect(eq(DAY),anyList(),any())).thenReturn(List.of(a,b));
+            when(model.compose(any())).thenThrow(new IOException()).thenReturn(
+                    new BriefModel.Draft(BriefWriter.template(BriefWriter.prepare(List.of(a,b))),true));
+            job.run(start.plusSeconds(4500));
+            assertThat(store.state(DAY).published()).isEqualTo(published);
+            assertThat(store.state(DAY).publishedCodes()).containsExactly("A");
+            job.run(start.plusSeconds(5400));
+            verify(model,times(2)).compose(any());
+            assertThat(store.state(DAY).publishedCodes()).containsExactlyInAnyOrder("A","B");
+            assertThat(store.state(DAY).published()).isEqualTo(start.plusSeconds(5400).toEpochMilli());
             assertThat(store.state(DAY).draft()).contains("\"ai\":true");
             job.stop();
         }

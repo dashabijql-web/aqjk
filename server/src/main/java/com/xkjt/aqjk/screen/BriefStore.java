@@ -29,7 +29,13 @@ class BriefStore {
     }
 
     List<MineDay> scoped(AuthorizedMines am, LocalDate day) {
-        var rows = load(am.codes(), day);
+        return scoped(am, day, am.codes());
+    }
+
+    List<MineDay> scoped(AuthorizedMines am, LocalDate day, Set<String> published) {
+        var codes = new java.util.HashSet<>(am.codes());
+        codes.retainAll(published);
+        var rows = load(codes, day);
         for (var m : rows) if (!am.byDb().getOrDefault(m.db(), List.of()).contains(m.code()))
             throw new IllegalStateException("简报来源库不匹配");
         return rows;
@@ -53,6 +59,9 @@ class BriefStore {
 
     record State(long next, int dataAttempts, int modelAttempts, Long published, String scope, String draft) {
         static final State NEW = new State(0, 0, 0, null, null, null);
+        Set<String> publishedCodes() {
+            return published == null || scope == null || scope.isEmpty() ? Set.of() : Set.of(scope.split(","));
+        }
     }
 
     State state(LocalDate day) {
@@ -86,7 +95,8 @@ class BriefStore {
         if (am.codes().isEmpty()) return List.of();
         var args = String.join(",", Collections.nCopies(am.codes().size(), "?"));
         return local.jdbc().query("SELECT DISTINCT d.day FROM daily_brief d JOIN brief_mine_day m ON d.day=m.day "
-                + "WHERE d.published_ms IS NOT NULL AND d.day BETWEEN ? AND ? AND m.mine_code IN (" + args + ") ORDER BY d.day DESC",
+                + "WHERE d.published_ms IS NOT NULL AND d.day BETWEEN ? AND ? AND m.mine_code IN (" + args + ") "
+                + "AND instr(',' || d.scope || ',', ',' || m.mine_code || ',') > 0 ORDER BY d.day DESC",
                 ps -> {
                     ps.setString(1, latest.minusDays(29).toString());
                     ps.setString(2, latest.toString());
