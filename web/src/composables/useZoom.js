@@ -4,12 +4,12 @@
 // - 鼠标 2 分钟没动就缩回：大屏没人动鼠标时，别一直盖着地图
 import { onMounted, onBeforeUnmount } from 'vue'
 
-const BLOCKS = '.wing > *, .kpi .k, .sband'
+const BLOCKS = '.wing > *, .kpi .k, .sband, .top .side, .am .banner, .am .notice'
 const IN_MS = 350
 const OUT_MS = 180
 const IDLE_MS = 120000
 
-/** root：整页元素的 ref；blocked()：返回 true 时不放大（入场中、钉住了报警浮框） */
+/** root：整页元素的 ref；blocked()：返回 true 时不放大（入场中） */
 export function useZoom(root, { on, blocked }) {
   let cur = null // 正放大着的
   let want = null // 鼠标此刻在哪一块上
@@ -31,17 +31,59 @@ export function useZoom(root, { on, blocked }) {
     if (!el) { timer = setTimeout(close, OUT_MS); return }
     timer = setTimeout(() => set(blocked() ? null : el), IN_MS)
   }
-  function onLeave() { want = null; clearTimeout(timer); timer = setTimeout(close, OUT_MS) }
-  function onMove() { clearTimeout(idle); idle = setTimeout(close, IDLE_MS) }
+  function onLeave() { release(); want = null; clearTimeout(timer); timer = setTimeout(close, OUT_MS) }
+  function onMove(e) { clearTimeout(idle); idle = setTimeout(close, IDLE_MS); hintMove(e) }
+
+  // ---- 灰色的系统小提示（元素的 title）：浏览器自己画的，放不大，换成自己画的大字 ----
+  // 鼠标进了带 title 的元素就把 title 摘下来存着（系统提示就不出了），移开再装回去；停着的时候页面刷新又写回 title 的，跟着换
+  const HINT_MS = 900 // 比放大晚：大多数时候放大了就看全了，停久了才出来，免得盖住下一行
+  let hint = null // 提示框
+  let host = null // 摘了 title 的那个元素
+  let text = ''
+  let hintTimer
+  const hideHint = () => { clearTimeout(hintTimer); if (hint) hint.style.display = 'none' }
+  function release() {
+    hideHint()
+    if (host && !host.hasAttribute('title')) host.setAttribute('title', text)
+    host = null
+  }
+  function take() {
+    if (host && host.hasAttribute('title')) { text = host.getAttribute('title'); host.removeAttribute('title') }
+  }
+  function hintMove(e) {
+    const el = e.target.closest ? e.target.closest('[title]') : null
+    if (host && !host.contains(e.target)) release()
+    if (el && el !== host) { release(); host = el }
+    if (!host) return
+    take()
+    hideHint()
+    if (!text) return
+    const { clientX, clientY } = e
+    hintTimer = setTimeout(() => {
+      take()
+      if (!hint) { hint = document.createElement('div'); hint.className = 'zoom-hint'; root.value.appendChild(hint) }
+      hint.textContent = text
+      hint.style.display = 'block'
+      // 整页外面套了缩放：屏幕坐标换回 1920×1080 的
+      const r = root.value.getBoundingClientRect()
+      const k = r.width / root.value.offsetWidth
+      const x = (clientX - r.left) / k
+      const y = (clientY - r.top) / k
+      const top = y + 26 + hint.offsetHeight > root.value.offsetHeight - 8 ? y - 14 - hint.offsetHeight : y + 26
+      hint.style.left = Math.max(8, Math.min(root.value.offsetWidth - 8 - hint.offsetWidth, x + 10)) + 'px'
+      hint.style.top = top + 'px'
+    }, HINT_MS)
+  }
   const onKey = (e) => e.key === 'Escape' && close()
   if (on) {
     onMounted(() => {
       root.value.addEventListener('pointerover', onOver, { passive: true })
       root.value.addEventListener('pointerleave', onLeave, { passive: true })
       root.value.addEventListener('pointermove', onMove, { passive: true })
+      root.value.addEventListener('pointerdown', hideHint, { passive: true })
       window.addEventListener('keydown', onKey)
     })
-    onBeforeUnmount(() => { close(); clearTimeout(idle); window.removeEventListener('keydown', onKey) })
+    onBeforeUnmount(() => { release(); close(); clearTimeout(idle); window.removeEventListener('keydown', onKey) })
   }
   return { close }
 }

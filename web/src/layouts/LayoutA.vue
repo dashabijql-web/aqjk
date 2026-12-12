@@ -85,7 +85,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onBeforeUnmount, defineAsyncComponent } from 'vue'
+import { ref, computed, watch, provide, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import MapTools from '../components/a/MapTools.vue'
 import FusionTrend from '../components/a/FusionTrend.vue'
 import '../styles/fusion.css'
@@ -220,7 +220,8 @@ function openFromMap({ code, at }) {
   popPin('map', code, 'all', at)
 }
 const rootEl = ref(null)
-const zoom = useZoom(rootEl, { on: zoomable, blocked: () => intro.phase !== 'done' || !!pop.value })
+const zoom = useZoom(rootEl, { on: zoomable, blocked: () => intro.phase !== 'done' })
+provide('popK', zoomable ? 1.5 : 1) // 点开的、悬停弹的框也放大（AlarmPopover、MapTip）
 watch(pop, (p) => p && zoom.close())
 let lastAct = Date.now()
 const onAct = () => (lastAct = Date.now())

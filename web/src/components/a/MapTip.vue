@@ -32,7 +32,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onUpdated } from 'vue'
+import { ref, computed, inject, onUpdated } from 'vue'
 import { statusOf } from '../../config/dict'
 import { useNow, serverNow } from '../../composables/useNow'
 import { lagText } from '../../composables/useDataHealth'
@@ -55,10 +55,11 @@ const box = ref(null)
 const h = ref(96) // 提示框高度，弹出后现量（翻面要用）
 onUpdated(() => { if (box.value && box.value.offsetHeight) h.value = box.value.offsetHeight })
 
-const W = 296 // 第九轮评审：原来 240，要列 3 条警情
+const K = inject('popK', 1) // 放大（?zoom=1）：整个提示框放大几倍，位置按放大后的算
+const W = 296 * K // 第九轮评审：原来 240，要列 3 条警情
 // 提示框只在两翼之间（左翼右边 412、右翼左边 1488，各让 18 像素），上面让开顶栏和大数字，
 // 下面到 896：传感器板块顶边 906（原来到 1048，提示框会钻到板块底下）
-const BOX = { x0: 430, x1: 1470, y0: 200, y1: 896 }
+const BOX = { x0: 430, x1: 1470, y0: 200, y1: K > 1 ? 1040 : 896 } // 放大后可以伸到传感器板块上面
 
 // 先放点位下方，放不下翻到上方（up：过渡区改到下边），再沿横向挤回框内（Floating UI 的 flip + shift）。
 // 默认往右伸、左边的状态条大致对着点位；标牌在左边的往左伸
@@ -66,13 +67,14 @@ const place = computed(() => {
   const [x, y] = props.at
   let top = y + props.gap
   let up = false
-  if (top + h.value > BOX.y1) {
-    top = y - 20 - h.value
+  const H = h.value * K
+  if (top + H > BOX.y1) {
+    top = y - 20 - H
     up = true
   }
-  top = Math.min(BOX.y1 - h.value, Math.max(BOX.y0, top))
+  top = Math.min(BOX.y1 - H, Math.max(BOX.y0, top))
   const left = Math.min(BOX.x1 - W, Math.max(BOX.x0, props.left ? x + 28 - W : x - 28))
-  return { up, style: { left: left + 'px', top: top + 'px', width: W + 'px' } }
+  return { up, style: { left: left + 'px', top: top + 'px', width: W / K + 'px', ...(K > 1 ? { transform: `scale(${K})`, transformOrigin: '0 0' } : {}) } }
 })
 
 const pct = computed(() => {
