@@ -1,5 +1,5 @@
-/* 无玻璃试看版（2026-12-12 用户要看的：毛玻璃加了还不如不加，所有地方都去掉，底栏也去掉）。
-   只在 ?layout=clear 时生效：排布、地图大小、明暗都还是 A（线上那版）。两翼加毛玻璃也试过，用户看了不要。 */
+/* 首页默认的样子（2026-12-12 用户一样一样看过定的）：A 的排布、大地图、明暗都不动，所有地方不要毛玻璃，底栏、巡视卡不铺底板。
+   全部写在 .layout-a.clear 下面；12-12 以前的老样子网址加 ?layout=a 还能打开。两翼加毛玻璃试过，用户看了不要 */
 .layout-a.clear * { backdrop-filter: none !important; }
 
 /* 底栏看着像玻璃主要是那块半透明底板（只关模糊几乎看不出变化）：底板、顶边线都去掉，数字直接浮在地图上；巡视卡的底板同样去掉，只留左边状态色竖条 */
@@ -37,9 +37,9 @@
 /* "今日报警"那一格：一团椭圆的暗影 */
 .layout-a.clear > .curtain.t::before { left: 1080px; top: 40px; width: 430px; height: 220px; background: radial-gradient(ellipse 50% 50% at 50% 50%, rgba(3, 9, 22, 0.9) 0%, rgba(3, 9, 22, 0.86) 48%, rgba(3, 9, 22, 0) 100%); }
 
-/* 报警时四边红光加强版（试看，&glow=strong）：原来最亮 0.44、1.8 秒一次亮两下、5 秒退完；这版贴边更亮、往里伸得更远，
+/* 报警时四边红光加强（用户 12-12 定）：原来最亮 0.44、1.8 秒一次亮两下、5 秒退完；这版贴边更亮、往里伸得更远，
    1.2 秒一次连闪三下（起得快、落得慢），再留一半余光，和横幅一起 8 秒退。每秒不到 1 次，远低于 WCAG 2.3.1 每秒 3 次的线 */
-.layout-a.glow-strong .am .edge {
+.layout-a.clear .am .edge {
   box-shadow: inset 0 0 26px 3px rgba(255, 72, 98, 0.85), inset 0 0 120px rgba(255, 45, 75, 0.6), inset 0 0 300px rgba(255, 45, 75, 0.3);
   animation: edgeStrong 8s linear both;
 }
@@ -55,5 +55,5 @@
   100% { opacity: 0; }
 }
 /* 15 秒内又来一条：只闪一下 */
-.layout-a.glow-strong .am .edge.light { animation: edgeStrongOnce 2.4s ease-out both; }
+.layout-a.clear .am .edge.light { animation: edgeStrongOnce 2.4s ease-out both; }
 @keyframes edgeStrongOnce { 0% { opacity: 0; } 14% { opacity: 0.9; } 100% { opacity: 0; } }

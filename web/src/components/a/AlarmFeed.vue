@@ -96,7 +96,7 @@ import { LITE } from '../../config/lite'
 
 const props = defineProps({
   fusion: Boolean, // 融合版（?layout=fusion，第十六轮）：换成 FusionFeed 的排布，数和说法还是这里算
-  big: Boolean, // 大读数（?layout=clear 那版）
+  big: Boolean, // 大读数（首页默认）
   alarms: { type: Array, required: true },
   mines: { type: Array, default: () => [] }, // 离线的矿不算进行中（和 KPI、名册一个口径）
   fresh: { type: String, default: null }, // 报警时刻（④）刚弹出的那条：卡片扫过一道亮光
@@ -111,7 +111,7 @@ const now = useNow()
 const shown = computed(() => props.alarms.filter((a) => a.level !== 'info'))
 // 进行中：甲烷、CO 超限最前（只有它们触发报警时刻），然后是其余报警、故障；同级按开始时间新的在前（liveOf 排好的）
 const live = computed(() => liveOf(props.alarms, props.mines))
-// 大读数那版（?layout=clear）：1～2 条还是两张大卡；3 条以上时 1 张大卡 + 最多 3 条细条。别的版 2 张大卡
+// 大读数（首页默认）：1～2 条还是两张大卡；3 条以上时 1 张大卡 + 最多 3 条细条。别的版 2 张大卡
 const LINES = 3
 const cards = computed(() => (props.big && live.value.length > MAX_LIVE ? 1 : MAX_LIVE))
 const lines = computed(() => (cards.value === 1 ? live.value.slice(1, 1 + LINES) : []))

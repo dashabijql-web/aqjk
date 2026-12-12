@@ -43,7 +43,7 @@ import { LITE } from '../../config/lite'
 
 const props = defineProps({
   fusion: Boolean,
-  icons: Boolean, // 名字前面加线条小图标（?layout=clear，第 3 样）
+  icons: Boolean, // 名字前面加线条小图标（首页默认）
   kinds: { type: Array, required: true },
   mines: { type: Array, default: () => [] }, // 带 dq 的矿（A5：标哪些矿的数据滞后 / 中断）
 })
