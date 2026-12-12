@@ -2,7 +2,7 @@
   <div class="fusion-trend">
     <div class="legend">
       <span><i class="bar" />每小时报警</span>
-      <span><i class="dash" />昨日同时段</span>
+      <span><i class="dash" />前一天同时段</span>
     </div>
     <div ref="el" class="chart" :class="{ hidden: empty }" />
     <div v-if="empty" class="empty">报警数据未载入</div>
@@ -73,11 +73,10 @@ function buildOption() {
             textBorderColor: '#081a30', textBorderWidth: 3,
           },
         }),
-        // 首尾小时也可能是峰值，按实际字宽把数字收在画布内。
+        // 首尾小时也可能是峰值，按实际字宽把数字收在画布内；y 自己给，不然会压进柱子里
         labelLayout: ({ rect, labelRect }) => {
           const pad = labelRect.width / 2 + 3
-          const x = Math.max(pad, Math.min(rect.x + rect.width / 2, el.value.clientWidth - pad))
-          return { x, align: 'center' }
+          return { x: Math.max(pad, Math.min(rect.x + rect.width / 2, el.value.clientWidth - pad)), y: rect.y - 3, align: 'center', verticalAlign: 'bottom' }
         },
       },
       {
