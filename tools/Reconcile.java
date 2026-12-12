@@ -106,7 +106,7 @@ public class Reconcile {
         }
         if (local == null) System.out.println("!! 没给 --local，当平台一条报警都没判（后端判出过的话，下面会对不上）");
         else loadLocal(local, scope, facts);
-        Map<String, Object> s2 = http.screen();
+        Map<String, Object> s2 = after(http, facts);
 
         checkSelf(s1);
         checkLocal(facts, now);
@@ -118,6 +118,24 @@ public class Reconcile {
         System.out.println();
         System.out.println("A 档 " + badA + " 项不一致、B 档 " + badB + " 项不一致");
         System.exit(badA + badB == 0 ? 0 : 1);
+    }
+
+    /**
+     * 第二次取接口：等到每个库的快照都比查库那一刻新再取（后端 10 秒一轮；马上就取的话，两次多半是同一份旧快照，夹不住——
+     * 12-12 11:38 天山俄矿甲烷 0.25 → 0.25、SQL 0.26 就是这样）。最多等 60 秒。
+     */
+    static Map<String, Object> after(Http http, Facts f) throws Exception {
+        for (int i = 0; ; i++) {
+            Map<String, Object> s = http.screen();
+            List<String> old = new ArrayList<>();
+            for (Object o : list(s.get("health"))) {
+                String read = f.readAt.get(str(map(o).get("key"))), dt = str(map(o).get("dataTime"));
+                if (read != null && (dt == null || dt.compareTo(read) < 0)) old.add(str(map(o).get("key")) + " " + dt);
+            }
+            if (old.isEmpty()) return s;
+            if (i == 30) { System.out.println("!! 等了 60 秒，这几个库的快照还没比查库时新（B 档可能夹不住）：" + old); return s; }
+            Thread.sleep(2000);
+        }
     }
 
     // ======================= 取库 =======================
@@ -141,6 +159,7 @@ public class Reconcile {
         Map<String, List<Sensor>> sensors = new HashMap<>(); // 矿 -> 有效测点
         Map<String, Boolean> offline = new HashMap<>();
         Map<String, LocalDateTime> dbNow = new HashMap<>();  // 矿 -> 所在库的"现在"
+        Map<String, String> readAt = new HashMap<>();        // 库 -> 查完实时表那一刻库的时钟
     }
 
     static void load(String db, List<Mine> ms, LocalDateTime now, LocalDateTime dbNow, Facts f) throws Exception {
@@ -170,12 +189,15 @@ public class Reconcile {
                     + o + ".SENSOR_INFO where is_valid = 'Y' and is_new = 'Y' and mine_code in (" + in + ")",
                 r -> f.sensors.computeIfAbsent(r.getString(1), k -> new ArrayList<>()).add(new Sensor(r.getString(1), r.getString(2), r.getString(3),
                     nz(r.getString(4)), r.getString(5), num(r.getString(6)), r.getObject(7) == null ? null : r.getInt(7), r.getString(8), num(r.getString(9)), num(r.getString(10)))));
-            // 矿离线：服务器多久没收到这个矿的文件（MINE_INFO.LAST_TIME_SERVER，按库的时钟）
+            query(c, "select to_char(sysdate, 'yyyy-mm-dd hh24:mi:ss') from dual", r -> f.readAt.put(db, r.getString(1)));
+            // 矿离线：10 分钟没看到它在动。"在动" = 最后上传（MINE_INFO.LAST_TIME_SERVER）或测点的读数时间有一个是新的——断了再恢复时测点先动、
+            // "最后上传"过一阵才跟上（玉华 12-11 00:41、12-12 11:3x 都是这样），只看最后上传会把它多算一阵离线
             Map<String, String> last = new HashMap<>();
             query(c, "select mine_code, trim(last_time_server) from " + o + ".MINE_INFO where mine_code in (" + in + ")", r -> last.merge(r.getString(1), nz(r.getString(2)), (x, y) -> x.compareTo(y) >= 0 ? x : y));
             for (Mine m : ms) {
-                String l = last.get(m.code());
-                f.offline.put(m.code(), l == null || l.length() < 19 || LocalDateTime.parse(l.substring(0, 19), F).isBefore(dbNow.minusMinutes(OFFLINE_MIN)));
+                String l = Stream.concat(Stream.of(nz(last.get(m.code()))), f.sensors.getOrDefault(m.code(), List.of()).stream().map(x -> nz(x.updValue())))
+                        .max(Comparator.naturalOrder()).get();
+                f.offline.put(m.code(), l.length() < 19 || LocalDateTime.parse(l.substring(0, 19), F).isBefore(dbNow.minusMinutes(OFFLINE_MIN)));
                 f.dbNow.put(m.code(), dbNow);
             }
         }
