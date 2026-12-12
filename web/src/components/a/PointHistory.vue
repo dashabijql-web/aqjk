@@ -4,6 +4,7 @@
       <div class="identity"><h2 :title="primary?.address">{{ primary?.address || target.address || '测点历史' }}</h2>
         <small>{{ primary?.name }} {{ primary?.code }} {{ mock ? '模拟数据' : '北京时间' }}</small></div>
       <div class="ranges">
+        <button v-if="target.review" :aria-pressed="hours === -2" @click="pick(-2)">复核时段</button>
         <button v-if="target.alarm" :aria-pressed="hours === 0" @click="pick(0)">报警时段</button>
         <button v-for="[h, label] in ranges" :key="h" :aria-pressed="h === hours" @click="pick(h)">{{ label }}</button>
         <button :aria-pressed="hours === -1" @click="custom = !custom">自定义 ▾</button>
@@ -73,12 +74,12 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { AuthLost, fetchHistory, fetchPoints } from '../../api'
 import { unitText } from '../../utils/alarmText'
-import { canAdd, downloadCsv, period, rangeError, ranges, statusText, tick, HOUR, appendLive, updateEvents } from '../../utils/history'
+import { canAdd, downloadCsv, period, reviewPeriod, rangeError, ranges, statusText, tick, HOUR, appendLive, updateEvents } from '../../utils/history'
 import HistoryChart from './HistoryChart.vue'
 const props = defineProps({ target: Object, data: Object, mine: Object, mock: Boolean, link: Object })
 const emit = defineEmits(['lost'])
 const colors = ['#43e5ff','#ffcc76','#bf99ff','#66f0a3']
-const hours = ref(props.target.alarm ? 0 : 24)
+const hours = ref(props.target.review ? -2 : props.target.alarm ? 0 : 24)
 const from = ref(''), to = ref(''), begin = ref(''), finish = ref(''), query = ref('')
 const chosen = shallowRef([]), options = shallowRef([]), views = shallowRef([])
 const main = computed(() => views.value[0])
@@ -159,7 +160,7 @@ async function load(keep = false) {
 }
 function pick(h) {
   hours.value = h
-  const [a,b] = period(h, props.data.updateTime, props.target.alarm)
+  const [a,b] = h === -2 ? reviewPeriod(props.target.review) : period(h, props.data.updateTime, props.target.alarm)
   from.value = a; to.value = b
   begin.value = a.replace(' ','T'); finish.value = b.replace(' ','T')
   load()

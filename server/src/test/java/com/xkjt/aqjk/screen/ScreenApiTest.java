@@ -144,6 +144,19 @@ class ScreenApiTest {
     }
 
     @Test
+    void 复核线索按授权范围读取() throws Exception {
+        var session = login("xinan");
+        var now = LocalDateTime.now(com.xkjt.aqjk.oracle.DbTime.ZONE).minusMinutes(2);
+        var store = new ReviewStore(db);
+        store.save(List.of(new ReviewRules.Finding(XINAN, "s1", "本矿", "BREAKS", now, now, 5, "断线"),
+                new ReviewRules.Finding(ZHANG, "s2", "他矿", "OVERS", now, now, 7, "超限")));
+        mvc.perform(get("/api/reviews").session(session)).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].mineCode").value(XINAN));
+        mvc.perform(get("/api/reviews").session(session).param("mineCode", ZHANG)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/reviews").session(login("nomine"))).andExpect(status().isForbidden());
+    }
+
+    @Test
     void 报警中心_同库隔离_不允许混入未授权矿_限制九十天() throws Exception {
         var session = login("xinan");
         String from = "2026-12-10 01:00:10", to = "2026-12-11 01:00:10";

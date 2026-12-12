@@ -286,7 +286,7 @@ function openCenter(mode = 'default') {
 const historyTarget = ref(null)
 watch(detailMine, m => { if (!m) { detailCode.value = null; historyTarget.value = null } })
 function pointHistory(p) {
-  historyTarget.value = { code: p.code, address: p.address, key: p.code }
+  historyTarget.value = { code: p.code, address: p.address, key: p.code, review: p.review }
 }
 function alarmHistory(a) {
   if (!data.value?.mines.some(m => m.code === a.mineCode)) return

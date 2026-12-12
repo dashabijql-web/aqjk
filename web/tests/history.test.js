@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { appendLive, canAdd, csvCell, downsample, period, rangeError, stamp, tick } from '../src/utils/history'
-import { fetchHistory, AuthLost } from '../src/api'
+import { appendLive, canAdd, csvCell, downsample, period, reviewPeriod, rangeError, stamp, tick } from '../src/utils/history'
+import { fetchHistory, fetchReviews, AuthLost } from '../src/api'
 
 const end = '2026-12-01 00:00:00'
 const start = '2026-11-01 00:00:00'
@@ -68,4 +68,13 @@ test('补点期间报警收到结束时间才写恢复，其他矿同名测点�
   const ended = { ...event, end, ongoing:false, sensorCode:'a', mineCode:'A' }
   expect(updateEvents(view,[ended],start,end)[0]).toMatchObject({ end,ongoing:false })
   expect(updateEvents(view,[{ ...ended,mineCode:'B' }],start,end)[0]).toMatchObject({ end:null,ongoing:false })
+})
+
+test('复核时段保留前后半小时，长时间未更新只看最近一天',()=>{
+  expect(reviewPeriod({start,observed:'2026-11-01 00:30:00'})).toEqual(['2026-10-31 23:30:00','2026-11-01 01:00:00'])
+  expect(reviewPeriod({start,observed:end})).toEqual(['2026-11-30 00:30:00','2026-12-01 00:30:00'])
+})
+test('复核结果混入其他矿拒绝显示',async()=>{
+  vi.stubGlobal('fetch',async()=>({status:200,ok:true,json:async()=>[{mineCode:'B'}]}))
+  await expect(fetchReviews(false,mine,{})).rejects.toThrow('复核矿井不一致')
 })

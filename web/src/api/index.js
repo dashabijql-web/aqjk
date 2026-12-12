@@ -94,3 +94,20 @@ export async function fetchAlarms(mock, data, from, to, raw, signal) {
   if (result.from !== from || result.to !== to || result.rows.some(r => !codes.has(r.mineCode))) throw new Error('范围不一致')
   return result
 }
+
+export async function fetchReviews(mock, mine, data, signal) {
+  if (mock) {
+    if (Date.now() >= LINKDOWN_AT) throw new Offline('演示：连接中断')
+    const { mockPoints } = await import('../mock/points')
+    const { tick, stamp, HOUR } = await import('../utils/history')
+    const time = tick(data.updateTime)
+    return (mockPoints(mine,data).points || []).filter(p=>p.analog).slice(0,3).map((p,i)=>({
+      mineCode:mine.code, sensorCode:p.code, address:p.address, rule:['BREAKS','POINT_GAP','OVERS'][i],
+      start:stamp(time-(i*25+2)*HOUR), observed:stamp(time-(i*25+1.25)*HOUR),
+      evidence:['1 小时内矿报断线 6 次，按开始时间去重','测点时间未更新 45 分钟','1 小时内矿报模拟量超限 5 次，按开始时间去重'][i],
+    }))
+  }
+  const rows=await getData(`reviews?mineCode=${encodeURIComponent(mine.code)}`,signal)
+  if (rows.some(r=>r.mineCode!==mine.code)) throw new Error('复核矿井不一致')
+  return rows
+}

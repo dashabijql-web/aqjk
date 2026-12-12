@@ -92,3 +92,9 @@ export function updateEvents(view, alarms, from, to) {
   }
   return events.sort((a,b) => b.start.localeCompare(a.start))
 }
+
+// 线索的覆盖时间过长时看最后一次命中前后的读数，避免超出查询窗口。
+export function reviewPeriod(row) {
+  const end = tick(row.observed) + HOUR / 2
+  return [stamp(Math.max(tick(row.start) - HOUR / 2, end - 24 * HOUR)), stamp(end)]
+}

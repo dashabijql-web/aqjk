@@ -78,8 +78,13 @@
           <svg viewBox="0 0 56 56"><path d="m28 4 20 8v14q0 16-20 26Q8 42 8 26V12Z M18 27l7 7 14-15"/></svg>当前无进行中的报警或故障
         </div>
       </div>
-      <section class="recent" :class="{ dim: link || mine.dq?.alFrozen }">
-        <WingTitle title="最近结束" />
+      <section class="recent" :class="{ busy: events.length > 1, dim: link || mine.dq?.alFrozen }">
+        <nav class="record-tabs">
+          <button :aria-pressed="!review" @click="review=false">最近结束</button>
+          <button :aria-pressed="review" @click="review=true">异常复核</button>
+        </nav>
+        <ReviewList v-if="review" :key="mine.code" :mine="mine" :data="data" :mock="mock" :link="link" @history="$emit('history',$event)" @lost="$emit('lost',$event)" />
+        <template v-else>
         <div v-for="a in recent" :key="a.id" class="record">
           <div class="history" :title="full(a)">
             <time>{{ a.end?.slice(5, 16) }}</time>
@@ -89,6 +94,7 @@
           <details v-if="a.report"><summary>矿方原因与处置</summary><MineReport :alarm="a" /></details>
         </div>
         <p v-if="!recent.length" class="muted">{{ mine.alarmToday == null ? '报警数据未载入' : '近期列表中暂无该矿记录' }}</p>
+        </template>
       </section>
     </aside>
 </template>
@@ -97,6 +103,7 @@
 import { computed, ref } from 'vue'
 import { dbSentence } from '../../composables/useDataHealth'
 import { liveOf, what, full, unitText, notRecovered, endedDur, isLost, srcTag, repeatText, limitText, backText } from '../../utils/alarmText'
+import ReviewList from './ReviewList.vue'
 import GasTrend from './GasTrend.vue'
 import MinePoints from './MinePoints.vue'
 import MineReport from './MineReport.vue'
@@ -110,6 +117,7 @@ const props = defineProps({
   link: { type: Object, default: null }, db: { type: Object, default: null },
 })
 defineEmits(['points', 'lost', 'history', 'alarm'])
+const review = ref(false)
 const states = { normal: '运行正常', alarm: '报警中', fault: '设备故障', offline: '矿井离线', unknown: '数据不全' }
 const offline = computed(() => props.mine.status === 'offline')
 const onlineRate = computed(() => {
@@ -186,9 +194,9 @@ h2.long { font-size: 36px; line-height: 72px; letter-spacing: 1px; }
 strong { display: block; font: 600 46px/1.25 var(--num); color: #eff7ff; }
 strong small { color: #94b4d3; font-size: 24px; }
 .coverage div:first-child strong { color: #6deaff; }
-.overview :deep(.wt) { height: 46px; padding-left: 10px; gap: 14px; margin-bottom: 10px; }
-.overview :deep(.wt .t) { font-size: 23px; }
-.overview :deep(.wt .s) { font-size: 16px; color: #8baaca; }
+:is(.main, .events) :deep(.wt) { height: 46px; padding-left: 10px; gap: 14px; margin-bottom: 10px; }
+:is(.main, .events) :deep(.wt .t) { font-size: 23px; }
+:is(.main, .events) :deep(.wt .s) { font-size: 16px; color: #8baaca; }
 h3 { display: flex; gap: 26px; font: 18px var(--cn); }
 h3 button { flex: 1; min-width: 0; justify-content: flex-start; gap: 16px; text-align: left; padding: 10px 18px; border-bottom: 1px solid #18304b; }
 h3 button[aria-pressed=true] { background: linear-gradient(100deg, #0a2846b3, #091c3644); border-color: #2bbde0; color: #c3f5ff; }
@@ -211,8 +219,8 @@ aside { display: flex; flex-direction: column; min-height: 0; }
 .counts { justify-content: space-between; margin: 8px 0 26px; padding: 0 12px; }
 .counts small { margin-left: 5px; font: 18px var(--cn); }
 .note { padding: 4px 10px 16px; }
-.rows { overflow-y: auto; min-height: 0; scrollbar-color: #285173 transparent; }
-article { position: relative; padding: 20px 22px 22px; border-left: 3px solid currentColor; margin-bottom: 16px; background: linear-gradient(100deg, #54142877, #370d1d40); }
+.rows { scroll-snap-type:y proximity; overflow-y: auto; min-height: 0; scrollbar-color: #285173 transparent; }
+article { scroll-snap-align:start; position: relative; padding: 20px 22px 22px; border-left: 3px solid currentColor; margin-bottom: 16px; background: linear-gradient(100deg, #54142877, #370d1d40); }
 article.fault, article.warn { background: linear-gradient(100deg, #60331666, #371d0d33); }
 .event-head { gap: 10px; font-weight: 600; font-size: 21px; }
 .event-head time { margin-left: auto; white-space: nowrap; font-size: 16px; font-weight: 400; color: #abbbd1; }
@@ -225,7 +233,12 @@ article.fault, article.warn { background: linear-gradient(100deg, #60331666, #37
 .reading small { font-size: 22px; }
 .empty { flex-direction: column; gap: 20px; padding: 48px 0 62px; color: #92b5d6; }
 .empty svg { color: #53d9e5; width: 60px; height: 60px; stroke-width: 2px; }
+.record-tabs {display:flex;gap:22px;position:sticky;top:0;background:#06101e;border-bottom:1px solid #173858;margin-bottom:10px;z-index:1}
+.record-tabs button {font-size:21px;padding:9px 10px;color:#83a4c6;letter-spacing:1px}
+.record-tabs button[aria-pressed=true] {color:#e2f8ff;box-shadow:inset 0 -2px #47dcff;background:linear-gradient(0deg,#0d3553,transparent)}
 .recent { margin-top: 24px; flex: none; max-height: 410px; overflow-y: auto; scrollbar-color: #285173 transparent; }
+.recent.busy { max-height: 310px; }
+.rows,.recent { scrollbar-width: thin; }
 .record { border-bottom: 1px solid #12253b; }
 details { padding: 0 10px 10px; }
 summary { cursor: pointer; color: #7ed7fb; font-size: 16px; }

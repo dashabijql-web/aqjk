@@ -23,17 +23,17 @@ class LocalSchemaTest {
     @TempDir Path dir;
 
     @Test
-    void 新库直接是第3版_两张新表和索引都在() {
+    void 新库直接是最新版_表和索引都在() {
         try (LocalDb db = LocalDb.open(dir.resolve("aqjk.db"))) {
             JdbcTemplate j = db.jdbc();
-            assertThat(j.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(LocalSchema.LATEST).isEqualTo(3);
-            assertThat(names(j, "table")).contains("derived_alarm", "collect_watermark", "sys_user", "sys_audit_log");
-            assertThat(names(j, "index")).contains("ix_da_mine_start", "ix_da_state", "ix_da_sensor_start", "ix_da_end");
+            assertThat(j.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(LocalSchema.LATEST);
+            assertThat(names(j, "table")).contains("anomaly_review", "derived_alarm", "collect_watermark", "sys_user", "sys_audit_log");
+            assertThat(names(j, "index")).contains("ix_review_mine_time", "ix_da_mine_start", "ix_da_state", "ix_da_sensor_start", "ix_da_end");
         }
     }
 
     @Test
-    void 第2版的库升到第3版_旧数据还在() {
+    void 第2版的库升到最新版_旧数据还在() {
         Path file = dir.resolve("old.db");
         SingleConnectionDataSource ds = new SingleConnectionDataSource("jdbc:sqlite:" + file, true);
         try {
@@ -49,14 +49,14 @@ class LocalSchemaTest {
         }
         try (LocalDb db = LocalDb.open(file)) {
             JdbcTemplate j = db.jdbc();
-            assertThat(j.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(3);
+            assertThat(j.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(LocalSchema.LATEST);
             assertThat(j.queryForObject("SELECT username FROM sys_user", String.class)).isEqualTo("xkjt");
             assertThat(j.queryForObject("SELECT COUNT(*) FROM sys_audit_log", Integer.class)).isEqualTo(1);
             assertThat(names(j, "table")).contains("derived_alarm", "collect_watermark");
         }
         // 再开一次：版本已经是最新，什么也不做、不报错
         try (LocalDb db = LocalDb.open(file)) {
-            assertThat(db.jdbc().queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(3);
+            assertThat(db.jdbc().queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(LocalSchema.LATEST);
         }
     }
 
