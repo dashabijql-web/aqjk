@@ -26,7 +26,8 @@ import com.xkjt.aqjk.screen.Rows.Sensor;
  * <li>开关量：局扇、主扇、风门（1001 / 1010 / 1002，及算局扇的 1004）不按单个测点判（等同停的规则）；别的开关量只看状态位 1 / 2（同样防拖尾）</li>
  * <li>不判：分站电源 4002（算故障）；状态位带故障（16 / 32 / 64 / 128）或矿上正报着断线、基站断电、基站不通（004～006）；
  *     读数 30 分钟没更新；矿离线；<b>标校只认实时状态位带标校（4）</b>，前后不留余量，标校位连着挂 30 分钟以上不再信</li>
- * <li>矿上已经报着（或刚结束 90 秒以内的旧读数）的不另开；平台先判出、矿上后来报的，记"对上了"</li>
+ * <li>矿上已经报着（或刚结束 90 秒以内的旧读数）的不另开；平台先判出、矿上后来报的，记"对上了"，以矿上那条为准；
+ *     矿上那条结束 90 秒后读数还超着，另开一条接着报</li>
  * <li>读数回到解除值以下就结束；3 分钟内又越限算同一次（接着原来那条，次数 +1）</li>
  * <li>中途断线 / 故障：井下甲烷、CO 照挂（读不到不等于安全，用户 12-11 同意），别的就此结束；测点连着两轮不见了算删了、结束；矿离线结束</li>
  * <li>判出来先算"等矿上的报警记录"，90 秒还没对上才记"矿上没传"</li>
@@ -48,6 +49,22 @@ final class RealtimeDetector {
         LocalDateTime since(Sensor s);
     }
 
+    /** 平台判出的这条和矿上的报警记录对得怎么样（本机库 derived_alarm.ycbj_match_state 存的就是名字） */
+    enum Ycbj {
+        /** 刚判出来，还在等矿上的报警记录 */
+        PENDING,
+        /** 等够了也没有：矿上没传 */
+        UNREPORTED,
+        /** 对上了：以矿上那条为准 */
+        MERGED,
+        /** 先记了"矿上没传"，后来又补来了 */
+        LATE_MERGED;
+
+        boolean matched() {
+            return this == MERGED || this == LATE_MERGED;
+        }
+    }
+
     /** 一条平台判出的报警（和本地库 derived_alarm 一行对应）。可变，只在采集线程上用。 */
     static final class Derived {
         Long id;
@@ -63,7 +80,7 @@ final class RealtimeDetector {
         int repeat = 1;
         boolean active = true;
         String closeReason;
-        String ycbj = "PENDING";
+        Ycbj ycbj = Ycbj.PENDING;
         String matchedKey;
         LocalDateTime matchedAt;
         /** 判出来时库的时钟（等矿上的报警记录从这算） */
@@ -111,13 +128,14 @@ final class RealtimeDetector {
 
         /** 没对上矿上的报警记录（还在等、或等过了没有）：这种才单独算一条报警 */
         boolean unmatched() {
-            return "PENDING".equals(ycbj) || "UNREPORTED".equals(ycbj);
+            return !ycbj.matched();
         }
 
         /** 转成报警事件（并进今日报警等计数；key 用 event_uid，和矿上的不会重） */
         AlarmEvent toEvent() {
             return new AlarmEvent(uid, mine, sensor, sensorType, gas, alarmType, start, end, !active, address, unit, peak, threshold,
-                    "STAT_EXTREME".equals(sourceKind()) ? AlarmEvent.STAT : AlarmEvent.REALTIME, active ? null : closeReason);
+                    "STAT_EXTREME".equals(sourceKind()) ? AlarmEvent.STAT : AlarmEvent.REALTIME, active ? null : closeReason, repeat, estimated,
+                    ycbj == Ycbj.UNREPORTED, null);
         }
 
         /** [start, until(now)] 和 [from, to] 有没有重叠 */
@@ -162,6 +180,16 @@ final class RealtimeDetector {
             if (d.active) open.put(d.sensor, d);
             else settling.add(d);
         }
+    }
+
+    /**
+     * 对上了的矿上报警里，平台按实时值看着还没完的（key）：矿上没结束它就是在进行中，不管实时表的报警状态跟没跟上
+     * （对上以后平台那条不再显示，矿上那条又因为报警状态对不上不算进行中的话，两边都没有；3.10e）。
+     */
+    Set<String> confirmedYcbj() {
+        Set<String> out = new HashSet<>();
+        for (Derived d : open.values()) if (d.active && d.ycbj.matched() && d.matchedKey != null) out.add(d.matchedKey);
+        return out;
     }
 
     /** 内存里的（进行中的 + 刚结束的），给快照、测试看。 */
@@ -261,12 +289,12 @@ final class RealtimeDetector {
             if (d.writtenAt == null && !d.dirty) d.writtenAt = now; // 重启接回来的
             if (d.active && !d.dirty && !now.isBefore(d.writtenAt.plus(p.heartbeat()))) d.dirty = true;
             if (d.dirty) out.add(d);
-            else if (!d.active && now.isAfter(d.end.plus(p.mergeGap())) && !"PENDING".equals(d.ycbj)) it.remove(); // 本地库里有了
+            else if (!d.active && now.isAfter(d.end.plus(p.mergeGap())) && d.ycbj != Ycbj.PENDING) it.remove(); // 本地库里有了
         }
         for (Iterator<Derived> it = settling.iterator(); it.hasNext();) {
             Derived d = it.next();
             if (d.dirty) out.add(d);
-            else if (!"PENDING".equals(d.ycbj)) it.remove();
+            else if (d.ycbj != Ycbj.PENDING) it.remove();
         }
         return out;
     }
@@ -303,6 +331,15 @@ final class RealtimeDetector {
             if (live) close(d, t, "ENTERED_CALIBRATION");
             return;
         }
+        // 对上的矿上那条已经结束了，读数还超着：原来那条跟着矿上的收尾，下面另开一条接着报（和"矿上先报的、结束后读数还超"一样）。
+        // 不这样的话对上了的不再显示、矿上那条又结束了，读数超多久页面上都没有（3.10e 查出来的，3.5 起就有）
+        if (live && d.ycbj.matched() && (d.dir == Dir.HIGH ? hi : d.dir == Dir.LOW ? lo : bits != 0) && !coveredByYcbj(t, ycbj, now)) {
+            LocalDateTime end = d.lastSeen;
+            for (AlarmEvent e : ycbj) if (e.key().equals(d.matchedKey)) end = e.until(now);
+            close(d, end, "YCBJ_ENDED");
+            live = false;
+            if (bits != 0) statusRun.put(s.code(), t); // 只靠状态位的从这时候重新数，另开那条的开始（和编号）不能和原来那条一样
+        }
         if (live) {
             switch (d.dir) {
                 case HIGH -> {
@@ -337,7 +374,7 @@ final class RealtimeDetector {
             resume(d, s);
             return;
         }
-        if (d != null && (d.dirty || "PENDING".equals(d.ycbj))) settling.add(d); // 还没写进本地库、还在等矿上记录的留着
+        if (d != null && (d.dirty || d.ycbj == Ycbj.PENDING)) settling.add(d); // 还没写进本地库、还在等矿上记录的留着
         Derived n = create(now, s, dir, start, bits);
         Set<String> ended = new HashSet<>();
         for (AlarmEvent e : ycbj) if (e.ended()) ended.add(e.key());
@@ -445,18 +482,18 @@ final class RealtimeDetector {
 
     /** 和矿上的报警对：同一测点、报警档、时间前后放宽 2 分钟有重叠 */
     private void match(Derived d, LocalDateTime now, List<AlarmEvent> ycbj) {
-        if ("MERGED".equals(d.ycbj) || "LATE_MERGED".equals(d.ycbj)) return;
+        if (d.ycbj.matched()) return;
         LocalDateTime from = d.start.minus(p.matchSlack()), to = d.until(now).plus(p.matchSlack());
         for (AlarmEvent e : ycbj) {
             if (e.start().isAfter(to) || e.until(now).isBefore(from) || d.knownEnded.contains(e.key())) continue;
-            d.ycbj = "UNREPORTED".equals(d.ycbj) && !d.active ? "LATE_MERGED" : "MERGED";
+            d.ycbj = d.ycbj == Ycbj.UNREPORTED && !d.active ? Ycbj.LATE_MERGED : Ycbj.MERGED;
             d.matchedKey = e.key();
             d.matchedAt = now;
             d.dirty = true;
             return;
         }
-        if ("PENDING".equals(d.ycbj) && !now.isBefore(d.detectedAt.plus(p.ycbjGrace()))) {
-            d.ycbj = "UNREPORTED";
+        if (d.ycbj == Ycbj.PENDING && !now.isBefore(d.detectedAt.plus(p.ycbjGrace()))) {
+            d.ycbj = Ycbj.UNREPORTED;
             d.dirty = true;
         }
     }

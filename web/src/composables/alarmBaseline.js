@@ -3,9 +3,15 @@ import { parseTime } from '../utils/format'
 
 /**
  * 同一个测点、同一种报警类型算一个键（10 分钟防抖按它）。原来只用"矿|位置"：馈电异常刚结束又来真超限时，
- * 超限被当成"10 分钟内又报"吞掉了（第十二轮 #22）。真接口的 id 是"测点|类型|开始时间"，演示数据的 id 没有"|"
+ * 超限被当成"10 分钟内又报"吞掉了（第十二轮 #22）。真接口的 id：矿上报的"测点|类型|开始时间"，平台判的"RT|测点|…""STAT|测点|…"
+ * （12-12 以前一律取第一段：平台判的全成了"RT"，一个测点响过，别的测点 10 分钟内的超限不弹不响）；演示数据的 id 没有"|"
  */
-export const keyOf = (a) => `${a.id && a.id.includes('|') ? a.id.split('|')[0] : `${a.mineCode}|${a.address}`}|${a.type}`
+export const keyOf = (a) => `${sensorOf(a.id) || `${a.mineCode}|${a.address}`}|${a.type}`
+function sensorOf(id) {
+  if (!id || !id.includes('|')) return null
+  const p = id.split('|')
+  return p[0] === 'RT' || p[0] === 'STAT' ? p[1] : p[0]
+}
 
 /** 库第一次载入（开页那一刻之后才载入）时，开始超过这么久的存量报警只记下、不弹不连响（交给 3 分钟一次的提醒） */
 export const BASELINE_OLD_MS = 2 * 60000

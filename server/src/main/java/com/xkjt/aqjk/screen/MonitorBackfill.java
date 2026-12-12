@@ -144,8 +144,7 @@ final class MonitorBackfill {
         for (AlarmEvent e : es) {
             if (e.start().isAfter(now)) continue;
             if (!e.ended() || e.end() == null || !e.end().isAfter(now)) out.add(e);
-            else out.add(new AlarmEvent(e.key(), e.mine(), e.sensor(), e.sensorType(), e.gas(), e.type(), e.start(), null, false, e.address(),
-                    e.unit(), e.maxValue(), e.alarmValue(), e.source()));
+            else out.add(e.withEnd(null, false));
         }
         return out;
     }

@@ -6,8 +6,10 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Predicate;
 
 import com.xkjt.aqjk.screen.Codes.Level;
@@ -73,8 +75,10 @@ public final class AlarmTally {
      * @param faultYesterday 同上，故障
      * @param alarmTodayRaw  今天的报警原始条数（只按 (测点, 开始时间) 去重、不合并；矿上报的就是报警表里的条数）
      * @param faultTodayRaw  同上，故障
+     * @param alarmTodayPlatform 今天的报警原始条数里，平台判出、矿上没有报警记录的几条（矿上原始上报的 = alarmTodayRaw − 它）；平台不判故障
      */
-    public record Day(int alarmToday, int faultToday, int alarmYesterday, int faultYesterday, int alarmTodayRaw, int faultTodayRaw) {}
+    public record Day(int alarmToday, int faultToday, int alarmYesterday, int faultYesterday, int alarmTodayRaw, int faultTodayRaw,
+            int alarmTodayPlatform) {}
 
     /** 一小时：报警、故障、标校，和前一天同一小时的报警、故障（合并后的次数）。 */
     public record Hour(LocalDateTime start, int alarm, int fault, int info, int alarmPrev, int faultPrev) {}
@@ -82,15 +86,43 @@ public final class AlarmTally {
     /**
      * 合并后的一次。
      *
-     * @param first 第一条
-     * @param at    按什么时间归天、归小时（第一条的 {@link #effectiveStart}）
-     * @param raw   原始条数（按开始时间去重：同一时刻的"超限 + 断电"算一条）
+     * @param members 里面的每一条，按开始时间排
+     * @param at      按什么时间归天、归小时（第一条的 {@link #effectiveStart}）
      */
-    record Run(AlarmEvent first, LocalDateTime at, int raw) {
+    record Run(List<AlarmEvent> members, LocalDateTime at) {
+
+        AlarmEvent first() {
+            return members.get(0);
+        }
 
         Level level() {
-            return first.level();
+            return first().level();
         }
+
+        /** 原始条数（按开始时间去重：同一时刻的"超限 + 断电"算一条） */
+        int raw() {
+            return starts(members).size();
+        }
+
+        /** 原始条数里，矿上没有报警记录、只有平台判出的几条 */
+        int platform() {
+            Set<LocalDateTime> all = starts(members);
+            all.removeAll(starts(members.stream().filter(AlarmEvent::fromMine).toList()));
+            return all.size();
+        }
+
+        private static Set<LocalDateTime> starts(List<AlarmEvent> es) {
+            Set<LocalDateTime> out = new HashSet<>();
+            for (AlarmEvent e : es) out.add(e.start());
+            return out;
+        }
+    }
+
+    /** 这几条一共报了几次：同一时刻开始的（超限 + 断电）算一次，平台判的一条里 3 分钟内又越限的按它记的次数算。 */
+    static int times(List<AlarmEvent> es) {
+        Map<LocalDateTime, Integer> at = new HashMap<>();
+        for (AlarmEvent e : es) at.merge(e.start(), e.repeat(), Math::max);
+        return at.values().stream().mapToInt(Integer::intValue).sum();
     }
 
     /** 这条报警按什么时间归天、归小时：比"现在"晚 MAX_AHEAD 以内的当成现在；更晚的是 null（不算）。 */
@@ -113,27 +145,23 @@ public final class AlarmTally {
         for (List<AlarmEvent> g : groups.values()) {
             g.sort(Comparator.comparing(AlarmEvent::start).thenComparing(AlarmEvent::key));
             boolean on = merge.applies(g.get(0)); // 同一测点同一档：是不是气体、是哪一档都一样
-            AlarmEvent first = null;
+            List<AlarmEvent> run = null;
             LocalDateTime at = null, lastStart = null, reach = null;
-            int raw = 0;
             for (AlarmEvent e : g) {
                 LocalDateTime t = effectiveStart(e, now);
-                boolean same = e.start().equals(lastStart);
-                boolean join = first != null && (same
+                boolean join = run != null && (e.start().equals(lastStart)
                         || (on && t.toLocalDate().equals(at.toLocalDate()) && e.start().isBefore(reach.plus(merge.gap()))));
                 if (!join) {
-                    if (first != null) out.add(new Run(first, at, raw));
-                    first = e;
+                    run = new ArrayList<>(1);
                     at = t;
                     reach = e.start();
-                    raw = 0;
+                    out.add(new Run(run, at));
                 }
-                if (!same) raw++;
+                run.add(e);
                 lastStart = e.start();
                 LocalDateTime r = reach(e);
                 if (r.isAfter(reach)) reach = r;
             }
-            out.add(new Run(first, at, raw));
         }
         return out;
     }
@@ -152,7 +180,7 @@ public final class AlarmTally {
         LocalDateTime today = now.truncatedTo(ChronoUnit.DAYS);
         LocalDateTime yesterday = today.minusDays(1);
         LocalDateTime yesterdayNow = now.minusDays(1);
-        int at = 0, ft = 0, ay = 0, fy = 0, atRaw = 0, ftRaw = 0;
+        int at = 0, ft = 0, ay = 0, fy = 0, atRaw = 0, ftRaw = 0, atPlatform = 0;
         for (Run r : runs(events, now, merge, AlarmTally::alarmOrFault)) {
             boolean isAlarm = r.level() == Level.ALARM;
             LocalDateTime t = r.at();
@@ -161,6 +189,7 @@ public final class AlarmTally {
                 if (isAlarm) {
                     at++;
                     atRaw += r.raw();
+                    atPlatform += r.platform();
                 } else {
                     ft++;
                     ftRaw += r.raw();
@@ -170,7 +199,7 @@ public final class AlarmTally {
                 else fy++;
             }
         }
-        return new Day(at, ft, ay, fy, atRaw, ftRaw);
+        return new Day(at, ft, ay, fy, atRaw, ftRaw, atPlatform);
     }
 
     /**

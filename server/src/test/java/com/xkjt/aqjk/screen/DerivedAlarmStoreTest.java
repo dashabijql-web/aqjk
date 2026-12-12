@@ -17,6 +17,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import com.xkjt.aqjk.local.LocalDb;
 import com.xkjt.aqjk.screen.RealtimeDetector.Derived;
+import com.xkjt.aqjk.screen.RealtimeDetector.Ycbj;
 import com.xkjt.aqjk.screen.RealtimeDetector.Dir;
 
 /**
@@ -59,7 +60,7 @@ class DerivedAlarmStoreTest {
         d.repeat = 5;
         d.active = false;
         d.closeReason = "STAT_POINT";
-        d.ycbj = "MERGED";
+        d.ycbj = Ycbj.MERGED;
         d.matchedKey = "K|001";
         d.matchedAt = t("2026-12-11 10:00:05");
         d.backfilled = true;
@@ -119,7 +120,7 @@ class DerivedAlarmStoreTest {
         m.put("repeat_count", d.repeat);
         m.put("state", "ENDED");
         m.put("close_reason", d.closeReason);
-        m.put("ycbj_match_state", d.ycbj);
+        m.put("ycbj_match_state", d.ycbj.name());
         m.put("matched_ycbj_key", d.matchedKey);
         m.put("matched_at", DerivedAlarmStore.ms(d.matchedAt));
         m.put("rule_version", "R9");
@@ -146,7 +147,7 @@ class DerivedAlarmStoreTest {
         d.lastSeen = t("2026-12-11 10:00:08");
         d.repeat = 6;
         d.closeReason = "VALUE_RECOVERED";
-        d.ycbj = "LATE_MERGED";
+        d.ycbj = Ycbj.LATE_MERGED;
         d.matchedKey = "K|002";
         d.matchedAt = t("2026-12-11 10:00:09");
         store.save(List.of(d), 2_000L);

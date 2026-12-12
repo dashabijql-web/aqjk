@@ -1,7 +1,6 @@
 package com.xkjt.aqjk.screen;
 
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -11,7 +10,6 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -32,12 +30,15 @@ import com.xkjt.aqjk.screen.AlarmTally.Hour;
 import com.xkjt.aqjk.screen.AlarmTally.Merge;
 import com.xkjt.aqjk.screen.Codes.Level;
 import com.xkjt.aqjk.screen.DbSnapshot.Part;
+import com.xkjt.aqjk.screen.Incidents.Ended;
+import com.xkjt.aqjk.screen.Incidents.Repeat;
 import com.xkjt.aqjk.screen.MineFacts.GasAt;
 import com.xkjt.aqjk.screen.MineFacts.KindCount;
 import com.xkjt.aqjk.screen.MineFacts.LiveAlarm;
 import com.xkjt.aqjk.screen.ScreenView.AlarmRow;
 import com.xkjt.aqjk.screen.ScreenView.DbHealth;
 import com.xkjt.aqjk.screen.ScreenView.GasNow;
+import com.xkjt.aqjk.screen.ScreenView.GasRemovedRow;
 import com.xkjt.aqjk.screen.ScreenView.HourRow;
 import com.xkjt.aqjk.screen.ScreenView.KindMine;
 import com.xkjt.aqjk.screen.ScreenView.KindRegion;
@@ -153,8 +154,8 @@ public class ScreenProjector {
 
     // ------------------------------------------------------------------
 
-    /** 一个授权的矿：配置、快照里的情况（库没有快照时是 null）、所在库的快照、今天和昨天同时的计数（报警没载入是 null）、算好的一行。 */
-    private record Picked(Mine m, MineFacts f, DbSnapshot s, Day day, MineRow row) {}
+    /** 一个授权的矿：配置、快照里的情况（库没有快照时是 null）、所在库的快照、今天和昨天同时的计数、合成一行行的报警（这两个报警没载入是 null）、算好的一行。 */
+    private record Picked(Mine m, MineFacts f, DbSnapshot s, Day day, Incidents incidents, MineRow row) {}
 
     ScreenView build(List<DbSnapshot> snaps, Set<String> codes) {
         Map<String, DbSnapshot> snapOf = new HashMap<>();
@@ -178,7 +179,8 @@ public class ScreenProjector {
             MineFacts f = factsOf.get(m.code());
             DbSnapshot s = snapOf.get(m.code());
             Day day = f == null || f.events() == null ? null : AlarmTally.day(f.events(), now, merge);
-            picked.add(new Picked(m, f, s, day, mineRow(m, f, s, day, now)));
+            Incidents in = day == null ? null : new Incidents(f.events(), f.ongoing(), now, merge);
+            picked.add(new Picked(m, f, s, day, in, mineRow(m, f, s, day, in, now)));
         }
 
         List<AlarmEvent> events = new ArrayList<>();
@@ -199,7 +201,7 @@ public class ScreenProjector {
         return best != null ? best : LocalDateTime.now(DbTime.ZONE).withNano(0);
     }
 
-    private MineRow mineRow(Mine m, MineFacts f, DbSnapshot s, Day day, LocalDateTime now) {
+    private MineRow mineRow(Mine m, MineFacts f, DbSnapshot s, Day day, Incidents in, LocalDateTime now) {
         boolean known = f != null && f.realtimeLoaded();
         List<LiveAlarm> ongoing = f == null ? null : f.ongoing();
         Integer alarmNow = null, faultNow = null;
@@ -226,13 +228,15 @@ public class ScreenProjector {
         Double coLine = positive(top == null ? null : top.alarmValue());
         if (coLine == null) coLine = positive(co == null ? null : co.alarm());
         List<AlarmRow> before = f == null || f.gasBeforeOffline() == null ? null
-                : f.gasBeforeOffline().stream().map(a -> liveRow(m, a)).toList();
+                : f.gasBeforeOffline().stream().map(a -> liveRow(m, a, in)).toList();
+        List<GasRemovedRow> removed = f == null || f.gasRemoved() == null ? null
+                : f.gasRemoved().stream().map(r -> new GasRemovedRow(DbTime.fmt(r.at()), liveRow(m, r.alarm(), in))).toList();
         return new MineRow(m.code(), m.name(), m.fullName(), m.region(), m.db(), status,
                 f == null || f.lastSeen() == null ? null : DbTime.fmt(f.lastSeen()),
                 known ? f.sensors() : null, known ? f.sensorsOnline() : null, known ? f.stations() : null,
                 alarmNow, faultNow, day == null ? null : day.alarmToday(), day == null ? null : day.faultToday(), ch4, co,
                 f == null ? nulls() : align(f.ch4Trend(), s.now(), now), f == null ? nulls() : align(f.coTrend(), s.now(), now),
-                events == null ? null : AlarmTally.gasOver(events, SensorKind.CO, now, HOURS, merge), coLine, before);
+                events == null ? null : AlarmTally.gasOver(events, SensorKind.CO, now, HOURS, merge), coLine, before, removed);
     }
 
     private static Double positive(Double v) {
@@ -309,12 +313,13 @@ public class ScreenProjector {
 
     private static Kpi kpi(List<Picked> picked) {
         List<MineRow> rows = picked.stream().map(Picked::row).toList();
-        // 较昨日：各矿"昨天同一时刻为止"相加；原始条数（不合并）：各矿相加（这三个各矿那一行里都不放）
+        // 较昨日：各矿"昨天同一时刻为止"相加；原始条数（不合并）、其中平台判出的：各矿相加（这几个各矿那一行里都不放）
         Integer yesterday = daySum(picked, Day::alarmYesterday), alarmRaw = daySum(picked, Day::alarmTodayRaw),
                 faultRaw = daySum(picked, Day::faultTodayRaw);
         return new Kpi(rows.size(), online(picked), sum(rows, MineRow::sensors), sum(rows, MineRow::sensorsOnline),
                 sum(rows, MineRow::stations), sum(rows, MineRow::alarmNow), sum(rows, MineRow::faultNow),
-                sum(rows, MineRow::alarmToday), sum(rows, MineRow::faultToday), yesterday, alarmRaw, faultRaw);
+                sum(rows, MineRow::alarmToday), sum(rows, MineRow::faultToday), yesterday, alarmRaw, faultRaw,
+                daySum(picked, Day::alarmTodayPlatform));
     }
 
     /** 同 {@link #sum}：报警载入了的矿相加，一个都没有是 null。 */
@@ -372,62 +377,29 @@ public class ScreenProjector {
     // ---- 报警 ----
 
     private static List<AlarmRow> alarms(List<Picked> picked, LocalDateTime now) {
+        record Done(LocalDateTime end, AlarmRow row) {}
         List<AlarmRow> live = new ArrayList<>();
-        List<AlarmRow> ended = new ArrayList<>();
-        Map<String, LocalDateTime> endOf = new HashMap<>();
+        List<Done> ended = new ArrayList<>();
         for (Picked p : picked) {
             if (p.f() == null) continue;
-            if (p.f().ongoing() != null) for (LiveAlarm a : p.f().ongoing()) live.add(liveRow(p.m(), a));
-            if (p.f().events() != null)
-                for (Incident i : endedIncidents(p.f().events())) {
-                    AlarmRow r = endedRow(p.m(), i);
-                    ended.add(r);
-                    endOf.put(r.id(), i.main().until(now));
-                }
+            if (p.f().ongoing() != null) for (LiveAlarm a : p.f().ongoing()) live.add(liveRow(p.m(), a, p.incidents()));
+            if (p.incidents() != null)
+                for (Ended e : p.incidents().ended()) ended.add(new Done(e.end() != null ? e.end() : e.main().start(), endedRow(p.m(), e)));
         }
         live.sort(Comparator.comparing(AlarmRow::start).reversed().thenComparing(AlarmRow::id));
-        ended.sort(Comparator.comparing((AlarmRow r) -> endOf.get(r.id())).reversed().thenComparing(AlarmRow::id));
+        ended.sort(Comparator.comparing(Done::end).reversed().thenComparing(d -> d.row().id()));
         List<AlarmRow> out = new ArrayList<>(live);
-        out.addAll(ended.subList(0, Math.min(ENDED_MAX, ended.size())));
+        ended.stream().limit(ENDED_MAX).map(Done::row).forEach(out::add);
         return out;
-    }
-
-    /** 已结束的一次事件：同一测点、同一开始时间的几种类型合成一条（超限 + 断电常常同一秒报），主类型优先超限。 */
-    private record Incident(AlarmEvent main, List<String> companions) {}
-
-    private static List<Incident> endedIncidents(List<AlarmEvent> events) {
-        Map<String, List<AlarmEvent>> groups = new LinkedHashMap<>();
-        for (AlarmEvent e : events) {
-            if (!e.ended()) continue;
-            Level lv = e.level();
-            if (lv != Level.ALARM && lv != Level.FAULT && lv != Level.WARN) continue; // 标校不给
-            groups.computeIfAbsent(e.sensor() + "|" + e.start(), k -> new ArrayList<>()).add(e);
-        }
-        List<Incident> out = new ArrayList<>();
-        for (List<AlarmEvent> g : groups.values()) {
-            g.sort(Comparator.comparingInt((AlarmEvent e) -> rank(e.level())).thenComparing(AlarmEvent::type));
-            AlarmEvent main = g.get(0);
-            out.add(new Incident(main, g.subList(1, g.size()).stream().map(AlarmEvent::type).sorted().toList()));
-        }
-        return out;
-    }
-
-    private static int rank(Level lv) {
-        return switch (lv) {
-            case ALARM -> 0;
-            case WARN -> 1;
-            case FAULT -> 2;
-            default -> 3;
-        };
     }
 
     /**
      * 进行中的一条。value：超限、断电、超量程、预警照旧（模拟量此刻读数、取不到用报警期间最大值；开关量此刻状态的文字）；
      * 井下甲烷 / CO 的馈电异常也给此刻读数（领导最想知道此刻浓度；报警期间最大值查库全是 0，没意义，取不到就是 null）（第十二轮 #7）。
      * 测点断线 / 故障时此刻读数不可信（常是假的 0）：模拟量给报警期间峰值（断线前峰值），开关量给报警状态的文字，馈电异常给 null
-     * （3.9b，第十四轮 P0-7；页面上怎么标"断线前峰值"在 3.10 / 3.11）。
+     * （3.9b，第十四轮 P0-7；readingLost 给页面标"断线前峰值"）。
      */
-    private static AlarmRow liveRow(Mine m, LiveAlarm a) {
+    private static AlarmRow liveRow(Mine m, LiveAlarm a, Incidents in) {
         AlarmEvent e = a.event();
         Object value = null;
         if (VALUE_TYPES.contains(e.type())) {
@@ -438,25 +410,26 @@ public class ScreenProjector {
         }
         // 甲烷 / CO 读数有负的零漂（-0.02）：归 0，免得页面和语音出现"百分之负零点零二"（第十三轮 #7）
         if (e.gas() != null && value instanceof Double d && d < 0) value = 0.0;
-        return row(m, e, a.companions(), value, null, null, true);
+        Repeat r = in.repeatOf(e);
+        return row(m, e, a.companions(), value, null, null, true, r.times(), r.firstStart(), e.estimated(), a.readingLost(),
+                a.recoveredSince() == null ? null : DbTime.fmt(a.recoveredSince()), a.mergedFrom());
     }
 
-    private static AlarmRow endedRow(Mine m, Incident i) {
+    private static AlarmRow endedRow(Mine m, Ended i) {
         AlarmEvent e = i.main();
         Object value = null;
-        if (VALUE_TYPES.contains(e.type())) value = SensorTypes.analog(e.sensorType()) ? e.maxValue() : SensorTypes.alarmText(e.sensorType());
-        String end = e.end() == null ? null : DbTime.fmt(e.end());
-        Long seconds = e.end() == null ? null : Math.max(0, Duration.between(e.start(), e.end()).getSeconds());
-        return row(m, e, i.companions(), value, end, seconds, false);
+        if (VALUE_TYPES.contains(e.type())) value = SensorTypes.analog(e.sensorType()) ? i.peak() : SensorTypes.alarmText(e.sensorType());
+        return row(m, e, i.companions(), value, i.end() == null ? null : DbTime.fmt(i.end()), i.seconds(), false, i.times(), i.firstStart(),
+                i.estimated(), false, null, e.mergedFrom());
     }
 
     private static AlarmRow row(Mine m, AlarmEvent e, List<String> companions, Object value, String end, Long seconds,
-            boolean ongoing) {
+            boolean ongoing, int times, LocalDateTime firstStart, boolean estimated, boolean readingLost, String recoveredSince, String mergedFrom) {
         String st = e.sensorType();
         return new AlarmRow(e.key(), m.code(), m.name(), e.type(), Codes.typeName(e.type(), st), level(e.level()),
                 e.gas() == null ? null : e.gas().key, List.copyOf(companions), st, SensorTypes.name(st, e.gas()), e.address(),
                 value, SensorTypes.unit(e.unit(), st, e.gas()), SensorTypes.analog(st) ? e.alarmValue() : null, DbTime.fmt(e.start()), end,
-                seconds, ongoing);
+                seconds, ongoing, e.source(), e.unreported(), ongoing ? null : e.closeReason(), times, DbTime.fmt(firstStart), estimated, readingLost, recoveredSince, mergedFrom);
     }
 
     private static String level(Level lv) {

@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 
 import com.xkjt.aqjk.oracle.DbException;
 import com.xkjt.aqjk.screen.RealtimeDetector.Derived;
+import com.xkjt.aqjk.screen.RealtimeDetector.Ycbj;
 import com.xkjt.aqjk.screen.RealtimeDetector.Dir;
 import com.xkjt.aqjk.screen.Rows.Reading;
 import com.xkjt.aqjk.screen.Rows.Sensor;
@@ -74,7 +75,7 @@ class StatDetectorTest {
         assertThat(d.slotStart).as("矿上标的时段原样留着").isEqualTo(t("2026-12-11 10:05:00"));
         assertThat(d.peak).isEqualTo(1.2);
         assertThat(d.threshold).isEqualTo(1.0);
-        assertThat(d.ycbj).as("统计到的时候早过了 90 秒").isEqualTo("UNREPORTED");
+        assertThat(d.ycbj).as("统计到的时候早过了 90 秒").isEqualTo(Ycbj.UNREPORTED);
         assertThat(lookups).as("查的是极值时刻所在那 5 分钟（往前多查 35 分钟看标校挂了多久）")
                 .containsExactly(CH4 + " 2026-12-11 09:25:00~2026-12-11 10:05:00");
     }
@@ -205,7 +206,7 @@ class StatDetectorTest {
                 row(CH4, "2026-12-11 10:00:00", "2026-12-11 10:05:00", 1.3, "2026-12-11 10:04:00", 0.2, "2026-12-11 10:00:10", 0.5));
         assertThat(first).hasSize(1);
         Derived d = first.get(0);
-        assertThat(d.ycbj).isEqualTo("UNREPORTED");
+        assertThat(d.ycbj).isEqualTo(Ycbj.UNREPORTED);
         Derived.saved(first, t("2026-12-11 10:20:00"));
         d.id = 1L;
 

@@ -65,7 +65,7 @@ class LiveAlarmTest {
         st.markLoaded();
         Part ok = Part.NEVER.ok(Instant.now());
         return new SnapshotBuilder.Input("sg", "陕甘库", 1, Instant.now(), NOW, Fx.SG_MINES, sensors, seen, seen, events, st, ok, ok, ok, ok,
-                prevLive, normalSince);
+                prevLive, normalSince, Set.of(), List.of());
     }
 
     private static Map<String, LocalDateTime> online() {
@@ -88,7 +88,7 @@ class LiveAlarmTest {
             String closeReason) {
         return new AlarmEvent("RT|" + sensor + "|HIGH|" + DbTime.fmt(start), sensor.substring(0, 12), sensor, Codes.typeFromCode(sensor), gas,
                 Codes.T_OVER, start, end, end != null, "平台" + sensor.substring(sensor.length() - 1), null, peak, limit, AlarmEvent.REALTIME,
-                closeReason);
+                closeReason, 1, false, true, null);
     }
 
     private static String key(String sensor, String type, String start) {

@@ -13,12 +13,14 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import com.xkjt.aqjk.config.AqjkProperties.Mine;
 import com.xkjt.aqjk.screen.Codes.Level;
 import com.xkjt.aqjk.screen.DbSnapshot.Part;
 import com.xkjt.aqjk.screen.MineFacts.GasAt;
+import com.xkjt.aqjk.screen.MineFacts.GasRemoved;
 import com.xkjt.aqjk.screen.MineFacts.KindCount;
 import com.xkjt.aqjk.screen.MineFacts.LiveAlarm;
 import com.xkjt.aqjk.screen.Rows.Sensor;
@@ -61,17 +63,19 @@ final class SnapshotBuilder {
      * @param lastSeen    矿编码 → 按库的时钟最后一次看到这个矿有新数据的时刻
      * @param prevLive    上一份快照里矿上报的、在进行中的报警 key（主报警 + 伴生）；重启后还没出过快照是 null（3.9b）
      * @param normalSince 测点编码 → 读数正常从几点起（库的时钟，见 {@link #readingNormal}；采集器每轮实时记，3.9c）
+     * @param confirmed   矿上报警 key：平台先判出、对上了这条、按实时值看着还没完（见 {@link RealtimeDetector#confirmedYcbj}，3.10e）
+     * @param gasRemoved  报着甲烷 / CO 被删的测点（采集器记的，30 分钟内的；3.10d）
      */
     record Input(String db, String name, long version, Instant builtAt, LocalDateTime now, List<Mine> mines,
             List<Sensor> sensors, Map<String, LocalDateTime> lastUpload, Map<String, LocalDateTime> lastSeen,
             List<AlarmEvent> events, StatBook stats, Part realtime, Part alarms, Part reconcile, Part statsPart, Set<String> prevLive,
-            Map<String, LocalDateTime> normalSince) {
+            Map<String, LocalDateTime> normalSince, Set<String> confirmed, List<GasRemoved> gasRemoved) {
 
         Input(String db, String name, long version, Instant builtAt, LocalDateTime now, List<Mine> mines, List<Sensor> sensors,
                 Map<String, LocalDateTime> lastUpload, Map<String, LocalDateTime> lastSeen, List<AlarmEvent> events, StatBook stats,
                 Part realtime, Part alarms, Part reconcile, Part statsPart) {
             this(db, name, version, builtAt, now, mines, sensors, lastUpload, lastSeen, events, stats, realtime, alarms, reconcile, statsPart,
-                    null, Map.of());
+                    null, Map.of(), Set.of(), List.of());
         }
     }
 
@@ -108,7 +112,7 @@ final class SnapshotBuilder {
             for (AlarmEvent e : in.events()) eventsByMine.computeIfAbsent(e.mine(), k -> new ArrayList<>()).add(e);
         Map<String, Map<String, AlarmEvent>> latest = latest(in.events());
         MineLive ml = in.sensors() == null || in.events() == null ? null
-                : mineLive(in.sensors(), latest, in.now(), in.prevLive(), in.normalSince());
+                : mineLive(in.sensors(), latest, in.now(), in.prevLive(), in.normalSince(), in.confirmed());
 
         Map<String, MineFacts> mines = new LinkedHashMap<>();
         for (Mine m : in.mines()) {
@@ -116,7 +120,8 @@ final class SnapshotBuilder {
             LocalDateTime up = in.lastUpload() == null ? null : in.lastUpload().get(m.code());
             mines.put(m.code(), mine(m, in.now(), in.sensors() != null, in.events() != null,
                     sensorsByMine.getOrDefault(m.code(), List.of()), up, seen, eventsByMine.getOrDefault(m.code(), List.of()),
-                    in.stats(), latest, ml == null ? Map.of() : ml.bySensor()));
+                    in.stats(), latest, ml == null ? Map.of() : ml.bySensor(),
+                    in.gasRemoved().stream().filter(r -> r.alarm().event().mine().equals(m.code())).toList()));
         }
         DbSnapshot snap = new DbSnapshot(in.db(), in.name(), in.version(), in.builtAt(), in.now(), in.realtime(), in.alarms(), in.reconcile(),
                 in.statsPart(), Collections.unmodifiableMap(mines));
@@ -135,17 +140,17 @@ final class SnapshotBuilder {
 
     /** 矿上报的、此刻在进行中的（采集器给平台判定用，3.9d）。events 里平台判的不看。 */
     MineLive mineLive(List<Sensor> sensors, List<AlarmEvent> events, LocalDateTime now, Set<String> prevLive,
-            Map<String, LocalDateTime> normalSince) {
-        return mineLive(sensors, latest(events), now, prevLive, normalSince);
+            Map<String, LocalDateTime> normalSince, Set<String> confirmed) {
+        return mineLive(sensors, latest(events), now, prevLive, normalSince, confirmed);
     }
 
     private MineLive mineLive(List<Sensor> sensors, Map<String, Map<String, AlarmEvent>> latest, LocalDateTime now, Set<String> prevLive,
-            Map<String, LocalDateTime> normalSince) {
+            Map<String, LocalDateTime> normalSince, Set<String> confirmed) {
         Map<String, LiveAlarm> by = new HashMap<>();
         Set<String> keys = new HashSet<>();
         for (Sensor s : sensors) {
             Map<String, AlarmEvent> bt = latest.get(s.code());
-            LiveAlarm a = liveOf(s, bt, now, prevLive, normalSince == null ? null : normalSince.get(s.code()));
+            LiveAlarm a = liveOf(s, bt, now, prevLive, normalSince == null ? null : normalSince.get(s.code()), confirmed);
             if (a == null) continue;
             by.put(s.code(), a);
             keys.add(a.event().key());
@@ -168,8 +173,7 @@ final class SnapshotBuilder {
                 out.add(e);
             } else if (Codes.T_CALIBRATE.equals(e.type())) {
                 LocalDateTime cap = e.start().plus(calibrateCap);
-                out.add(cap.isBefore(now) ? new AlarmEvent(e.key(), e.mine(), e.sensor(), e.sensorType(), e.gas(), e.type(), e.start(), cap, true,
-                        e.address(), e.unit(), e.maxValue(), e.alarmValue(), e.source(), e.closeReason()) : e);
+                out.add(cap.isBefore(now) ? e.withEnd(cap, true) : e);
             } else {
                 out.add(liveKeys.contains(e.key()) || !e.start().isBefore(old) ? e : e.endedAtStart());
             }
@@ -179,7 +183,7 @@ final class SnapshotBuilder {
 
     private MineFacts mine(Mine m, LocalDateTime now, boolean rtLoaded, boolean alLoaded, List<Sensor> sensors,
             LocalDateTime lastUpload, LocalDateTime lastSeen, List<AlarmEvent> events, StatBook stats,
-            Map<String, Map<String, AlarmEvent>> latest, Map<String, LiveAlarm> mineLive) {
+            Map<String, Map<String, AlarmEvent>> latest, Map<String, LiveAlarm> mineLive, List<GasRemoved> removed) {
         // 离线：库连得上（now 是最后一次实时成功时库的时钟），但 mineOfflineMinutes 内没看到这个矿有新数据。
         // 实时一次都没取到时不算离线（不知道），A5 按库的状态标"连接中断"
         boolean offline = rtLoaded && (lastSeen == null || lastSeen.isBefore(now.minusMinutes(rules.mineOfflineMinutes())));
@@ -264,7 +268,8 @@ final class SnapshotBuilder {
         }
 
         return new MineFacts(m.code(), m.name(), m.fullName(), m.region(), rtLoaded, alLoaded, lastUpload, lastSeen, offline,
-                sensors.size(), online, stations.size(), List.copyOf(kinds), ch4At, coAt, ch4Trend, coTrend, recent, ongoing, gasBefore);
+                sensors.size(), online, stations.size(), List.copyOf(kinds), ch4At, coAt, ch4Trend, coTrend, recent, ongoing, gasBefore,
+                rtLoaded && alLoaded ? removed : null);
     }
 
     /**
@@ -277,13 +282,17 @@ final class SnapshotBuilder {
      *     （不受 10 分钟限制），断线 / 故障做伴生；重启后第一份快照不知道上一份，按"断线前 GAS_BREAK_FALLBACK 以内开始的"认。别的类型照旧</li>
      * <li><b>读数正常</b>（3.9c，第十四轮 #14）：超限 / 断电（模拟量）读数回到报警值以下满 15 分钟，记下从几点起（页面加注）；
      *     同一事件的类型都能按读数说清（超限、断电、断线、基站断电、基站不通、超量程）、读数正常满 24 小时的，不再算进行中</li>
+     * <li><b>报警状态没跟上</b>（3.10e）：平台先判出、已经对上这条、实时值还超着的，矿上没结束就算进行中</li>
      * </ul>
      */
-    private LiveAlarm liveOf(Sensor s, Map<String, AlarmEvent> byType, LocalDateTime now, Set<String> prevLive, LocalDateTime normalSince) {
+    private LiveAlarm liveOf(Sensor s, Map<String, AlarmEvent> byType, LocalDateTime now, Set<String> prevLive, LocalDateTime normalSince,
+            Set<String> confirmed) {
         if (byType == null) return null;
         boolean broken = broken(s);
         AlarmEvent w = s.warn() != null && counts(s.warn()) ? byType.get(s.warn()) : null;
-        AlarmEvent hit = w != null && !w.ended() ? w : null;
+        // 实时表的报警状态没跟上，但平台按实时值看着这条还没完的，也算对上
+        AlarmEvent sure = byType.values().stream().filter(e -> !e.ended() && confirmed.contains(e.key())).findFirst().orElse(null);
+        AlarmEvent hit = w != null && !w.ended() ? w : sure;
         List<AlarmEvent> group = new ArrayList<>();
         if (hit != null) {
             group.add(hit);
@@ -291,6 +300,7 @@ final class SnapshotBuilder {
                 if (o != hit && !o.ended() && counts(o.type())
                         && Duration.between(o.start(), hit.start()).abs().compareTo(SAME_INCIDENT) <= 0) group.add(o);
         }
+        if (sure != null && !group.contains(sure)) group.add(sure);
         if (broken) {
             LocalDateTime breakStart = hit != null && FAULT_TYPES.contains(hit.type()) ? hit.start() : now;
             for (AlarmEvent o : byType.values()) {
@@ -317,7 +327,9 @@ final class SnapshotBuilder {
             if (d.compareTo(RECOVERED_NOTE) >= 0 && !lost && byValue && main.level() == Level.ALARM && RECOVER_ALARM.contains(main.type()))
                 recovered = since;
         }
-        return new LiveAlarm(main, comp, s.value(), s.other(), switchText(s), lost, recovered);
+        String from = main.mergedFrom() != null ? main.mergedFrom()
+                : group.stream().map(AlarmEvent::mergedFrom).filter(Objects::nonNull).findFirst().orElse(null);
+        return new LiveAlarm(main, comp, s.value(), s.other(), switchText(s), lost, recovered, from);
     }
 
     /** 读数正常满 24 小时能退出的类型：超限、断电要能按读数说清（模拟量、有报警值）；断线、基站断电、基站不通、超量程看状态位就行 */
@@ -363,7 +375,7 @@ final class SnapshotBuilder {
             comp = c.stream().distinct().sorted().toList();
         }
         boolean lost = s == null || broken(s) || comp.stream().anyMatch(FAULT_TYPES::contains);
-        return new LiveAlarm(e, comp, s == null ? null : s.value(), s == null ? null : s.other(), s == null ? null : switchText(s), lost, null);
+        return new LiveAlarm(e, comp, s == null ? null : s.value(), s == null ? null : s.other(), s == null ? null : switchText(s), lost, null, null);
     }
 
     /**

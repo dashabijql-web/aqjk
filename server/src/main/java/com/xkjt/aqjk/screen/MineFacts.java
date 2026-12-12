@@ -27,11 +27,12 @@ import java.util.List;
  * @param events           eventHours 小时内开始的报警（去重后，从新到旧），加上进行中的（不管多久以前开始）和 eventHours 小时内结束的；报警没载入过是 null
  * @param ongoing          进行中的报警（见 SnapshotBuilder），从新到旧；矿离线时是空的；报警没载入过是 null
  * @param gasBeforeOffline 矿离线时：离线前最后看到的、还没恢复的井下甲烷 / CO 报警（第十一轮 #10；A4 给页面，第十二轮 #13）；在线时是空的
+ * @param gasRemoved       报着井下甲烷 / CO 报警、测点却从有效测点里没了的（删了 / 失效），30 分钟内的（第十四轮 ②；3.10）；报警或实时没载入过是 null
  */
 public record MineFacts(String code, String name, String fullName, String region, boolean realtimeLoaded, boolean alarmsLoaded,
         LocalDateTime lastUpload, LocalDateTime lastSeen, boolean offline, int sensors, int sensorsOnline, int stations,
         List<KindCount> kinds, GasAt ch4At, GasAt coAt, List<Double> ch4Trend, List<Double> coTrend, List<AlarmEvent> events,
-        List<LiveAlarm> ongoing, List<LiveAlarm> gasBeforeOffline) {
+        List<LiveAlarm> ongoing, List<LiveAlarm> gasBeforeOffline, List<GasRemoved> gasRemoved) {
 
     /** 一类传感器：有效测点数、有数据的个数。 */
     public record KindCount(SensorKind kind, int total, int online) {}
@@ -57,12 +58,16 @@ public record MineFacts(String code, String name, String fullName, String region
      *                       或读数太久没更新——页面写报警期间的峰值（断线前峰值），不写此刻读数（断线时常是假的 0；第十四轮 P0-7）
      * @param recoveredSince 矿上报着超限 / 断电、读数却已回到报警值以下（状态位正常、一直有新读数）满 15 分钟时，从几点起（库的时钟）；
      *                       不到 15 分钟、或不是这种情况是 null（页面加注"此刻读数已低于报警值"，3.9c）
+     * @param mergedFrom     平台先判出、后来对上了这次矿上记录的那条的 key（主报警没有就看伴生的；见 {@link AlarmEvent#mergedFrom}）；没有是 null
      */
     public record LiveAlarm(AlarmEvent event, List<String> companions, Double value, String other, String text, boolean readingLost,
-            LocalDateTime recoveredSince) {
+            LocalDateTime recoveredSince, String mergedFrom) {}
 
-        public LiveAlarm(AlarmEvent event, List<String> companions, Double value, String other, String text) {
-            this(event, companions, value, other, text, false, null);
-        }
-    }
+    /**
+     * 报着井下甲烷 / CO 报警时测点从有效测点里没了。
+     *
+     * @param alarm 当时在报的那条（没有此刻读数，页面给报警期间的峰值）
+     * @param at    几点发现没了的（库的时钟）
+     */
+    public record GasRemoved(LiveAlarm alarm, LocalDateTime at) {}
 }

@@ -139,7 +139,7 @@ final class LocalSchema {
             // slot_start、slot_end：STAT_EXTREME 的统计原时段（矿上标的，原样存）；duration_estimated = 1：起止都取极值时刻、时长显示"<1分"
             // repeat_count：平台判的、3 分钟内再越限算同一次，记第几次
             // close_reason：VALUE_RECOVERED 读数恢复 / STAT_POINT 统计判的（一个时刻）/ SENSOR_FAULT / ENTERED_CALIBRATION / SENSOR_REMOVED 测点删了 /
-            //   MINE_OFFLINE / COLLECT_GAP 采集断了 / GROUP_RECOVERED / RULE_CHANGED
+            //   YCBJ_ENDED 对上的矿上那条结束了、读数还超着（另开一条）/ MINE_OFFLINE / COLLECT_GAP 采集断了 / GROUP_RECOVERED / RULE_CHANGED
             // ycbj_match_state：PENDING 还在等矿上的报警记录 / UNREPORTED 等过了也没有（矿上没传）/ MERGED 对上了 / LATE_MERGED 后来补到了 / NOT_APPLICABLE
             // backfilled = 1：重启后从日表补算出来的
             """

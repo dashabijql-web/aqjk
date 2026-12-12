@@ -8,6 +8,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
@@ -329,7 +330,7 @@ class ScreenLiveTest {
     private static List<AlarmEvent> detectorView(List<AlarmEvent> events, List<Rows.Sensor> sensors, SensorRules rules, CollectProperties cp,
             LocalDateTime now) {
         if ("old".equals(System.getProperty("aqjk.replay.orphans"))) return events;
-        var live = new SnapshotBuilder(rules, cp).mineLive(sensors, events, now, null, Map.of()).keys();
+        var live = new SnapshotBuilder(rules, cp).mineLive(sensors, events, now, null, Map.of(), Set.of()).keys();
         var view = SnapshotBuilder.closeOrphans(events, live, now, DetectProperties.defaults().calibrateStuck());
         long n = 0;
         for (int i = 0; i < events.size(); i++) if (!events.get(i).ended() && view.get(i).ended()) n++;
@@ -369,5 +370,31 @@ class ScreenLiveTest {
         System.out.printf("全库近 24 小时逐小时（报警/故障/标校｜前一天报警/故障）：%s%n", AlarmTally.hourly(ev, now, 24, TallyProperties.defaults().merge()).stream()
                 .map(h -> h.start().getHour() + "时 " + h.alarm() + "/" + h.fault() + "/" + h.info() + "｜" + h.alarmPrev() + "/" + h.faultPrev())
                 .collect(Collectors.joining("，")));
+        printRows(s);
+    }
+
+    /** 列表合成一行行（3.10）：合成前后各几行、反复最多的几行；今天开始的报警档，行数（已结束 + 进行中）和今日报警次数对得上 */
+    private static void printRows(DbSnapshot s) {
+        Merge m3 = TallyProperties.defaults().merge();
+        List<String> top = new ArrayList<>();
+        int before = 0, after = 0;
+        for (MineFacts m : s.mines().values()) {
+            Incidents in = new Incidents(m.events(), m.ongoing(), s.now(), m3);
+            before += new Incidents(m.events(), m.ongoing(), s.now(), Merge.NONE).ended().size();
+            after += in.ended().size();
+            LocalDateTime today = s.now().truncatedTo(java.time.temporal.ChronoUnit.DAYS);
+            long rows = in.ended().stream().filter(e -> e.main().level() == Codes.Level.ALARM && !e.firstStart().isBefore(today)).count()
+                    + m.ongoing().stream().filter(a -> a.event().level() == Codes.Level.ALARM && !in.repeatOf(a.event()).firstStart().isBefore(today)).count();
+            int count = AlarmTally.day(m.events(), s.now(), m3).alarmToday();
+            System.out.printf("   %s 今天的报警行 %d、今日报警 %d 次%s%n", m.name(), rows, count, rows == count ? "" : "  ← 不一样");
+            in.ended().stream().filter(e -> e.times() > 1).sorted((a, b) -> b.times() - a.times()).limit(3).forEach(e -> top.add(String.format(
+                    "   ×%d %s %s%s %s %s～%s 共 %s 秒 峰值 %s", e.times(), m.name(), e.main().type(), e.companions(), e.main().address(),
+                    DbTime.fmt(e.firstStart()), e.end() == null ? "?" : DbTime.fmt(e.end()), e.seconds(), e.peak())));
+        }
+        System.out.printf("已结束的 %d 行 → 合成 %d 行；反复的：%n%s%n", before, after, String.join("\n", top));
+        ScreenView v = new ScreenProjector(() -> List.of(s), new AqjkProperties(null, Map.of(), MINES, Fx.rawRules(), ScreenProjectorTest.REGIONS))
+                .build(List.of(s), s.mines().keySet());
+        System.out.printf("接口：kpi %s%n", v.kpi());
+        for (var r : v.alarms().stream().limit(6).toList()) System.out.println("   " + r);
     }
 }

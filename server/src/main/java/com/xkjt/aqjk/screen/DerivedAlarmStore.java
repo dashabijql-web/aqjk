@@ -12,6 +12,7 @@ import com.xkjt.aqjk.local.LocalDb;
 import com.xkjt.aqjk.oracle.DbTime;
 import com.xkjt.aqjk.screen.RealtimeDetector.Derived;
 import com.xkjt.aqjk.screen.RealtimeDetector.Dir;
+import com.xkjt.aqjk.screen.RealtimeDetector.Ycbj;
 
 /**
  * 平台判出的报警写本机库的 derived_alarm（计划"实时值判出的报警也算"3.5b；表结构见 local/LocalSchema 第 3 版）。
@@ -51,7 +52,7 @@ final class DerivedAlarmStore {
                 jdbc.update(UPSERT, d.uid, d.db, d.mine, d.sourceKind(), d.sensor, d.sensorType, nz(d.address), nz(d.unit), d.alarmType,
                         d.dir.name(), d.threshold, d.disThreshold, d.peak, fmt(d.peakTime), d.lastValue, DbTime.fmt(d.start), fmt(d.end),
                         fmt(d.lastSeen), ms(d.start), d.end == null ? null : ms(d.end), d.repeat, d.active ? "ACTIVE" : "ENDED",
-                        d.closeReason, d.ycbj, d.matchedKey, d.matchedAt == null ? null : ms(d.matchedAt), ruleVersion,
+                        d.closeReason, d.ycbj.name(), d.matchedKey, d.matchedAt == null ? null : ms(d.matchedAt), ruleVersion,
                         d.backfilled ? 1 : 0, fmt(d.slotStart), fmt(d.slotEnd), d.estimated ? 1 : 0, d.meta, nowMs, nowMs);
                 if (d.id == null) d.id = jdbc.queryForObject("SELECT id FROM derived_alarm WHERE event_uid = ?", Long.class, d.uid);
             }
@@ -95,7 +96,7 @@ final class DerivedAlarmStore {
         d.repeat = rs.getInt("repeat_count");
         d.active = "ACTIVE".equals(rs.getString("state"));
         d.closeReason = rs.getString("close_reason");
-        d.ycbj = rs.getString("ycbj_match_state");
+        d.ycbj = Ycbj.valueOf(rs.getString("ycbj_match_state"));
         d.matchedKey = rs.getString("matched_ycbj_key");
         d.backfilled = rs.getInt("backfilled") == 1;
         String src = rs.getString("source_kind");

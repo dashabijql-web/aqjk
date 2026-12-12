@@ -9,6 +9,7 @@ import static com.xkjt.aqjk.screen.Fx.sensor;
 import static com.xkjt.aqjk.screen.Fx.switchSensor;
 import static com.xkjt.aqjk.screen.Fx.t;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Clock;
@@ -358,13 +359,21 @@ class ScreenProjectorTest {
         assertThat(v.mines()).extracting(MineRow::alarmToday).containsExactly(1, 1); // 新安、张双楼各一次
         assertThat(v.regions().stream().mapToInt(ScreenView.RegionRow::alarmToday).sum()).isEqualTo(2);
         assertThat(v.trend24h().stream().mapToInt(ScreenView.HourRow::alarm).sum()).isEqualTo(2);
-        assertThat(v.alarms()).hasSize(6); // 列表一条不少（合成一行写"反复 N 次"是 3.10）
+        // 列表和计数同一个口径（3.10）：张双楼那台局扇停一行"反复 3 次"、断线一行"反复 2 次"，新安的单独一行
+        assertThat(v.alarms()).extracting(AlarmRow::mineName, AlarmRow::type, AlarmRow::repeatCount, AlarmRow::firstStart, AlarmRow::start,
+                AlarmRow::end, AlarmRow::seconds).containsExactly(
+                        tuple("张双楼", "004", 2, "2026-12-11 00:30:00", "2026-12-11 00:31:00", "2026-12-11 00:31:10", 20L),
+                        tuple("张双楼", "001", 3, "2026-12-11 00:20:00", "2026-12-11 00:22:00", "2026-12-11 00:22:10", 30L),
+                        tuple("新安", "001", 1, "2026-12-11 00:21:30", "2026-12-11 00:21:30", "2026-12-11 00:21:40", 10L));
+        assertThat(v.alarms()).extracting(AlarmRow::source).containsOnly("MINE");
+        assertThat(v.kpi().alarmTodayPlatform()).isZero();
 
         ScreenView off = new ScreenProjector(() -> snaps, PROPS, clock, new TallyProperties(0, false)).build(snaps, codes);
         assertThat(off.kpi().alarmToday()).isEqualTo(4);
         assertThat(off.kpi().alarmTodayRaw()).isEqualTo(4);
         assertThat(off.kpi().faultToday()).isEqualTo(2);
         assertThat(off.trend24h().stream().mapToInt(ScreenView.HourRow::alarm).sum()).isEqualTo(4);
+        assertThat(off.alarms()).hasSize(6).extracting(AlarmRow::repeatCount).containsOnly(1);
     }
 
     @Test
@@ -373,6 +382,7 @@ class ScreenProjectorTest {
         ScreenView v = view(snaps, only(XINAN));
         assertThat(v.kpi().alarmToday()).isNull();
         assertThat(v.kpi().alarmTodayRaw()).isNull();
+        assertThat(v.kpi().alarmTodayPlatform()).isNull();
         assertThat(v.kpi().faultTodayRaw()).isNull();
     }
 

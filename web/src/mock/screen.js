@@ -6,6 +6,7 @@
 // 数据结构和后端 /api/screen 一样（逐字段说明见 docs/首页接口字段.md；A6 12-11 补齐 serverTime、startedAt、health、db、gas、companions、
 // gasBeforeOffline，删了页面不用的 ch4Max、coMax、alarm30d、sensorMix）。
 // 截图用 ?health=xj:down,sg:stale:180 造库的状态（见下面 HEALTH），没取到的数和后端一样是 null。
+// 平台判的、反复报的等少见情况用 ?cases=rt,stat,repeat… 造（见下面 CASES，12-12 3.10）。
 import { MINES, REGIONS, OFFLINE_SECONDS } from '../config/mines'
 import { levelOf as levelOfType, typeNameOf } from '../config/dict'
 import { SOURCES, SENSORS, SENSOR_KINDS } from './realData'
@@ -235,6 +236,34 @@ for (const pair of (new URLSearchParams(location.search).get('states') || '').sp
   if (!src) continue
   state.events.push(Object.assign(makeEvent(m.code, src, now0 - 120000), { dur: 3600 }))
 }
+// 截图、联调用：?cases=rt,handover 让少见的情况一打开就有（3.10 的接口字段；平时 8 天也碰不到一次，所以默认不放）
+//   rt        平台按实时值判出、矿上没传的 CO 超限，进行中（小标"实时值"）
+//   handover  平台刚判出的 CO 超限，开页 40 秒后矿上的记录到了：换成矿上那条，带 mergedFromId
+//   stat      5 分钟统计判出的 CO 超限（早过去了、矿上没传），开页 15 秒后才出来；时长是估的
+//   repeat    一个馈电测点 49 秒报一次、连着 12 次，刚停（合成一行"反复 12 次"）
+//   again     局扇停，刚恢复 1 分钟又停了：进行中，第 2 次
+//   lost      CO 超限报着断了线：读数是断线前峰值
+//   back      矿上还报着 CO 超限、读数 20 分钟前就回到报警值以下
+//   removed   报着 CO 超限、测点被删了（mines[].gasRemoved）
+const CASES = new Set((new URLSearchParams(location.search).get('cases') || '').split(',').filter(Boolean))
+const REMOVED = [] // 报着气体报警被删的测点：{ e, at }
+{
+  const has = (k) => CASES.has(k)
+  const co = (i, ago, dur, more) => Object.assign(makeCoEvent(CO_EVENTS[i], now0 - ago * 1000, dur), more)
+  if (has('rt')) state.events.push(co(1, 240, 3600, { id: 'RT|62082300920101MN0004A1|HIGH|demo', source: 'REALTIME' }))
+  if (has('handover')) state.events.push(co(2, 20, 900, { id: 'RT|62082300920201MN0004A1|HIGH|demo', source: 'REALTIME', mineAt: now0 + 40000, mineId: '62082300920201MN0004A1|001|demo' }))
+  if (has('stat')) state.events.push(co(4, 480, 0, { id: 'STAT|65422600981401MN0004A1|HIGH|demo', source: 'STAT', closeReason: 'STAT_POINT', visibleFrom: now0 + 15000 }))
+  if (has('lost')) state.events.push(co(3, 1200, 7200, { lost: true, companions: ['004'] }))
+  if (has('back')) state.events.push(co(1, 3600, 7200, { backSince: now0 - 1200000 }))
+  if (has('removed')) REMOVED.push({ e: co(2, 900, 7200), at: now0 - 120000 })
+  const feed = ['001', '1004', 0, 12, [['A4301采面-回风巷馈电', null]]] // 赛尔六矿，12-11 真有一天报了 515 次
+  if (has('repeat')) for (let i = 0; i < 12; i++) state.events.push(Object.assign(makeEvent('654226009814', feed, now0 - 90000 - i * 49000), { dur: 12 }))
+  if (has('again')) {
+    const fan = SOURCES['620823009203'].find((x) => isAlarm(x) && x[1] === '1001') || SOURCES['620823009203'].find(isAlarm)
+    const a = makeEvent('620823009203', fan, now0 - 600000)
+    state.events.push(Object.assign(a, { dur: 300 }), Object.assign(makeEvent('620823009203', fan, now0 - 240000), { address: a.address, dur: 3600 }))
+  }
+}
 // 新安"一采区轨道上山回风"几乎每晚 21～24 点 CO 超限（真实情况，像放炮后的炮烟）：补上前两晚的
 for (let d = 1; d <= 2; d++) {
   const t = new Date(now0 - d * 86400000).setHours(21, 0, 0, 0) + rand() * 3 * 3600000
@@ -280,14 +309,60 @@ function tick() {
   }
 }
 
+const endOf = (e) => e.start + e.dur * 1000
+const ongoingAt = (e, now) => now < endOf(e)
+// 来源：矿上报的（默认）、平台按实时值 / 统计判的；handover 那条到点换成矿上的
+const sourceOf = (e, now) => (e.mineAt && now >= e.mineAt ? 'MINE' : e.source || 'MINE')
+
+// 短时间反复报的合成一次（和后端 AlarmTally.Merge 一样）：同一测点同一档，上一条结束到下一条开始不到 3 分钟，按自然日切；
+// 没结束的只按开始时间接。标校不合、不给
+const MERGE_GAP = 180000
+function runsOf(events, now) {
+  const last = new Map()
+  const out = []
+  for (const e of [...events].sort((x, y) => x.start - y.start)) {
+    const lv = levelOf(e)
+    if (lv === 'info') continue
+    const k = `${e.mineCode}|${e.address}|${lv}`
+    const day = new Date(e.start).toDateString()
+    let r = last.get(k)
+    if (!r || r.day !== day || e.start >= r.reach + MERGE_GAP) {
+      r = { day, level: lv, mineCode: e.mineCode, start: e.start, reach: e.start, list: [] }
+      last.set(k, r)
+      out.push(r)
+    }
+    r.list.push(e)
+    r.reach = Math.max(r.reach, ongoingAt(e, now) ? e.start : endOf(e))
+  }
+  return out
+}
+// 一次里已结束的合成一行：主类型取编码小的（超限 < 断电 < 馈电异常）、最后那条；同类型又在报着的并进进行中那条
+function endedRow(r, now) {
+  const live = r.list.find((e) => ongoingAt(e, now))
+  const done = r.list.filter((e) => !ongoingAt(e, now) && !(live && live.type === e.type))
+  if (!done.length) return null
+  const type = done.map((e) => e.type).sort()[0]
+  const same = done.filter((e) => e.type === type)
+  const end = Math.max(...done.map(endOf))
+  return {
+    end,
+    row: {
+      ...toAlarm(same[same.length - 1], now),
+      companions: [...new Set(done.flatMap((e) => [e.type, ...(e.companions || [])]))].filter((t) => t !== type).sort(),
+      end: fmt(end), seconds: same.reduce((s, e) => s + e.dur, 0), repeatCount: done.length, firstStart: fmt(done[0].start),
+    },
+  }
+}
+
 function toAlarm(e, now) {
-  const ongoing = now < e.start + e.dur * 1000
+  const ongoing = ongoingAt(e, now)
   const gas = SENSOR[e.sensorType]?.gas || null // 井下环境甲烷 ch4、CO co（和后端一样按测点类型；管道里的不算）
-  let value = e.gas ? (ongoing ? coValue(e, now) : e.peak) : e.value
+  const source = sourceOf(e, now)
+  let value = e.gas ? (ongoing && !e.lost ? (e.backSince ? 3 : coValue(e, now)) : e.peak) : e.value
   // 进行中的气体馈电异常给此刻读数（后端第十二轮 #7）；已结束的不给
   if (gas && e.type === '003') value = ongoing ? (gas === 'ch4' ? state.ch4[e.mineCode] : 0) : null
   return {
-    id: e.id,
+    id: e.mineAt && source === 'MINE' ? e.mineId : e.id,
     mineCode: e.mineCode,
     mineName: mineByCode[e.mineCode].name,
     type: e.type,
@@ -302,9 +377,19 @@ function toAlarm(e, now) {
     unit: e.unit,
     alarmValue: e.alarmValue, // 这个测点自己的报警值
     start: fmt(e.start),
-    end: ongoing ? null : fmt(e.start + e.dur * 1000),
+    end: ongoing ? null : fmt(endOf(e)),
     seconds: ongoing ? null : e.dur,
     ongoing,
+    // 3.10 加的（逐字段见 docs/首页接口字段.md）
+    source,
+    unreported: source !== 'MINE' && now - e.start >= 90000, // 等够 90 秒矿上还没有报警记录
+    closeReason: !ongoing && source !== 'MINE' ? e.closeReason || 'VALUE_RECOVERED' : null,
+    repeatCount: 1, // 合成一行的由 endedRow、snapshot 里改
+    firstStart: fmt(e.start),
+    durationEstimated: source === 'STAT',
+    readingLost: ongoing && !!e.lost,
+    recoveredSince: ongoing && e.backSince ? fmt(e.backSince) : null,
+    mergedFromId: e.mineAt && source === 'MINE' ? e.id : null,
   }
 }
 
@@ -355,10 +440,10 @@ const sumN = (arr) => arr.reduce((s, v) => (v == null ? s : (s ?? 0) + v), null)
 const NULLS24 = Array(24).fill(null)
 
 // 近 24 小时 CO 超限几次，和曲线上该画的报警值（取峰值最高那次超限的测点；没超限就取此刻读数所在测点的）
-function coOver24h(code, now, coNow) {
-  const evs = state.events.filter((e) => isCoOver(e) && e.mineCode === code && e.start > now - 86400000 && e.start <= now)
+function coOver24h(code, now, coNow, seen) {
+  const evs = seen.filter((e) => isCoOver(e) && e.mineCode === code && e.start > now - 86400000)
   const top = evs.sort((a, b) => (b.peak || b.value || 0) - (a.peak || a.value || 0))[0]
-  return { coAlarm24h: evs.length, coTrendAlarm: top ? top.alarmValue : coNow.alarm }
+  return { coAlarm24h: runsOf(evs, now).length, coTrendAlarm: top ? top.alarmValue : coNow.alarm }
 }
 
 // 近 24 小时每小时的 CO 最高值（巡视卡曲线用），第 23 个是当前这个小时：
@@ -393,9 +478,11 @@ function coTrendOf(code, now) {
 function snapshot() {
   const now = Date.now()
   const dayStart = new Date(new Date(now).toDateString()).getTime()
-  const sinceToday = (e) => e.start >= dayStart && e.start <= now
+  const sinceToday = (e) => e.start >= dayStart && e.start <= now // 报警、合并后的一次都能用
   const sameTimeYesterday = (e) => e.start >= dayStart - 86400000 && e.start <= now - 86400000
-  const live = state.events.filter((e) => e.start <= now && now < e.start + e.dur * 1000)
+  const seen = state.events.filter((e) => e.start <= now && (e.visibleFrom || 0) <= now)
+  const live = seen.filter((e) => ongoingAt(e, now))
+  const allRuns = runsOf(seen, now)
   const dbs = Object.fromEntries(Object.keys(DBS).map((db) => [db, dbState(db, now)]))
 
   const mines = MINES.map((m) => {
@@ -406,7 +493,7 @@ function snapshot() {
     const mineLive = live.filter((e) => e.mineCode === m.code)
     const alarmNow = mineLive.filter((e) => isAlarm(e)).length
     const faultNow = mineLive.filter((e) => isFault(e)).length
-    const today = state.events.filter((e) => e.mineCode === m.code && sinceToday(e))
+    const today = allRuns.filter((r) => r.mineCode === m.code && sinceToday(r))
     const [, , ch4Addr, ch4Alarm] = CH4[m.code]
     const ch4 = state.ch4[m.code]
     // CO：有进行中的 CO 超限就取它，否则平时是 0，个别矿偶尔有一点
@@ -419,7 +506,7 @@ function snapshot() {
     }
     const [sensors, sensorsOnline] = SENSORS[m.code]
     const al = !d.alNever // 报警载入了
-    const c24 = coOver24h(m.code, now, co)
+    const c24 = coOver24h(m.code, now, co, seen)
     return {
       code: m.code,
       name: m.name,
@@ -434,8 +521,8 @@ function snapshot() {
       stations: STATIONS[m.code],
       alarmNow: !al ? null : offline ? 0 : alarmNow, // 进行中的报警（超限、断电、馈电异常）
       faultNow: !al ? null : offline ? 0 : faultNow, // 进行中的故障（断线、基站不通等）
-      alarmToday: al ? today.filter((e) => isAlarm(e)).length : null,
-      faultToday: al ? today.filter((e) => isFault(e)).length : null,
+      alarmToday: al ? today.filter((r) => r.level === 'alarm').length : null,
+      faultToday: al ? today.filter((r) => r.level === 'fault').length : null,
       // 最高值所在测点和它自己的报警值（读数是 0 时不写位置）
       ch4At: offline ? null : { value: ch4, alarm: ch4Alarm, address: ch4 > 0 ? ch4Addr : null },
       coAt: offline ? null : co,
@@ -445,6 +532,9 @@ function snapshot() {
       coTrendAlarm: al ? c24.coTrendAlarm : co.alarm,
       // 离线矿：离线前没恢复的甲烷 / CO 报警（超限、断电、馈电异常）
       gasBeforeOffline: !al ? null : offline ? mineLive.filter((e) => SENSOR[e.sensorType]?.gas && isAlarm(e)).map((e) => toAlarm(e, now)) : [],
+      // 报着甲烷 / CO 报警、测点却被删了的，30 分钟内的
+      gasRemoved: !al ? null : REMOVED.filter((r) => r.e.mineCode === m.code && now - r.at < 1800000)
+        .map((r) => ({ removedAt: fmt(r.at), alarm: { ...toAlarm(r.e, now), value: r.e.peak, readingLost: true } })),
     }
   })
   // 库从启动起就连不上的矿（和后端一样：状态 unknown，数是 null，曲线 24 个 null）
@@ -452,22 +542,22 @@ function snapshot() {
     return {
       code: m.code, name: m.name, fullName: m.fullName, region: m.region, db: m.db, status: 'unknown', lastTime: null,
       sensors: null, sensorsOnline: null, stations: null, alarmNow: null, faultNow: null, alarmToday: null, faultToday: null,
-      ch4At: null, coAt: null, ch4Trend: NULLS24, coTrend: NULLS24, coAlarm24h: null, coTrendAlarm: null, gasBeforeOffline: null,
+      ch4At: null, coAt: null, ch4Trend: NULLS24, coTrend: NULLS24, coAlarm24h: null, coTrendAlarm: null, gasBeforeOffline: null, gasRemoved: null,
     }
   }
   const known = new Set(mines.filter((m) => m.alarmToday != null).map((m) => m.code)) // 报警载入了的矿
 
   // 在线：只看实时（实时取到了、没离线）；一个矿的实时都没取到是 null（后端第十二轮 #5）
   const onlineOf = (ms) => (ms.some((m) => m.lastTime != null) ? ms.filter((m) => m.lastTime != null && m.status !== 'offline').length : null)
-  const events = state.events.filter((e) => e.start <= now && known.has(e.mineCode))
-  // 进行中：离线的矿不算（和各矿 alarmNow、KPI 一个口径；第九轮评审），一条不截
+  const events = seen.filter((e) => known.has(e.mineCode))
+  const runs = allRuns.filter((r) => known.has(r.mineCode)) // 短时间反复报的合成一次
+  // 进行中：离线的矿不算（和各矿 alarmNow、KPI 一个口径；第九轮评审），一条不截；标校不给；写第几次、第一次几点
   const offlineCodes = new Set(mines.filter((m) => m.status === 'offline').map((m) => m.code))
-  const liveAlarms = live.filter((e) => !offlineCodes.has(e.mineCode) && known.has(e.mineCode)).sort((a, b) => b.start - a.start).map((e) => toAlarm(e, now))
-  const ended = events
-    .filter((e) => now >= e.start + e.dur * 1000 && e.type !== '007') // 标校不给，先去掉再截 40 条
-    .sort((a, b) => b.start + b.dur * 1000 - (a.start + a.dur * 1000))
-    .slice(0, 40)
-    .map((e) => toAlarm(e, now))
+  const liveAlarms = live.filter((e) => e.type !== '007' && !offlineCodes.has(e.mineCode) && known.has(e.mineCode)).sort((a, b) => b.start - a.start).map((e) => {
+    const same = runs.find((r) => r.list.includes(e)).list.filter((x) => x.type === e.type)
+    return { ...toAlarm(e, now), repeatCount: same.length, firstStart: fmt(same[0].start) }
+  })
+  const ended = runs.map((r) => endedRow(r, now)).filter(Boolean).sort((a, b) => b.end - a.end).slice(0, 40).map((r) => r.row)
 
   const regions = Object.entries(REGIONS).map(([key, r]) => {
     const ms = mines.filter((m) => m.region === key)
@@ -492,8 +582,9 @@ function snapshot() {
   for (let h = 23; h >= 0; h--) {
     const t0 = hourStart - h * 3600000
     const inHour = (e, off) => e.start >= t0 - off && e.start < t0 + 3600000 - off && e.start <= now - off
-    const cur = events.filter((e) => inHour(e, 0))
-    const prev = events.filter((e) => inHour(e, 86400000))
+    const cur = runs.filter((r) => inHour(r, 0))
+    const prev = runs.filter((r) => inHour(r, 86400000))
+    const count = (list, lv) => list.filter((r) => r.level === lv).length
     const hour = `${String(new Date(t0).getHours()).padStart(2, '0')}时`
     if (!anyAlarms) {
       trend24h.push({ hour, alarm: null, fault: null, info: null, alarmPrev: null, faultPrev: null })
@@ -501,11 +592,11 @@ function snapshot() {
     }
     trend24h.push({
       hour,
-      alarm: cur.filter((e) => isAlarm(e)).length,
-      fault: cur.filter((e) => isFault(e)).length,
-      info: cur.filter((e) => e.type === '007').length,
-      alarmPrev: prev.filter((e) => isAlarm(e)).length,
-      faultPrev: prev.filter((e) => isFault(e)).length,
+      alarm: count(cur, 'alarm'),
+      fault: count(cur, 'fault'),
+      info: events.filter((e) => e.type === '007' && inHour(e, 0)).length,
+      alarmPrev: count(prev, 'alarm'),
+      faultPrev: count(prev, 'fault'),
     })
   }
 
@@ -524,7 +615,8 @@ function snapshot() {
     }
   })
 
-  const todayEvents = events.filter(sinceToday)
+  const todayRuns = (lv) => runs.filter((r) => r.level === lv && sinceToday(r))
+  const raw = (lv) => todayRuns(lv).flatMap((r) => r.list)
   const sumM = (k) => sumN(mines.map((m) => m[k]))
   // 三个库同一个"现在"：实时取到了的库里最晚的那个库的时间（库停住的往前）；都没取到用此刻
   const loadedTimes = Object.values(dbs).filter((d) => !d.rtNever).map((d) => now - d.rtLag * 1000)
@@ -541,9 +633,13 @@ function snapshot() {
       alarmNow: sumM('alarmNow'),
       faultNow: sumM('faultNow'),
       // "今日报警"只算超限、断电、馈电异常（2026-12-07 用户定）；故障另算；标校不算
-      alarmToday: known.size ? todayEvents.filter((e) => isAlarm(e)).length : null,
-      faultToday: known.size ? todayEvents.filter((e) => isFault(e)).length : null,
-      alarmYesterday: known.size ? events.filter((e) => sameTimeYesterday(e) && isAlarm(e)).length : null, // 昨天同一时刻为止
+      alarmToday: known.size ? todayRuns('alarm').length : null,
+      faultToday: known.size ? todayRuns('fault').length : null,
+      alarmYesterday: known.size ? runs.filter((r) => sameTimeYesterday(r) && r.level === 'alarm').length : null, // 昨天同一时刻为止
+      // 不合并的原始条数；其中平台判出、矿上没有报警记录的几条（矿上原始上报的 = 两个相减）
+      alarmTodayRaw: known.size ? raw('alarm').length : null,
+      faultTodayRaw: known.size ? raw('fault').length : null,
+      alarmTodayPlatform: known.size ? raw('alarm').filter((e) => sourceOf(e, now) !== 'MINE').length : null,
     },
     regions,
     mines,

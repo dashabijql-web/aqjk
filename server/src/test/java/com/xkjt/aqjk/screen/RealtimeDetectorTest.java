@@ -13,6 +13,7 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 import com.xkjt.aqjk.screen.RealtimeDetector.Derived;
+import com.xkjt.aqjk.screen.RealtimeDetector.Ycbj;
 import com.xkjt.aqjk.screen.RealtimeDetector.Dir;
 import com.xkjt.aqjk.screen.Rows.Sensor;
 
@@ -74,7 +75,7 @@ class RealtimeDetectorTest {
         assertThat(d.alarmType).isEqualTo(Codes.T_OVER);
         assertThat(d.gas).isEqualTo(SensorKind.CH4);
         assertThat(d.threshold).isEqualTo(1.0);
-        assertThat(d.ycbj).isEqualTo("PENDING");
+        assertThat(d.ycbj).isEqualTo(Ycbj.PENDING);
         run("2026-12-11 10:02:05", ch4("2026-12-11 10:02:00", 1.3, 0));
         assertThat(d.peak).isEqualTo(1.3);
         assertThat(d.peakTime).isEqualTo(t("2026-12-11 10:02:00"));
@@ -218,7 +219,7 @@ class RealtimeDetectorTest {
         run("2026-12-11 10:03:05", ch4("2026-12-11 10:03:00", 1.5, 0)); // 结束后 2 分钟还超：另开
         Derived d = only();
         assertThat(d.start).isEqualTo(t("2026-12-11 10:03:00"));
-        assertThat(d.ycbj).as("矿上那条结束后读数还超才开的：不拿结束了的那条来对").isEqualTo("PENDING");
+        assertThat(d.ycbj).as("矿上那条结束后读数还超才开的：不拿结束了的那条来对").isEqualTo(Ycbj.PENDING);
     }
 
     @Test
@@ -226,10 +227,10 @@ class RealtimeDetectorTest {
         run("2026-12-11 10:00:05", ch4("2026-12-11 10:00:00", 1.5, 0));
         Derived d = only();
         run("2026-12-11 10:01:05", ch4("2026-12-11 10:01:00", 1.5, 0));
-        assertThat(d.ycbj).isEqualTo("PENDING");
+        assertThat(d.ycbj).isEqualTo(Ycbj.PENDING);
         ycbj.add(ycbj(CH4, Codes.T_OVER, "2026-12-11 10:00:40", null));
         List<Derived> w = run("2026-12-11 10:01:15", ch4("2026-12-11 10:01:00", 1.5, 0));
-        assertThat(d.ycbj).isEqualTo("MERGED");
+        assertThat(d.ycbj).isEqualTo(Ycbj.MERGED);
         assertThat(d.matchedKey).isEqualTo(CH4 + "|001|2026-12-11 10:00:40");
         assertThat(w).containsExactly(d);
 
@@ -238,11 +239,11 @@ class RealtimeDetectorTest {
         det2.cycle(t("2026-12-11 10:00:05"), List.of(ch4("2026-12-11 10:00:00", 1.5, 0)), Set.of(), ycbj, x -> null);
         det2.cycle(t("2026-12-11 10:01:35"), List.of(ch4("2026-12-11 10:01:00", 1.5, 0)), Set.of(), ycbj, x -> null);
         Derived d2 = det2.current().get(0);
-        assertThat(d2.ycbj).isEqualTo("UNREPORTED");
+        assertThat(d2.ycbj).isEqualTo(Ycbj.UNREPORTED);
         det2.cycle(t("2026-12-11 10:02:05"), List.of(ch4("2026-12-11 10:02:00", 0.5, 0)), Set.of(), ycbj, x -> null);
         ycbj.add(ycbj(CH4, Codes.T_OVER, "2026-12-11 10:00:20", "2026-12-11 10:01:50")); // 矿上后来补传的
         det2.cycle(t("2026-12-11 10:02:15"), List.of(ch4("2026-12-11 10:02:00", 0.5, 0)), Set.of(), ycbj, x -> null);
-        assertThat(d2.ycbj).isEqualTo("LATE_MERGED");
+        assertThat(d2.ycbj).isEqualTo(Ycbj.LATE_MERGED);
     }
 
     // ------------------------------------------------------------------ 只靠状态位
@@ -280,6 +281,30 @@ class RealtimeDetectorTest {
     }
 
     @Test
+    void 只靠状态位_对上的矿上那条结束了_状态位过了6分钟还挂着_另开一条_开始从矿上结束后算() {
+        // 3.10e：另开的那条开始时间要是还从最初那次算，编号和原来那条一样，本机库里会互相覆盖
+        ycbj.add(ycbj(SMOKE, Codes.T_OVER, "2026-12-11 10:00:30", null));
+        for (int m = 0; m <= 9; m++) {
+            if (m == 3) ycbj.set(0, ycbj(SMOKE, Codes.T_OVER, "2026-12-11 10:00:30", "2026-12-11 10:02:00"));
+            String at = "2026-12-11 10:0" + m;
+            List<AlarmEvent> seen = List.copyOf(ycbj);
+            if (m < 2) ycbj.clear(); // 矿上的记录 10:02 才到
+            run(at + ":05", s(SMOKE, "1008", "烟雾", null, Codes.ST_OVER, at + ":00", null, null, null, null, "KG", null));
+            if (m < 2) ycbj.addAll(seen);
+            if (m == 2) assertThat(only().ycbj).isEqualTo(Ycbj.MERGED);
+            if (m == 4) {
+                assertThat(only().closeReason).isEqualTo("YCBJ_ENDED");
+                assertThat(only().end).isEqualTo(t("2026-12-11 10:02:00"));
+            }
+            if (m == 8) assertThat(det.current()).as("矿上 10:02 结束，状态位多挂 6 分钟以内不算").isEmpty();
+        }
+        Derived d = only();
+        assertThat(d.active).isTrue();
+        assertThat(d.uid).isEqualTo("RT|" + SMOKE + "|STATUS|2026-12-11 10:04:00");
+        assertThat(d.ycbj).isEqualTo(Ycbj.PENDING);
+    }
+
+    @Test
     void 读数没变也隔60秒写一次_重启接回来的接着判() {
         run("2026-12-11 10:00:05", ch4("2026-12-11 10:00:00", 1.5, 0));
         assertThat(run("2026-12-11 10:00:35", ch4("2026-12-11 10:00:30", 1.5, 0))).isEmpty();
@@ -290,7 +315,7 @@ class RealtimeDetectorTest {
         det2.restore(List.of(old));
         List<Derived> w = det2.cycle(t("2026-12-11 10:02:05"), List.of(ch4("2026-12-11 10:02:00", 1.5, 0)), Set.of(), ycbj, x -> null);
         assertThat(w).as("等够 90 秒：记矿上没传").containsExactly(old);
-        assertThat(old.ycbj).isEqualTo("UNREPORTED");
+        assertThat(old.ycbj).isEqualTo(Ycbj.UNREPORTED);
         Derived.saved(w, t("2026-12-11 10:02:05"));
         assertThat(det2.cycle(t("2026-12-11 10:02:35"), List.of(ch4("2026-12-11 10:02:30", 1.5, 0)), Set.of(), ycbj, x -> null)).isEmpty();
         det2.cycle(t("2026-12-11 10:03:05"), List.of(ch4("2026-12-11 10:03:00", 0.2, 0)), Set.of(), ycbj, x -> null);

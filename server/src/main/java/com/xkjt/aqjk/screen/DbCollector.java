@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -21,7 +22,10 @@ import com.xkjt.aqjk.config.AqjkProperties.Mine;
 import com.xkjt.aqjk.oracle.DbException;
 import com.xkjt.aqjk.oracle.DbTime;
 import com.xkjt.aqjk.screen.DbSnapshot.Part;
+import com.xkjt.aqjk.screen.MineFacts.GasRemoved;
+import com.xkjt.aqjk.screen.MineFacts.LiveAlarm;
 import com.xkjt.aqjk.screen.RealtimeDetector.Derived;
+import com.xkjt.aqjk.screen.RealtimeDetector.Ycbj;
 import com.xkjt.aqjk.screen.Rows.Monitor;
 import com.xkjt.aqjk.screen.Rows.Reading;
 import com.xkjt.aqjk.screen.Rows.Sensor;
@@ -114,6 +118,11 @@ final class DbCollector {
     private final Map<String, LocalDateTime> normalSince = new HashMap<>();
     private LocalDateTime normalAt;
     static final Duration NORMAL_GAP = Duration.ofMinutes(10);
+    /** 上一份快照里平台判的、在进行中的井下甲烷 / CO 报警 key（3.10d：它们的测点没了也要给短提示） */
+    private Set<String> prevPlatformGas = Set.of();
+    /** 报着井下甲烷 / CO 报警、测点却从有效测点里没了的：测点 → 那条报警和几点发现的（3.10d，页面给 REMOVED_KEEP 的短提示；重启就没了） */
+    private final Map<String, GasRemoved> removed = new HashMap<>();
+    static final Duration REMOVED_KEEP = Duration.ofMinutes(30);
     private List<Sensor> sensors;
     private Map<String, LocalDateTime> lastUpload;
     /** 最后一次实时成功时库的时钟（快照的数据时刻）；库连不上时停在这里 */
@@ -463,8 +472,12 @@ final class DbCollector {
      * "进行中"和快照用同一套（{@link SnapshotBuilder#mineLive}），按 now 那一刻的实时表算。
      */
     private List<AlarmEvent> forDetectors(List<AlarmEvent> events, LocalDateTime now) {
-        Set<String> live = builder.mineLive(sensors, events, now, prevLive, normalSince).keys();
+        Set<String> live = builder.mineLive(sensors, events, now, prevLive, normalSince, confirmed()).keys();
         return SnapshotBuilder.closeOrphans(events, live, now, detectProps.calibrateStuck());
+    }
+
+    private Set<String> confirmed() {
+        return detector == null ? Set.of() : detector.confirmedYcbj();
     }
 
     /** 每轮实时记"读数正常从几点起"（3.9c）。上一轮成功隔了 NORMAL_GAP 以上：中间不知道，全部从这一轮重新记 */
@@ -622,10 +635,10 @@ final class DbCollector {
             if (e.level() == Codes.Level.ALARM) alarmsOf.computeIfAbsent(e.sensor(), k -> new ArrayList<>(2)).add(e);
         List<Derived> changed = new ArrayList<>();
         for (Derived d : recentDerived.values()) {
-            if (!"UNREPORTED".equals(d.ycbj) || d.active || inMemory.contains(d.uid)) continue;
+            if (d.ycbj != Ycbj.UNREPORTED || d.active || inMemory.contains(d.uid)) continue;
             for (AlarmEvent e : alarmsOf.getOrDefault(d.sensor, List.of())) {
                 if (e.start().isBefore(d.start.minus(detectProps.matchSlack())) || e.start().isAfter(d.end.plus(detectProps.matchSlack()))) continue;
-                d.ycbj = "LATE_MERGED";
+                d.ycbj = Ycbj.LATE_MERGED;
                 d.matchedKey = e.key();
                 d.matchedAt = now;
                 changed.add(d);
@@ -637,14 +650,23 @@ final class DbCollector {
         log.info("{} 矿上后来补传、对上了平台判出的 {} 条", name, changed.size());
     }
 
-    /** 平台判出、没对上矿上报警记录的（近 eventHours 开始的和还在进行的），转成报警事件并进计数 */
-    private List<AlarmEvent> derivedEvents(LocalDateTime now) {
+    /**
+     * 矿上报的和平台判的并到一起（和 AlarmBook 一样新的在前）：平台判出、没对上矿上报警记录的（近 eventHours 开始的和还在进行的）转成报警事件加进来；
+     * 对上了的以矿上那条为准，矿上那条记下是从平台哪条接过来的（几条都对上它时取开始最晚的——页面上刚才显示的那条）。
+     */
+    private List<AlarmEvent> withDerived(List<AlarmEvent> mine, LocalDateTime now) {
         Map<String, Derived> all = new HashMap<>(recentDerived);
         for (Derived d : detector.current()) all.put(d.uid, d);
         for (Derived d : statDetector.recent()) all.put(d.uid, d);
         LocalDateTime from = now.minusHours(p.eventHours());
+        Map<String, Derived> matched = new HashMap<>();
         List<AlarmEvent> out = new ArrayList<>();
-        for (Derived d : all.values()) if (d.unmatched() && (d.active || !d.start.isBefore(from))) out.add(d.toEvent());
+        for (Derived d : all.values()) {
+            if (!d.unmatched()) matched.merge(d.matchedKey, d, (a, b) -> b.start.isAfter(a.start) ? b : a);
+            else if (d.active || !d.start.isBefore(from)) out.add(d.toEvent());
+        }
+        for (AlarmEvent e : mine) out.add(matched.containsKey(e.key()) ? e.withMergedFrom(matched.get(e.key()).uid) : e);
+        out.sort(Comparator.comparing(AlarmEvent::start).reversed().thenComparing(AlarmEvent::key));
         return out;
     }
 
@@ -753,31 +775,41 @@ final class DbCollector {
         Map<String, Sensor> byCode = new HashMap<>();
         if (sensors != null) for (Sensor s : sensors) byCode.put(s.code(), s);
         List<AlarmEvent> events = alarms.loaded() ? alarms.events(byCode::get, rules) : null;
-        if (events != null && detector != null) {
-            events = new ArrayList<>(events);
-            events.addAll(derivedEvents(now));
-            events.sort(java.util.Comparator.comparing(AlarmEvent::start).reversed().thenComparing(AlarmEvent::key)); // 和 AlarmBook 一样新的在前
-        }
+        if (events != null && detector != null) events = withDerived(events, now);
+        if (events != null && sensors != null) trackRemoved(events, byCode.keySet(), now);
         SnapshotBuilder.Built b = builder.buildWithKeys(new SnapshotBuilder.Input(db, name, ++version, t, now, mines, sensors, lastUpload,
-                Map.copyOf(lastSeen), events, stats, pReal, pAlarm, pReconcile, pStats, prevLive, Map.copyOf(normalSince)));
-        if (b.liveKeys() != null) {
-            if (prevLive != null) logRemoved(prevLive, b.liveKeys(), events);
-            prevLive = b.liveKeys();
-        }
+                Map.copyOf(lastSeen), events, stats, pReal, pAlarm, pReconcile, pStats, prevLive, Map.copyOf(normalSince),
+                confirmed(), List.copyOf(removed.values())));
+        if (b.liveKeys() != null) prevLive = b.liveKeys();
         return b.snapshot();
     }
 
-    /** 3.9e：上一份快照里在报的井下甲烷 / CO 报警，这一份没了、测点也不在有效测点里了（报着警被删了）：记一条（页面短提示在 3.10 / 3.11） */
-    private void logRemoved(Set<String> before, Set<String> now, List<AlarmEvent> events) {
-        Set<String> gone = new HashSet<>(before);
-        gone.removeAll(now);
-        if (gone.isEmpty()) return;
-        Set<String> present = new HashSet<>();
-        for (Sensor s : sensors) present.add(s.code());
-        for (AlarmEvent e : events)
-            if (gone.contains(e.key()) && e.gas() != null && e.level() == Codes.Level.ALARM && !present.contains(e.sensor()))
+    /**
+     * 报着井下甲烷 / CO 报警时测点从有效测点里没了（删了 / 失效）：记日志、给页面 30 分钟短提示（第十四轮 ②）。上一份快照里在进行中、
+     * 这一份测点没了的才算（早就删了的不算）；测点又回来了、或矿上的结束记录到了，提示就撤掉。平台判的要等判定器收了尾（连着两轮不见）。
+     */
+    private void trackRemoved(List<AlarmEvent> events, Set<String> present, LocalDateTime now) {
+        Map<String, List<AlarmEvent>> gone = new HashMap<>();
+        Set<String> ended = new HashSet<>(), platformGas = new HashSet<>();
+        for (AlarmEvent e : events) {
+            if (e.gas() == null || e.level() != Codes.Level.ALARM) continue;
+            if (e.fromMine() && e.ended()) ended.add(e.key());
+            if (!e.fromMine() && !e.ended()) platformGas.add(e.key());
+            boolean was = e.fromMine() ? prevLive != null && prevLive.contains(e.key()) && !e.ended()
+                    : prevPlatformGas.contains(e.key()) && "SENSOR_REMOVED".equals(e.closeReason());
+            if (was && !present.contains(e.sensor())) gone.computeIfAbsent(e.sensor(), k -> new ArrayList<>(1)).add(e);
+        }
+        prevPlatformGas = platformGas;
+        removed.values().removeIf(r -> present.contains(r.alarm().event().sensor()) || ended.contains(r.alarm().event().key())
+                || !now.isBefore(r.at().plus(REMOVED_KEEP)));
+        gone.forEach((sensor, es) -> {
+            es.sort(Comparator.comparing(AlarmEvent::type)); // 超限为主，断电、馈电异常做伴生
+            AlarmEvent e = es.get(0);
+            List<String> companions = es.stream().map(AlarmEvent::type).filter(x -> !x.equals(e.type())).distinct().toList();
+            if (removed.putIfAbsent(sensor, new GasRemoved(new LiveAlarm(e, companions, null, null, null, true, null, e.mergedFrom()), now)) == null)
                 log.warn("{} 测点在报{}时从有效测点里没了（删了 / 失效）：{} {} {} 开始 {}，没收到结束", name, e.gas() == SensorKind.CH4 ? "甲烷" : "CO",
-                        e.sensor(), e.address(), Codes.typeName(e.type()), DbTime.fmt(e.start()));
+                        sensor, e.address(), Codes.typeName(e.type()), DbTime.fmt(e.start()));
+        });
     }
 
     /** 估计库那边现在几点（本机时钟 + 最近一次量到的差；一次都没量到时用本机时钟）。查数用；快照的数据时刻用 dataNow。 */

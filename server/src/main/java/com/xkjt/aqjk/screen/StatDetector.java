@@ -16,6 +16,7 @@ import com.xkjt.aqjk.oracle.DbTime;
 import com.xkjt.aqjk.screen.Codes.Level;
 import com.xkjt.aqjk.screen.RealtimeDetector.Derived;
 import com.xkjt.aqjk.screen.RealtimeDetector.Dir;
+import com.xkjt.aqjk.screen.RealtimeDetector.Ycbj;
 import com.xkjt.aqjk.screen.Rows.Reading;
 import com.xkjt.aqjk.screen.Rows.Sensor;
 import com.xkjt.aqjk.screen.Rows.Stat;
@@ -105,8 +106,8 @@ final class StatDetector {
                 judge(now, r, s, Dir.LOW, r.min(), r.minTime(), alarmsOf, faultsOf, lookup, out);
         }
         for (Derived d : recent) // 判的时候还在等矿上记录的（极少：统计晚到的少于 90 秒）
-            if ("PENDING".equals(d.ycbj) && !now.isBefore(d.start.plus(p.ycbjGrace()))) {
-                if (!matched(d, alarmsOf.getOrDefault(d.sensor, List.of()), now)) d.ycbj = "UNREPORTED";
+            if (d.ycbj == Ycbj.PENDING && !now.isBefore(d.start.plus(p.ycbjGrace()))) {
+                if (!matched(d, alarmsOf.getOrDefault(d.sensor, List.of()), now)) d.ycbj = Ycbj.UNREPORTED;
                 d.dirty = true;
                 if (!out.contains(d)) out.add(d);
             }
@@ -210,7 +211,7 @@ final class StatDetector {
         d.slotStart = r.start();
         d.slotEnd = r.end();
         if (!ext.equals(rawExt)) d.meta = "{\"timeFixedSeconds\":" + MILLION + "}";
-        d.ycbj = now.isBefore(ext.plus(p.ycbjGrace())) ? "PENDING" : "UNREPORTED";
+        d.ycbj = now.isBefore(ext.plus(p.ycbjGrace())) ? Ycbj.PENDING : Ycbj.UNREPORTED;
         recent.add(d);
         out.add(d);
     }
@@ -224,7 +225,7 @@ final class StatDetector {
     private boolean matched(Derived d, List<AlarmEvent> es, LocalDateTime now) {
         for (AlarmEvent e : es) {
             if (e.start().isAfter(d.end.plus(p.matchSlack())) || e.until(now).isBefore(d.start.minus(p.matchSlack()))) continue;
-            d.ycbj = "MERGED";
+            d.ycbj = Ycbj.MERGED;
             d.matchedKey = e.key();
             d.matchedAt = now;
             return true;
