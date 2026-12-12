@@ -16,3 +16,6 @@
   -webkit-mask-image: linear-gradient(90deg, #000 94%, transparent);
   mask-image: linear-gradient(90deg, #000 94%, transparent);
 }
+
+/* 实时报警：1 张大卡 + 3 条细条 + "另有…" + 最近恢复 2 行，比原来锁的 392 多要 12px，从名册底下的空里补 */
+.layout-a.clear .wing.right > section:first-child { height: 404px; }

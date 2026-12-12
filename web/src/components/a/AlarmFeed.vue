@@ -11,8 +11,8 @@
     <!-- 进行中这一块（第九轮评审）：超过 2 条时，悬停大卡 300ms、"另有…"一行 150ms 弹出全部；点"另有…"钉住。"最近恢复"不算在里面（鼠标往下去名册时别误弹） -->
     <div v-if="live.length" class="live-zone" @mouseleave="$emit('pop-leave')">
     <!-- 点卡片：地图、巡视卡跳到这个矿（第三轮评审第二部分第 3 条） -->
-    <div v-for="a in live.slice(0, MAX_LIVE)" :key="rootId(a)" class="card" :class="[a.level, { sweep: rootId(a) === fresh, derived: a.unreported }]" :title="`${full(a)}\n${big ? startText(a) + ' · ' : ''}点击查看${a.mineName}`" @click="$emit('select', a.mineCode)"
-      @mouseenter="live.length > MAX_LIVE && $emit('pop-hover', 300)">
+    <div v-for="a in live.slice(0, cards)" :key="rootId(a)" class="card" :class="[a.level, { sweep: rootId(a) === fresh, derived: a.unreported }]" :title="`${full(a)}\n${big ? startText(a) + ' · ' : ''}点击查看${a.mineName}`" @click="$emit('select', a.mineCode)"
+      @mouseenter="rest.n && $emit('pop-hover', 300)">
       <div class="l1">
         <span class="chip">{{ typeText(a) }}</span>
         <span v-if="srcTag(a)" class="src-tag">{{ srcTag(a).text }}</span>
@@ -38,6 +38,23 @@
         </div>
         <div class="l3" v-if="note(a)">{{ note(a) }}</div>
       </template>
+    </div>
+    <!-- 细条（2026-12-12，第 2 样）：3 条以上时第一条留大卡，后面最多 3 条两行的细条，每条都写测点位置；不套底板 -->
+    <div v-for="a in lines" :key="rootId(a)" class="line" :class="[a.level, { sweep: rootId(a) === fresh, derived: a.unreported }]" :title="`${full(a)}\n${startText(a)} · 点击查看${a.mineName}`" @click="$emit('select', a.mineCode)"
+      @mouseenter="rest.n && $emit('pop-hover', 300)">
+      <div class="r1">
+        <span class="mine">{{ a.mineName }}</span>
+        <span class="what">{{ what(a) }}</span>
+        <span v-if="srcTag(a)" class="src-tag">{{ srcTag(a).text }}</span>
+        <span class="dur">已持续 <b class="num">{{ duration(liveSeconds(a)) }}</b></span>
+      </div>
+      <div class="r2">
+        <span class="addr">{{ a.address }}</span>
+        <span v-if="repeatText(a)" class="nt">{{ repeatText(a) }}</span>
+        <span v-if="a.recoveredSince" class="nt">读数已{{ a.low ? '高于下限' : '低于报警值' }}</span>
+        <span v-if="isLost(a)" class="nt">断线前峰值</span>
+        <span v-if="valueText(a)" class="lv" :class="{ word: typeof a.value !== 'number', back: a.recoveredSince }"><b :class="{ num: typeof a.value === 'number' }">{{ a.value }}</b><i v-if="typeof a.value === 'number'">{{ unitText(a.unit) }}</i></span>
+      </div>
     </div>
     <!-- 放不下的：常驻一行写还有几条、哪几个矿（投到大屏没人动鼠标也看得出来不止 2 条） -->
     <div v-if="rest.n" class="more" :class="{ fault: !rest.alarm }" data-pop-trigger title="点击列出全部进行中的报警和故障"
@@ -94,6 +111,10 @@ const now = useNow()
 const shown = computed(() => props.alarms.filter((a) => a.level !== 'info'))
 // 进行中：甲烷、CO 超限最前（只有它们触发报警时刻），然后是其余报警、故障；同级按开始时间新的在前（liveOf 排好的）
 const live = computed(() => liveOf(props.alarms, props.mines))
+// 大读数那版（?layout=clear）：1～2 条还是两张大卡；3 条以上时 1 张大卡 + 最多 3 条细条。别的版 2 张大卡
+const LINES = 3
+const cards = computed(() => (props.big && live.value.length > MAX_LIVE ? 1 : MAX_LIVE))
+const lines = computed(() => (cards.value === 1 ? live.value.slice(1, 1 + LINES) : []))
 // 大卡第三行：报警值、几点开始；反复第几次；矿上还报着但读数已经下来了。开关量没有报警值，平常不写这一行
 const note = (a) => {
   const more = [repeatText(a), backText(a)].filter(Boolean)
@@ -105,10 +126,15 @@ const note = (a) => {
 const removed = computed(() => props.mines.flatMap((m) => m.gasRemoved || []).sort((a, b) => (a.removedAt < b.removedAt ? 1 : -1)).slice(0, 2))
 // 最近恢复：没有进行中 7 行，1～2 条 4 行，超过 2 条多了"另有…"一行，再让出一行（实时报警这块锁高 392，见 LayoutA）；测点失效的占几行就少几行
 const recent = computed(() => shown.value.filter((a) => !a.ongoing))
-const ended = computed(() => recent.value.slice(0, (!live.value.length ? 7 : live.value.length <= MAX_LIVE ? 4 : 3) - removed.value.length))
+// 有细条时：3 条 4 行、4 条 3 行、更多（有"另有…"）2 行
+const ended = computed(() => {
+  const n = live.value.length
+  const rows = !n ? 7 : n <= MAX_LIVE ? 4 : !props.big ? 3 : n === 3 ? 4 : n === 4 ? 3 : 2
+  return recent.value.slice(0, Math.max(0, rows - removed.value.length))
+})
 // 没放进大卡的：报警几条、故障几条、哪几个矿（按排法先出现的矿在前，最多写 2 个）
 const rest = computed(() => {
-  const r = live.value.slice(MAX_LIVE)
+  const r = live.value.slice(cards.value + lines.value.length)
   const fault = r.filter(isFaultLevel).length
   const alarm = r.length - fault
   const names = [...new Set(r.map((a) => a.mineName))]
@@ -162,7 +188,7 @@ const outTitle = computed(() => (props.restricted || !props.alOut.length ? null 
 /* 低功耗模式（?lite=1）：不呼吸。背景色动画每帧都要重画，整页就一直按屏幕刷新率（笔记本 120Hz）出帧，别处限了帧也白限 */
 .lite .card.alarm { animation: none; }
 .lite .card.sweep { animation: cardIn 0.5s ease-out both; }
-.card.sweep::after {
+.card.sweep::after, .line.sweep::after {
   content: '';
   position: absolute;
   top: 0;
@@ -203,6 +229,31 @@ const outTitle = computed(() => (props.restricted || !props.alOut.length ? null 
 .bv.back b, .card:first-child .bv.back b { color: #d6c2c6; text-shadow: none; } /* 读数已经回到报警值以下：数字不发光，免得当成还超着 */
 .fault .bv { color: #ffb066; }
 .fault .bv b { text-shadow: 0 0 16px rgba(255, 154, 46, 0.7); }
+
+/* 细条：只有左边一道颜色竖线，不铺底 */
+.line { position: relative; height: 40px; margin-bottom: 7px; padding: 0 12px 0 14px; cursor: pointer; border-left: 2px solid rgba(255, 61, 87, 0.85); }
+.line:hover { background: linear-gradient(90deg, rgba(255, 61, 87, 0.16), rgba(255, 61, 87, 0)); }
+.line.fault { border-left-color: rgba(255, 154, 46, 0.9); }
+.line.fault:hover { background: linear-gradient(90deg, rgba(255, 154, 46, 0.14), rgba(255, 154, 46, 0)); }
+.line.derived { border-left-style: dashed; }
+.line .r1, .line .r2 { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
+.line .r1 { line-height: 20px; }
+.line .r2 { align-items: center; height: 20px; line-height: 20px; }
+.line .mine { flex: none; font-size: 15px; }
+.line .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 14px; color: #ffa3b0; }
+.line.fault .what { color: #ffc47e; }
+.line .src-tag { flex: none; align-self: center; line-height: 15px; }
+.line .dur { flex: none; color: #9aa9bd; }
+.line .addr { font-size: 13px; color: #b9cbe0; }
+.line .nt { flex: none; font-size: 12px; color: #d3a9b0; }
+.line .lv { flex: none; color: #ff9aa8; }
+.line .lv { line-height: 20px; }
+.line .lv b { font-size: 24px; line-height: 20px; font-weight: 600; color: #fff; }
+.line .lv i { margin-left: 3px; font-style: normal; font-size: 13px; font-weight: 600; }
+.line .lv.word b { font-family: var(--title); font-weight: normal; font-size: 19px; }
+.line .lv.back, .line .lv.back b { color: #b79aa0; }
+.line.fault .lv { color: #ffb066; }
+.line.sweep { overflow: hidden; animation: cardIn 0.5s ease-out both; }
 
 /* "另有…"一行（第九轮评审）：剩下的里有报警用红，只剩故障用橙 */
 .more {
