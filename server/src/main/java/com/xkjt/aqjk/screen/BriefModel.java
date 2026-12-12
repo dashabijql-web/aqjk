@@ -56,6 +56,16 @@ class BriefModel {
     record Draft(Text text, boolean ai) {}
 
     Draft compose(Menu menu) throws IOException, InterruptedException {
+        return compose(menu, 2, (input, output) -> {});
+    }
+
+    /** 现场验收只发一次合成请求。生产任务允许两次改写。 */
+    Draft checkOnce(Menu menu, java.util.function.BiConsumer<Long, Long> usage) throws IOException, InterruptedException {
+        return compose(menu, 0, usage);
+    }
+
+    private Draft compose(Menu menu, int rewrites, java.util.function.BiConsumer<Long, Long> usage)
+            throws IOException, InterruptedException {
         if (client == null) return new Draft(BriefWriter.template(menu), false);
         String payload = json.writeValueAsString(menu);
         // 不能为了压缩输入截去任何气体明细。超出预算时直接使用完整事实的程序模板。
@@ -64,7 +74,7 @@ class BriefModel {
             return new Draft(BriefWriter.template(menu), false);
         }
         String error = "";
-        for (int rewrite = 0; rewrite <= 2; rewrite++) {
+        for (int rewrite = 0; rewrite <= rewrites; rewrite++) {
             var body = Map.of("model", name, "temperature", 0.1, "messages", List.of(
                     Map.of("role", "system", "content", INSTRUCTIONS + error), Map.of("role", "user", "content", payload)));
             var request = HttpRequest.newBuilder(endpoint).timeout(Duration.ofSeconds(60)).header("Content-Type", "application/json")
@@ -74,6 +84,7 @@ class BriefModel {
             try {
                 var envelope = json.reader().with(tools.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                         .readTree(response.body());
+                if (envelope != null) usage.accept(tokens(envelope.at("/usage/prompt_tokens")), tokens(envelope.at("/usage/completion_tokens")));
                 var choice = envelope == null ? null : envelope.at("/choices/0");
                 if (choice == null || !choice.at("/message/content").isString()
                         || choice.has("finish_reason") && !"stop".equals(choice.path("finish_reason").asString("")))
@@ -91,5 +102,9 @@ class BriefModel {
             error = "上次输出未通过，请重写。" + error;
         }
         return new Draft(BriefWriter.template(menu), false);
+    }
+
+    private static Long tokens(tools.jackson.databind.JsonNode value) {
+        return value.isIntegralNumber() && value.canConvertToLong() && value.asLong() >= 0 ? value.asLong() : null;
     }
 }

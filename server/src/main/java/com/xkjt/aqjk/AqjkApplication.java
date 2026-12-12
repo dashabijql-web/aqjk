@@ -7,6 +7,7 @@ import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 import com.xkjt.aqjk.cli.Cli;
+import com.xkjt.aqjk.screen.BriefCheck;
 
 /**
  * 徐矿集团安全监控智能管理平台后端：给首页等页面提供接口，页面本身也由这里提供（打包时 web/dist 进 jar 的 static/）。
@@ -19,6 +20,10 @@ import com.xkjt.aqjk.cli.Cli;
 public class AqjkApplication {
 
     public static void main(String[] args) {
+        if (args.length > 0 && "brief-check".equals(args[0])) {
+            System.exit(BriefCheck.run(args, System.getenv("AQJK_CHECK_ENDPOINT"), System.getenv("AQJK_CHECK_MODEL"), System.out));
+            return;
+        }
         if (Cli.handles(args)) System.exit(Cli.run(args));
         SpringApplication.run(AqjkApplication.class, args);
     }
