@@ -19,6 +19,7 @@
           另有 {{ others.length }} 矿报警
         </button>
         <button v-if="muteable" class="mute" title="当前在响的气体报警静音 10 分钟，期间新来的照常响；到时还没恢复就接着响" @click="$emit('snooze')">静音 10 分钟</button>
+        <button class="mute curve" @click="$emit('history',alarm)">查看曲线</button>
         <button v-if="inDetail || !moment.steal" class="loc" @click="$emit('locate')">{{ inDetail ? '回大屏定位' : '定位查看' }}</button>
         <button class="x" title="关闭" @click="$emit('close')">×</button>
       </div>
@@ -53,7 +54,7 @@ const props = defineProps({
   muteable: Boolean, // 这条在响：给"静音 10 分钟"
   notice: { type: Object, default: null }, // 统计补检的短横幅 { key, list }（useStatNotice）
 })
-defineEmits(['close', 'locate', 'switch', 'hover', 'snooze', 'notice-close', 'notice-pick'])
+defineEmits(['history', 'close', 'locate', 'switch', 'hover', 'snooze', 'notice-close', 'notice-pick'])
 
 const gasName = computed(() => (props.alarm && gasOf(props.alarm) === 'co' ? 'CO' : '甲烷'))
 const unit = computed(() => (props.alarm?.unit === '%CH4' ? '%' : props.alarm?.unit || ''))

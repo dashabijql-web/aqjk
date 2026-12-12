@@ -1,0 +1,234 @@
+<template>
+  <section class="history-page" aria-label="测点历史">
+    <div class="heading">
+      <div class="identity"><h2 :title="primary?.address">{{ primary?.address || target.address || '测点历史' }}</h2>
+        <small>{{ primary?.name }} {{ primary?.code }} {{ mock ? '模拟数据' : '北京时间' }}</small></div>
+      <div class="ranges">
+        <button v-if="target.alarm" :aria-pressed="hours === 0" @click="pick(0)">报警时段</button>
+        <button v-for="[h, label] in ranges" :key="h" :aria-pressed="h === hours" @click="pick(h)">{{ label }}</button>
+        <button :aria-pressed="hours === -1" @click="custom = !custom">自定义 ▾</button>
+        <div v-if="custom" class="custom">
+          <label>开始<input type="datetime-local" step="1" v-model="begin" /></label>
+          <label>结束<input type="datetime-local" step="1" v-model="finish" /></label>
+          <button @click="apply">查询</button>
+        </div>
+      </div>
+    </div>
+    <div class="keyline">
+      <div v-for="(p,i) in chosen" :key="p.code" class="key" :style="{color: colors[i]}">
+        <i/><span :title="p.address">{{ i + 1 }} · {{ p.address || p.name }}</span><button v-if="i" @click="remove(i)" aria-label="移除对比">×</button>
+      </div>
+      <div class="compare">
+        <button class="add" :disabled="chosen.length >= 4 || loading || !chosen.length" @click="adding = !adding">＋ 添加对比</button>
+        <div class="options" v-if="adding">
+          <input type="search" v-model="query" placeholder="搜索同矿测点位置、类型、编码" aria-label="搜索对比测点" />
+          <button v-for="p in candidates" :key="p.code" :disabled="!!canAdd(chosen,p)" @click="add(p)"><span>{{ p.address || p.name }}<small>{{ p.code }}</small></span><em>{{ canAdd(chosen,p) || unitText(p.unit) || '开关量' }}</em></button>
+          <p v-if="!candidates.length">没有匹配的测点</p>
+        </div>
+      </div>
+      <div class="checks">
+        <label><input type="checkbox" v-model="hideCal" />隐藏标校尖峰</label>
+        <label v-if="main?.recoverMax"><input type="checkbox" v-model="recover" />复电线</label>
+        <button v-if="zoomed" @click="full = !full">{{ full ? '放大读数' : '报警值 ' + primary.alarmMax + ' · 未触及 看全景' }}</button>
+      </div>
+    </div>
+    <div v-if="loading || failure || !main" class="waiting" role="status">
+      <p>{{ loading ? '正在读取历史数据…' : failure || '正在读取测点…' }}</p>
+      <button v-if="loading" @click="cancel">取消查询</button><button v-else-if="failure" @click="retry">重新查询</button>
+    </div>
+    <template v-else>
+      <div class="plot">
+        <HistoryChart v-if="hasData" :views="views" :colors="colors" :hide-cal="hideCal" :recover="recover" :zoomed="zoomed" :full="full" />
+        <p v-else class="empty">此时段没有可用读数</p>
+        <div class="foot"><span>{{ from }} 至 {{ to }} · {{ mode }}</span>
+          <span v-if="warning" class="warn" :title="warning">{{ warning }}</span>
+          <span class="legend"><i/>报警<i/>标校<i/>故障</span></div>
+      </div>
+      <div class="panels">
+        <section class="readings">
+          <h3>历史读数<small>{{ table.series.rows.length }} 条</small>
+            <select v-if="views.length > 1" v-model.number="tab" aria-label="明细测点"><option v-for="(v,i) in views" :key="v.point.code" :value="i">{{ i+1 }} · {{ v.point.name }}</option></select>
+            <button class="export" :disabled="!table.series.rows.length" @click="downloadCsv(table)">↓ 导出明细</button>
+            <button :disabled="page === 1" @click="page--">‹</button><small>{{ page }} / {{ pages }}</small><button :disabled="page >= pages" @click="page++">›</button>
+          </h3>
+          <div class="line th"><span>采集时间</span><span>{{ table.series.mode === 'STATS' ? '最高' : '读数' }} {{ unitText(table.point.unit) }}</span><span>{{ table.point.analog ? '平均' : '保持至' }}</span><span>{{ table.point.analog ? '最低' : '状态值' }}</span><span>状态</span></div>
+          <div class="line" v-for="r in visible" :key="r.time"><time>{{ r.time }}</time><b>{{ r.text ?? r.value ?? '—' }}</b><span>{{ r.until?.slice(5) ?? r.avg ?? '—' }}</span><span>{{ table.point.analog ? r.min ?? '—' : r.value ?? '—' }}</span><span :class="{warn:r.missing}">{{ statusText(r) }}</span></div>
+        </section>
+        <section class="alarms"><h3>历史报警与故障<small>含标校 {{ table.events.length }} 条</small></h3>
+          <div class="event-list">
+            <article v-for="(a,i) in table.events" :key="i" :class="a.level">
+              <div><b>{{ a.name }}</b><time>{{ a.start.slice(5) }} — {{ a.end?.slice(5) || (a.ongoing ? '进行中' : '未收结束') }}</time>
+                <span v-if="a.peak != null">{{ a.low ? '最低' : '峰值' }} {{ a.peak }} {{ unitText(table.point.unit) }}</span></div>
+              <small v-if="a.source !== 'MINE'">{{ a.source === 'STAT' ? '平台统计补检' : '平台实时判定' }}</small>
+              <p v-if="a.report?.reason">原因 {{ a.report.reason }}</p><p v-if="a.report?.handle">处置 {{ a.report.handle }}</p>
+            </article>
+            <p v-if="!table.events.length" class="empty">{{ table.alarmsLoaded ? '所选时段没有记录' : '报警快照尚未载入' }}</p>
+          </div>
+        </section>
+      </div>
+    </template>
+  </section>
+</template>
+<script setup>
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { AuthLost, fetchHistory, fetchPoints } from '../../api'
+import { unitText } from '../../utils/alarmText'
+import { canAdd, downloadCsv, period, rangeError, ranges, statusText, tick, HOUR, appendLive, updateEvents } from '../../utils/history'
+import HistoryChart from './HistoryChart.vue'
+const props = defineProps({ target: Object, data: Object, mine: Object, mock: Boolean, link: Object })
+const emit = defineEmits(['lost'])
+const colors = ['#43e5ff','#ffcc76','#bf99ff','#66f0a3']
+const hours = ref(props.target.alarm ? 0 : 24)
+const from = ref(''), to = ref(''), begin = ref(''), finish = ref(''), query = ref('')
+const chosen = shallowRef([]), options = shallowRef([]), views = shallowRef([])
+const main = computed(() => views.value[0])
+const primary = computed(() => main.value?.point || chosen.value[0])
+const hideCal = ref(false), recover = ref(false), full = ref(false), custom = ref(false), adding = ref(false)
+const stale = ref(false)
+const loading = ref(false), failure = ref(''), page = ref(1), tab = ref(0)
+const mode = computed(() => ({ RAW:'原始读数', STATS:'5 分钟最大值 · 阴影为最低至最高', SWITCH:'开关状态跳变' })[main.value?.series.mode])
+const warning = computed(() => {
+  if (stale.value || props.link || props.mine.dq?.rtFrozen || props.mine.dq?.alFrozen) return '实时数据未更新，当前状态待核实'
+  if (views.value.some(v => v.missingDates.length)) return '部分时段缺表，请核对数据覆盖'
+  if (views.value.some(v => v.series.conflicts)) return '部分读数冲突，已断开曲线'
+  if (!main.value?.alarmsLoaded) return '报警快照尚未载入'
+  if (main.value.series.mode === 'STATS' && ['新安','郭家河','张双楼'].includes(props.mine.name)) return '该矿统计存在重复或缺失，请核对原始读数'
+  return ''
+})
+const table = computed(() => views.value[tab.value] || main.value)
+const pages = computed(() => Math.max(1,Math.ceil((table.value?.series.rows.length || 0)/6)))
+const visible = computed(() => table.value.series.rows.slice().reverse().slice((page.value-1)*6,page.value*6))
+watch(tab, () => { page.value = 1 })
+const hasData = computed(() => views.value.some(v => v.series.rows.some(r => !r.missing && r.value != null)))
+const zoomed = computed(() => {
+  if (!(primary.value?.alarmMax > 0) || !main.value) return false
+  const rows = main.value.series.rows.filter(r => !r.missing && r.value != null && (!hideCal.value || !r.calibration))
+  return rows.length > 0 && rows.every(r => r.value < primary.value.alarmMax / 2)
+})
+const candidates = computed(() => options.value.filter(p => `${p.address} ${p.name} ${p.code}`.toLowerCase().includes(query.value.trim().toLowerCase())))
+let current, refresh
+function lost(e) { if (e instanceof AuthLost) emit('lost', e.code) }
+function cancel() {
+  current?.abort()
+  current = null
+  loading.value = false
+  failure.value = '已取消查询'
+}
+async function load(keep = false) {
+  current?.abort()
+  refresh?.abort()
+  custom.value = adding.value = false
+  const job = new AbortController()
+  current = job
+  const timer = setTimeout(() => job.abort(), 65000)
+  loading.value = true
+  failure.value = ''
+  tab.value = 0
+  page.value = 1
+  const cached = keep ? views.value : []
+  views.value = []
+  try {
+    if (!chosen.value.length) {
+      const result = await fetchPoints(props.mock, props.mine, props.data, job.signal)
+      if (current !== job) return
+      options.value = result.points || []
+      const { code, alarm } = props.target
+      let p = options.value.find(p => p.code === code)
+      if (!p && props.mock && alarm) {
+        p = options.value.find(p => p.address === alarm.address && p.type === alarm.sensorType)
+        p ||= { ...options.value.find(p => p.type === alarm.sensorType), code: `模拟-${alarm.id}`, name: alarm.sensorName,
+          address: alarm.address, type: alarm.sensorType, analog: alarm.sensorType.startsWith('0'), unit: alarm.unit, alarmMax: alarm.alarmValue }
+      }
+      if (!p) { failure.value = result.points ? '测点已失效或不在当前矿井清单内' : '测点清单尚未载入'; return }
+      chosen.value = [p]
+    }
+    failure.value = rangeError(from.value, to.value)
+    if (failure.value) return
+    const loaded = await Promise.all(chosen.value.map((p,i) => cached.find(v => v.point.code === p.code) ||
+      fetchHistory(props.mock, props.mine, p, from.value, to.value, !i && props.target.alarm, job.signal)))
+    if (current === job) { views.value = loaded; stale.value = false }
+  } catch (e) {
+    if (current !== job) return
+    lost(e)
+    failure.value = job.signal.aborted ? '查询超时，请缩短时段重试' : '历史数据获取失败，请稍后重试'
+    job.abort()
+  } finally {
+    clearTimeout(timer)
+    if (current === job) { current = null; loading.value = false }
+  }
+}
+function pick(h) {
+  hours.value = h
+  const [a,b] = period(h, props.data.updateTime, props.target.alarm)
+  from.value = a; to.value = b
+  begin.value = a.replace(' ','T'); finish.value = b.replace(' ','T')
+  load()
+}
+function apply() {
+  const fmt = v => v.replace('T',' ') + (v.length === 16 ? ':00' : '')
+  from.value = fmt(begin.value); to.value = fmt(finish.value); hours.value = -1
+  load()
+}
+function retry() { load() }
+function add(p) {
+  if (canAdd(chosen.value,p)) return
+  chosen.value = [...chosen.value,p]; query.value = ''; load(true)
+}
+function remove(i) {
+  chosen.value = chosen.value.filter((_,n) => n !== i)
+  views.value = views.value.filter((_,n) => n !== i)
+  tab.value = 0
+  if (loading.value || failure.value) load(true)
+}
+onMounted(() => pick(hours.value))
+onBeforeUnmount(() => { current?.abort(); refresh?.abort(); current = refresh = null })
+watch(() => props.data, async data => {
+  if (loading.value || !main.value || refresh || props.link || props.mine.dq?.rtFrozen || hours.value < 0 || hours.value > 24 || (!hours.value && props.target.alarm?.end)) return
+  const job = new AbortController()
+  refresh = job
+  const timer = setTimeout(() => job.abort(), 8500)
+  try {
+    const snap = await fetchPoints(props.mock, props.mine, data, job.signal)
+    if (refresh !== job || job.signal.aborted) return
+    stale.value = !snap.points || !snap.updateTime || snap.offline
+    if (stale.value || snap.updateTime <= to.value) return
+    const [a,b] = period(hours.value, snap.updateTime, props.target.alarm)
+    if (tick(b)-tick(a) > 24*HOUR) return
+    from.value = a; to.value = b
+    views.value = views.value.map(v => {
+      const next = appendLive(v, snap.points.find(p => p.code === v.point.code), a, b)
+      if (!props.mock && !props.mine.dq?.alFrozen && props.mine.alarmNow != null) next.events = updateEvents(v, data.alarms, a, b)
+      return next
+    })
+  } catch (e) { if (refresh === job) { stale.value = true; lost(e) } } finally { clearTimeout(timer); if (refresh === job) refresh = null }
+})
+</script>
+<style scoped>
+.history-page { grid-column: 1/-1; min-height:0; display:grid; grid-template-rows: 82px 52px 421px 1fr; gap: 9px; color:#c0d9f1; font-size:17px; }
+.heading,.keyline,.ranges,.checks,.key,.foot,.legend,h3,article div,.options button,.custom {display:flex;align-items:center}
+.heading,.foot,.options button {justify-content:space-between}
+.identity,.key,.key span,.options button span,.panels section {min-width:0}
+h2,h3,p {margin:0} h2 {font:500 31px var(--cn);letter-spacing:1px;color:#effaff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+small {display:block;font:16px/1.8 var(--cn);color:#88a7c8}
+button,input,select {border:0; font:inherit;color:inherit;background:none;cursor:pointer}
+button {height:38px;padding:0 16px;white-space:nowrap}
+button:hover:not(:disabled),button[aria-pressed=true] {color:#82efff;background:#0d2c49;box-shadow:inset 0 -2px #4cdbff}
+button:disabled {cursor:default;opacity:.48} input,select {background:#091e36;border:1px solid #254866;color-scheme:dark;padding:6px 9px}
+.ranges,.compare {position:relative;flex:none}.ranges {border-bottom:1px solid #204261}
+.custom,.options {position:absolute;top:44px;z-index:4;padding:16px;background:#07172c;box-shadow:0 12px 44px #000b;border:1px solid #31658c}
+.custom {right:0;gap:18px}.custom input {margin-left:10px}.options {width:435px;left:0;max-height:440px;overflow:auto}
+.options button {height:61px;text-align:left;width:100%;gap:12px;border-bottom:1px solid #183453}.options span,.key span,.warn {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.options small {font-size:14px}.options em {font-style:normal;color:#91badf}.options input {width:100%;margin-bottom:8px}
+.keyline {gap:20px;border-top:1px solid #193858}.key {gap:9px}.key button {padding:0 4px}.key i {width:18px;height:3px;background:currentColor;flex:none;box-shadow:0 0 8px currentColor}
+.checks {margin-left:auto;gap:20px;flex:none}.checks label {display:flex;align-items:center;gap:8px;cursor:pointer}.checks input {width:16px;height:16px;accent-color:#28cbe9}
+.add,.custom button,.waiting button,.export,.checks button {color:#6ee4ff}.add,.waiting button {border:1px solid #235777}.checks button {color:#ffb47a}
+.plot {position:relative;background:linear-gradient(180deg,#06172e,#050e1d);border-top:1px solid #183a57;display:grid;grid-template-rows:1fr 38px;min-width:0}.history-chart {min-height:0;min-width:0}
+.foot {padding:0 24px;color:#92b2d3;font-size:16px;gap:26px}.legend {gap:8px;flex:none}.legend i {height:11px;width:11px;background:#ed6779;margin-left:12px}.legend i:nth-child(2) {background:#9baecc}.legend i:last-child {background:#f4ab5a}.warn {color:#ffc889}
+.panels {display:grid;grid-template-columns:1.35fr 1fr;gap:48px;min-height:0;margin-top:7px}.panels section {min-height:0;display:flex;flex-direction:column}
+h3 {font:500 21px var(--cn);color:#ecfaff;height:46px;gap:14px;flex:none;border-bottom:1px solid #1b3d5a}h3:before {content:'';width:6px;height:16px;background:#4be4fc;box-shadow:0 0 10px #28d9ef99}
+h3 button {font-size:18px;padding:0 10px}h3 select {font-size:16px;padding:3px 6px}.export {margin-left:auto;font-size:16px}
+.line {display:grid;grid-template-columns: 1.2fr 1fr 1fr .8fr .9fr;align-items:center;height:32px;padding:0 15px;border-bottom:1px solid #10253d;font-variant-numeric:tabular-nums}
+.line b {color:#eafaff}.th {color:#88aacf;font-size:16px;background:#081c33}.event-list {min-height:0;overflow:auto}
+article {padding:12px 8px;border-bottom:1px solid #18314d}article div {gap:19px}article b {color:#ff808f}.FAULT b {color:#ffb976}.INFO b {color:#9fb7dc}article span {margin-left:auto}article p {font-size:16px;margin-top:7px;color:#a9c6e4;overflow-wrap:anywhere}
+.waiting {grid-row:3/-1;text-align:center;padding-top:165px}.waiting p {margin:24px;color:#bbd4ef}.empty {color:#8faccb;align-self:center;text-align:center;padding:70px 10px}
+</style>

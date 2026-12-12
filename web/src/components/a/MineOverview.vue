@@ -1,6 +1,12 @@
 <template>
   <section class="overview" role="dialog" :aria-label="`${mine.name}单矿概览`">
-    <header>
+    <header v-if="target" class="trail">
+      <button @click="$emit('close')">全国大屏</button> / <button @click="$emit('overview')">{{ mine.fullName }}</button>
+      <template v-if="pointsKind !== null"> / <button @click="$emit('back')">全矿测点</button></template> / <strong>测点历史</strong>
+      <button class="prev" @click="$emit('back')">‹ 返回</button>
+      <button ref="closeBtn" class="close" aria-label="关闭测点历史" @click="$emit('close')">×</button>
+    </header>
+    <header v-else>
       <button class="back" @click="$emit('close')"><svg viewBox="0 0 24 24"><path d="m11 5-7 7 7 7m-7-7h16" /></svg>全国大屏</button>
       <nav aria-label="切换矿井">
         <button v-for="m in data.mines" :key="m.code" :aria-pressed="m.code === mine.code" @click="$emit('change', m.code)">
@@ -10,9 +16,10 @@
       <button ref="closeBtn" class="close" aria-label="关闭单矿概览" @click="$emit('close')"><svg viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5" /></svg></button>
     </header>
 
-    <MinePoints v-if="pointsKind !== null" :key="mine.code" :mine="mine" :mock="mock" :data="data" :link="link" :initial-kind="pointsKind"
-      @back="$emit('points', null)" @lost="$emit('lost', $event)" />
-    <div v-else class="main">
+    <PointHistory v-if="target" :key="target.key" :target="target" :mine="mine" :data="data" :link="link" :mock="mock" @lost="$emit('lost',$event)" />
+    <MinePoints :paused="!!target" v-show="!target" v-if="pointsKind !== null" :key="mine.code" :mine="mine" :mock="mock" :data="data" :link="link" :initial-kind="pointsKind"
+      @history="$emit('history', $event)" @back="$emit('points', null)" @lost="$emit('lost', $event)" />
+    <div v-else-if="!target" class="main">
       <section class="identity">
         <div class="region"><svg viewBox="0 0 24 24"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>{{ REGIONS[mine.region]?.name }}<span />最后上传 {{ mine.lastTime ?? '—' }}</div>
         <h2 :class="{ long: mine.fullName.length > 10 }">{{ mine.fullName }}</h2>
@@ -58,7 +65,7 @@
       </section>
     </div>
 
-    <aside class="events">
+    <aside v-if="!target" class="events">
       <WingTitle :title="offline ? '离线前未恢复的气体报警' : '实时报警与故障'" />
       <div class="counts" :class="{ dim: link || mine.dq?.alFrozen }">
         <div v-for="c in counts" :key="c.label"><span class="metric">{{ c.label }}</span>
@@ -74,7 +81,7 @@
             <time>{{ a.start?.slice(5) }} {{ a.unreported ? '检出' : '开始' }}</time>
           </div>
           <div class="event-body">
-            <div><p>{{ a.address || '位置未提供' }}</p>
+            <div><button class="curve-link" @click="$emit('alarm',a)" title="查看测点曲线">{{ a.address || '位置未提供' }} <span>⌁</span></button>
               <div class="meta">{{ [limitText(a), repeatText(a), backText(a)].filter(Boolean).join(' · ') }}</div>
             </div>
             <div class="reading">
@@ -94,7 +101,7 @@
         <div v-for="a in recent" :key="a.id" class="record">
           <div class="history" :title="full(a)">
             <time>{{ a.end?.slice(5, 16) }}</time>
-            <div><b>{{ what(a) }}</b><span v-if="srcTag(a)"> · {{ srcTag(a).text }}</span><p>{{ a.address || '位置未提供' }}</p></div>
+            <div><b>{{ what(a) }}</b><span v-if="srcTag(a)"> · {{ srcTag(a).text }}</span><button class="curve-link" @click="$emit('alarm',a)" title="查看测点曲线">{{ a.address || '位置未提供' }} <span>⌁</span></button></div>
             <span>{{ notRecovered(a)?.text || endedDur(a) }}</span>
           </div>
           <details v-if="a.report"><summary>矿方原因与处置</summary><MineReport :alarm="a" /></details>
@@ -109,6 +116,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { dbSentence } from '../../composables/useDataHealth'
 import { liveOf, what, full, unitText, notRecovered, endedDur, isLost, srcTag, repeatText, limitText, backText } from '../../utils/alarmText'
+import PointHistory from './PointHistory.vue'
 import GasTrend from './GasTrend.vue'
 import MinePoints from './MinePoints.vue'
 import MineReport from './MineReport.vue'
@@ -117,11 +125,11 @@ import { REGIONS } from '../../config/mines'
 import SensorIcon from './SensorIcon.vue'
 
 const props = defineProps({
-  mock: Boolean, pointsKind: { type: String, default: null },
+  target: Object, mock: Boolean, pointsKind: { type: String, default: null },
   mine: { type: Object, required: true }, data: { type: Object, required: true },
   link: { type: Object, default: null }, db: { type: Object, default: null },
 })
-defineEmits(['change', 'close', 'points', 'lost'])
+defineEmits(['change', 'close', 'points', 'lost', 'history', 'alarm', 'back', 'overview'])
 const closeBtn = ref(null)
 onMounted(() => closeBtn.value.focus({ preventScroll: true }))
 const states = { normal: '运行正常', alarm: '报警中', fault: '设备故障', offline: '矿井离线', unknown: '数据不全' }
@@ -172,9 +180,9 @@ const gas = ref(props.mine.coAt?.value > 0 || props.mine.coAlarm24h > 0 ? 'co' :
 
 <style scoped>
 .overview {
-  position: absolute; inset: 78px 44px 34px; z-index: 4;
+  position: absolute; inset: 78px 48px 34px; z-index: 4;
   display: grid; grid-template: 58px minmax(0, 1fr) / minmax(0, 1fr) 547px; gap: 24px 50px;
-  color: #daebff; font-size: 18px; background: #030a18;
+  color: #daebff; font-size: 18px; background: rgba(6,15,28,.95); box-shadow: 0 0 24px #0268a41a; outline: 1px solid #173856; padding: 0 16px 8px;
 }
 header, nav, button, .region, .coverage, .counts, .event-head, .event-body, .empty { display: flex; align-items: center; }
 button { color: #acc4e1; cursor: pointer; font: inherit; border: 0; background: none; justify-content: center; gap: 11px; }
@@ -261,4 +269,8 @@ summary:hover { color: white; }
 .history b { color: #c4d9f0; font-weight: 500; font-size: 18px; }
 .history p { margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .history div { min-width: 0; }
+.trail { gap: 13px; color:#6188ad; }
+.trail button,.trail strong { padding: 7px 12px; font-size:19px; }.trail strong {color:#dcf4ff}.trail .prev {margin-left:auto;color:#75eafa}.trail .close {font-size:29px}
+.curve-link { text-align:left;justify-content:start; display:block; padding:0;color:#d9ebff;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis }
+.curve-link span,.curve-link:hover {color:#64e7ff}.event-body .curve-link { white-space:normal;font-size:19px;overflow-wrap:anywhere }
 </style>

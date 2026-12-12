@@ -72,3 +72,14 @@ export async function mockFireAt(mock) {
   mockMod = mockMod || (await import('../mock/screen'))
   return mockMod.MOCK_FIRE_AT
 }
+
+export async function fetchHistory(mock, mine, point, from, to, alarm, signal) {
+  if (mock) {
+    if (Date.now() >= LINKDOWN_AT) throw new Offline('演示：连接中断')
+    return (await import('../mock/history')).mockHistory(mine, point, from, to, alarm)
+  }
+  const params = new URLSearchParams({ mineCode: mine.code, sensorCode: point.code, from, to })
+  const result = await getData(`mine/history?${params}`, signal)
+  if (result.mineCode !== mine.code || result.point?.code !== point.code || result.from !== from || result.to !== to) throw new Error('历史查询结果不一致')
+  return result
+}

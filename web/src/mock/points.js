@@ -18,7 +18,7 @@ export function mockPoints(mine, data) {
     const address = `${Math.floor(n / areas.length) + 1}号${areas[n % areas.length]}${name}`
     const value = analog && online ? +(base * (key === 'o2' ? 1 : (0.6 + (i * 7 % 13) / 20))).toFixed(2) : null
     points.push({ code, name, station, type, address, kind: data.sensorKinds.some(k => k.key === key) ? key : null,
-      online, analog, unit, alarmMax, alarmMin: key === 'o2' ? 18.5 : null, alarmText: key === 'smoke' ? '有烟雾' : key === 'door' ? '开' : '停',
+      online, analog, unit, alarmMax, status: 0, switchValue: !analog && online ? 1 : null, alarmMin: key === 'o2' ? 18.5 : null, alarmText: key === 'smoke' ? '有烟雾' : key === 'door' ? '开' : '停',
       valueTime: online ? data.updateTime : null, value, text: !analog && online ? (key === 'smoke' ? '无烟雾' : key === 'door' ? '关' : '开') : null,
       unavailable: offline ? '矿井离线' : online ? null : '未收数据' })
   }

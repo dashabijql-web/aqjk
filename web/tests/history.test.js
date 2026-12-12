@@ -1,0 +1,71 @@
+import { afterEach, expect, test, vi } from 'vitest'
+import { appendLive, canAdd, csvCell, downsample, period, rangeError, stamp, tick } from '../src/utils/history'
+import { fetchHistory, AuthLost } from '../src/api'
+
+const end = '2026-12-01 00:00:00'
+const start = '2026-11-01 00:00:00'
+const point = { code: 'a', analog: true, unit: 'ppm' }
+const mine = { code: 'A' }
+afterEach(() => vi.unstubAllGlobals())
+
+test('业务时钟跨日、跨月、跨夏令时，最多 30 天', () => {
+  expect(period(720, end)).toEqual([start, end])
+  expect(tick('2026-11-01 08:00:00')).toBe(Date.UTC(2026, 10, 1))
+  expect(rangeError(start, end)).toBe('')
+  expect(rangeError(start, stamp(tick(end) + 1000))).toContain('30 天')
+  expect(rangeError(end, end)).toBeTruthy()
+  expect(rangeError('', end)).toBeTruthy()
+})
+test('从报警进来自动包含前后半小时，进行中右端取数据时刻', () => {
+  const alarm = { start: '2026-11-30 23:00:00', end: '2026-11-30 23:55:00' }
+  expect(period(0, end, alarm)).toEqual(['2026-11-30 22:30:00', '2026-12-01 00:25:00'])
+  expect(period(0, end, { start: alarm.start })[1]).toBe(end)
+})
+test('四点双单位，开关量单独画带', () => {
+  const b = { ...point, unit:'%', code:'b' }, c = { ...point, code:'c' }, d = { code:'d',analog:false }
+  expect(canAdd([point], point)).toBeTruthy()
+  expect(canAdd([point,b], { ...c,unit:'℃' })).toContain('两种')
+  expect(canAdd([point,b,c], d)).toBe('')
+  expect(canAdd([point,b,c,d], { code:'e' })).toContain('4')
+})
+test('补点后仍按峰谷抽稀，等长时段及 2000 点边界', () => {
+  const rows = Array.from({length:8640},(_,i) => ({time:stamp(tick(start)+i*300000),value:i===145?15:1,min:i===146?-1:0}))
+  expect(downsample(rows.slice(0,2000),start,end)).toBeNull()
+  const plot = downsample(rows,start,end)
+  expect(plot.length).toBeLessThanOrEqual(1600)
+  expect(plot).toEqual([...new Set(plot)].sort((a,b)=>a-b))
+  expect(plot).toEqual(expect.arrayContaining([145,146]))
+})
+test('实时开关量延长、跳变、断线及相同时间不重复追加', () => {
+  const p = { analog:false, switchValue:0, text:'停', status:0, valueTime:start }
+  const append = (v, changes={}) => appendLive(v,{...p,...changes},start,end)
+  let v = append({point:p,series:{rows:[]}})
+  v = append(v)
+  v = append(v,{valueTime:'2026-11-01 00:10:00'})
+  expect(v.series.rows).toHaveLength(1)
+  expect(v.series.rows[0].until).toBe('2026-11-01 00:10:00')
+  v = append(v,{valueTime:'2026-11-01 00:10:10', text:'开',switchValue:1})
+  v = append(v,{valueTime:'2026-11-01 01:10:10', text:'开',switchValue:1})
+  expect(v.series.rows.map(r=>r.segment)).toEqual([0,0,1])
+})
+test('导出中的测点文字不作为公式，数值负号保留', () => {
+  expect(csvCell('  =1+2')).toBe('"\'  =1+2"')
+  expect(csvCell('A"B')).toBe('"A""B"')
+  expect(csvCell(-1)).toBe('"-1"')
+})
+test('真接口不回退演示，拒绝不同测点响应，会话丢失交回登录页', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce({ok:true, status:200, json:async()=>({mineCode:'A',point:{code:'b'},from:start,to:end})})
+    .mockResolvedValueOnce({status:401,json:async()=>({code:'EXPIRED'})}).mockResolvedValueOnce({status:503}))
+  await expect(fetchHistory(false,mine,point,start,end)).rejects.toThrow('不一致')
+  await expect(fetchHistory(false,mine,point,start,end)).rejects.toBeInstanceOf(AuthLost)
+  await expect(fetchHistory(false,mine,point,start,end)).rejects.toThrow('503')
+})
+
+test('补点期间报警收到结束时间才写恢复，其他矿同名测点无效', async () => {
+  const { updateEvents } = await import('../src/utils/history')
+  const event = { type:'001', start, ongoing:true, end:null }
+  const view = { mineCode:'A', point, events:[event] }
+  const ended = { ...event, end, ongoing:false, sensorCode:'a', mineCode:'A' }
+  expect(updateEvents(view,[ended],start,end)[0]).toMatchObject({ end,ongoing:false })
+  expect(updateEvents(view,[{ ...ended,mineCode:'B' }],start,end)[0]).toMatchObject({ end:null,ongoing:false })
+})

@@ -15,7 +15,7 @@ public record MinePoints(String mineCode, String updateTime, Boolean offline, Pa
     public record Point(String code, String station, String type, String name, String kind, String address,
             boolean analog, String unit, Double alarmMin, Double alarmMax, Double cutoffMax, String alarmText,
             String valueTime, boolean online, String unavailable, boolean calibrationWindow, Double value, String text,
-            String level, String event) {}
+            String level, String event, Integer status, Double switchValue) {}
 
     static Point point(Sensor s, SensorRules rules, SensorKind kind, boolean offline, boolean online,
             boolean calibrationWindow, LiveAlarm live) {
@@ -32,7 +32,8 @@ public record MinePoints(String mineCode, String updateTime, Boolean offline, Pa
                 analog ? null : SensorTypes.alarmText(s.type()), s.valueTime() == null ? null : DbTime.fmt(s.valueTime()),
                 online, reason, calibrationWindow, analog && reason == null ? s.value() : null, text,
                 live == null ? null : live.event().level().name().toLowerCase(Locale.ROOT),
-                live == null ? null : Codes.typeName(live.event().type(), s.type()));
+                live == null ? null : Codes.typeName(live.event().type(), s.type()), s.status(),
+                !analog && reason == null ? OracleSource.parse(s.other()) : null);
     }
 
     private static String unavailable(Sensor s, boolean offline, boolean online, LiveAlarm live) {

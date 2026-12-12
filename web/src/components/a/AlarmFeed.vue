@@ -19,7 +19,7 @@
       <!-- 大读数（2026-12-12，以 A 为底一样一样加的第 1 样）：数字占右边两行高，卡片大小基本不变 -->
       <div v-if="big" class="bd">
         <div class="tx">
-          <div class="addr">{{ a.address }}</div>
+          <button class="addr curve-link" title="查看测点曲线" @mouseenter="$emit('pop-leave')" @click.stop="$emit('history',a)">{{ a.address }}</button>
           <div class="l3" v-if="note(a)">{{ note(a) }}</div>
         </div>
         <div v-if="valueText(a)" class="bv" :class="{ word: typeof a.value !== 'number', back: a.recoveredSince }">
@@ -30,7 +30,7 @@
       </div>
       <template v-else>
         <div class="l2">
-          <span class="addr">{{ a.address }}</span>
+          <button class="addr curve-link" title="查看测点曲线" @mouseenter="$emit('pop-leave')" @click.stop="$emit('history',a)">{{ a.address }}</button>
           <span class="val" v-if="valueText(a)"><span v-if="isLost(a)" class="lost">断线前峰值</span>{{ valueText(a) }}</span>
         </div>
         <div class="l3" v-if="note(a)">{{ note(a) }}</div>
@@ -46,7 +46,7 @@
         <span class="dur">已持续 <b class="num">{{ duration(liveSeconds(a)) }}</b></span>
       </div>
       <div class="r2">
-        <span class="addr">{{ a.address }}</span>
+        <button class="addr curve-link" title="查看测点曲线" @mouseenter="$emit('pop-leave')" @click.stop="$emit('history',a)">{{ a.address }}</button>
         <span v-if="repeatText(a)" class="nt">{{ repeatText(a) }}</span>
         <span v-if="a.recoveredSince" class="nt">读数已{{ a.low ? '高于下限' : '低于报警值' }}</span>
         <span v-if="isLost(a)" class="nt">断线前峰值</span>
@@ -72,7 +72,7 @@
     <!-- 最近恢复：一律冷灰，不再挂红橙标签。平台判的写来源；不是读数恢复才结束的写明（3.11） -->
     <div class="sub-t">最近恢复</div>
     <TransitionGroup name="row" tag="div" class="ended">
-      <div v-for="a in ended" :key="rootId(a)" class="row">
+      <div v-for="a in ended" :key="rootId(a)" class="row curve-link" role="button" tabindex="0" @click="$emit('history',a)" @keydown.enter="$emit('history',a)">
         <span class="t num">{{ hhmmss(a.end).slice(0, 5) }}</span>
         <span class="m">{{ a.mineName }}</span>
         <span class="a" :title="full(a)"><i v-if="srcTag(a)" class="src-tag off">{{ srcTag(a).text }}</i><i v-if="notRecovered(a)" class="src-tag off">{{ notRecovered(a).text }}</i>{{ what(a) }}<u v-if="repeatText(a)">{{ repeatText(a) }}</u><em>{{ a.address }}</em></span>
@@ -98,7 +98,7 @@ const props = defineProps({
   alOut: { type: Array, default: () => [] }, // 进行中的报警没取到 / 停住的片区（A5；useDataHealth.notIn('live')，实时、报警两张表都要有）
   restricted: Boolean, // 受限账号：不写库名、片区名
 })
-defineEmits(['select', 'pop-hover', 'pop-pin', 'pop-leave'])
+defineEmits(['history', 'select', 'pop-hover', 'pop-pin', 'pop-leave'])
 const MAX_LIVE = 2
 const now = useNow()
 
@@ -299,4 +299,6 @@ const outTitle = computed(() => (props.restricted || !props.alOut.length ? null 
 .row-enter-active { transition: all 0.6s ease; }
 .row-enter-from { opacity: 0; transform: translateY(-8px); }
 .row-leave-active { display: none; }
+.curve-link {background:none; border:0; padding:0; color:inherit; font:inherit; cursor:pointer; text-align:left; max-width:100%}
+.curve-link:hover { color:#82ebff;text-decoration:underline }
 </style>

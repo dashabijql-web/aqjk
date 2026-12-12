@@ -1,0 +1,93 @@
+// 业务时间由后端提供。用固定偏移做运算，避免大屏系统的时区 / 夏令时改变所查时段。
+export const tick = s => s ? Date.parse(s.replace(' ', 'T') + '+08:00') : NaN
+export const stamp = ms => new Date(ms + 28800000).toISOString().slice(0, 19).replace('T', ' ')
+export const HOUR = 3600000
+export const ranges = [[1, '1 小时'], [6, '6 小时'], [24, '24 小时'], [168, '7 天'], [720, '30 天']]
+export function period(hours, now, alarm) {
+  const end = tick(now)
+  if (hours) return [stamp(end - hours * HOUR), now]
+  const from = tick(alarm.firstStart || alarm.start) - HOUR / 2
+  const to = alarm.end ? tick(alarm.end) + HOUR / 2 : Math.max(end, tick(alarm.start) + 1000)
+  return [stamp(from), stamp(to)]
+}
+export function rangeError(from, to) {
+  const span = tick(to) - tick(from)
+  return !Number.isFinite(span) || span <= 0 ? '请检查起止时间' : span > 720 * HOUR ? '时段超过 30 天，请缩短后查询' : ''
+}
+export const unitKey = p => p.unit || `无单位 · ${p.type}`
+export function canAdd(points, point) {
+  if (points.some(p => p.code === point.code)) return '已添加'
+  if (points.length >= 4) return '最多 4 个测点'
+  const units = new Set([...points, point].filter(p => p.analog).map(unitKey))
+  return units.size > 2 ? '最多两种单位' : ''
+}
+export function downsample(rows, from, to) {
+  if (rows.length <= 2000) return null
+  const start = tick(from), span = tick(to) - start
+  const buckets = new Map()
+  rows.forEach((r, i) => {
+    if (r.missing || r.value == null) return
+    const key = Math.floor((tick(r.time) - start) * 800 / span)
+    const pair = buckets.get(key) || [i, i]
+    if ((r.min ?? r.value) < (rows[pair[0]].min ?? rows[pair[0]].value)) pair[0] = i
+    if (r.value >= rows[pair[1]].value) pair[1] = i
+    buckets.set(key, pair)
+  })
+  return [...buckets.values()].flatMap(([a, b]) => a === b ? [a] : [Math.min(a, b), Math.max(a, b)])
+}
+export const statusText = r => r.conflict ? '同刻数值冲突' : r.missing ? '读数不可用' : r.calibration ? '标校' : r.status == null ? '—' : r.status === 0 ? '正常' : `状态位 ${r.status}`
+export function csvCell(v) {
+  let s = String(v ?? '')
+  if (typeof v === 'string' && /^\s*[=+@-]/.test(s)) s = "'" + s
+  return `"${s.replaceAll('"', '""')}"`
+}
+export function downloadCsv(view) {
+  const { point: p, mineCode, series } = view
+  const records = [['矿井编码', '测点编码', '位置', '单位', '来源', '时间（北京时间）', '保持至', '读数 / 最大值', '平均值', '最小值', '开关状态', '读数状态'],
+    ...series.rows.map(r => [mineCode, p.code, p.address, p.unit, { RAW: '原始', SWITCH: '开关跳变', STATS: '5 分钟统计' }[series.mode], r.time, r.until, r.value, r.avg, r.min, r.text, statusText(r)])]
+  const text = records.map(row => row.map(csvCell).join(',')).join('\r\n')
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob(['\uFEFF', text], { type: 'text/csv;charset=utf-8' }))
+  a.download = `${p.name}-${p.code}-${view.from.slice(0, 10)}.csv`
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
+
+// 只用内存补点。报警状态与开关数值含义不同，不由开关显示文字反推 0 / 1。
+export function appendLive(view, point, from, to) {
+  const rows = view.series.rows.filter(r => (r.until || r.time) >= from)
+  const last = rows.at(-1)
+  const time = point?.valueTime
+  if (time && time >= from && time <= to && (!last || (last.until || last.time) < time)) {
+    const gap = last && tick(time) - tick(last.until || last.time) > 900000
+    const segment = (last?.segment || 0) + (gap || last?.missing ? 1 : 0)
+    const value = point.analog ? point.value : point.switchValue
+    const missing = !!point.unavailable || value == null
+    if (!point.analog && last && !gap && !last.missing && !missing && last.value === value && last.status === point.status) {
+      rows[rows.length - 1] = { ...last, until: time }
+    } else {
+      rows.push({ time, until: point.analog ? null : time, text: point.text, status: point.status,
+        value, missing, calibration: point.calibrationWindow, segment })
+    }
+  }
+  const plot = view.point.analog ? downsample(rows, from, to) : null
+  return { ...view, from, to, series: { ...view.series, rows, plot } }
+}
+
+// 只更新能由首页快照确认的记录。掉出最近列表时仍无结束时间的，不能按已恢复处理。
+export function updateEvents(view, alarms, from, to) {
+  const matching = alarms.filter(a => a.sensorCode && a.sensorCode === view.point.code && a.mineCode === view.mineCode)
+  const events = view.events.filter(e => (e.end || (e.ongoing ? to : e.start)) >= from).map(e => {
+    if (!e.ongoing || e.end) return e
+    const row = matching.find(a => a.start === e.start && a.type === e.type)
+    if (row?.end) return { ...e, ongoing: false, end: row.end, peak: row.value ?? e.peak, report: row.report || e.report }
+    const active = matching.some(a => a.ongoing && ((a.type === e.type && a.start === e.start) || a.companions?.includes(e.type)))
+    return active ? e : { ...e, ongoing: false }
+  })
+  for (const a of matching) {
+    if (a.start >= to || (a.end || to) < from || events.some(e => e.start === a.start && e.type === a.type)) continue
+    events.push({ type: a.type, name: a.typeName, level: a.level.toUpperCase(), start: a.start, end: a.end, ongoing: a.ongoing,
+      peak: a.ongoing ? null : a.value, source: a.source, report: a.report, estimated: a.durationEstimated, low: a.low })
+  }
+  return events.sort((a,b) => b.start.localeCompare(a.start))
+}

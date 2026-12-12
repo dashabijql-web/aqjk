@@ -49,7 +49,7 @@
                 @mouseenter="liveCount > (clear ? 4 : 2) && popHover('feed', null, 150)" @mouseleave="popLeave" @click="liveCount && popPin('feed')">{{ liveSub }}<span v-if="liveNote" class="dqn">{{ liveNote }}</span></button>
             </template>
           </WingTitle>
-          <AlarmFeed :big="clear" :alarms="data.alarms" :mines="data.mines" :fresh="fx && fx.id" :al-out="H.notIn('live')" :restricted="restricted()" @select="select"
+          <AlarmFeed @history="alarmHistory" :big="clear" :alarms="data.alarms" :mines="data.mines" :fresh="fx && fx.id" :al-out="H.notIn('live')" :restricted="restricted()" @select="select"
             @pop-hover="(ms) => popHover('feed', null, ms)" @pop-pin="popPin('feed')" @pop-leave="popLeave" />
         </section>
         <section style="--i: 1" @mouseenter="hoverRoster = true" @mouseleave="hoverRoster = false">
@@ -75,12 +75,12 @@
       </Transition>
     </div>
 
-    <MineOverview v-if="detailMine" :mine="detailMine" :data="data" :link="link" :db="H.byDb.value[detailMine.db]"
+    <MineOverview v-if="detailMine" :target="historyTarget" @alarm="alarmHistory" @history="pointHistory" @back="historyTarget = null" @overview="historyTarget = null; pointsKind = null" :mine="detailMine" :data="data" :link="link" :db="H.byDb.value[detailMine.db]"
       :mock="mock" :points-kind="pointsKind" @points="pointsKind = $event" @lost="$emit('lost', $event)"
       @change="changeMine" @close="closeMine" />
 
     <!-- 报警时刻（④）：四边红晕 + 横幅（只给甲烷、CO 超限） -->
-    <AlarmMoment :in-detail="!!detailMine" :fx="fx" :moment="am.moment.value" :alarm="am.alarm.value" :others="am.others.value"
+    <AlarmMoment @history="alarmHistory" :in-detail="!!detailMine" :fx="fx" :moment="am.moment.value" :alarm="am.alarm.value" :others="am.others.value"
       :notice="sn.notice.value" @notice-close="sn.close" @notice-pick="(code) => { sn.close(); closeMine(); select(code) }"
       :muteable="sound && audioReady && !!am.alarm.value && snd.isRinging(am.alarm.value.id)"
       @close="am.close" @locate="locate" @switch="am.switchTo" @hover="am.hover" @snooze="snd.snooze" />
@@ -226,7 +226,8 @@ const onAct = () => (lastAct = Date.now())
 const onKey = (e) => {
   onAct()
   if (e.key !== 'Escape') return
-  if (detailMine.value && pointsKind.value != null) pointsKind.value = null
+  if (historyTarget.value) historyTarget.value = null
+  else if (detailMine.value && pointsKind.value != null) pointsKind.value = null
   else if (detailMine.value) closeMine()
   else if (pop.value) popClose()
 }
@@ -269,7 +270,18 @@ const lockUntil = ref(0) // 报警时刻：巡视停在报警的矿上
 // 单矿概览只保存编码，每次刷新都从当前账号的快照重新取矿，不能把过期数据留在浮层。
 const detailCode = ref(null)
 const detailMine = computed(() => detailCode.value && data.value?.mines.find(m => m.code === detailCode.value))
-watch(detailMine, m => { if (!m) detailCode.value = null })
+const historyTarget = ref(null)
+watch(detailMine, m => { if (!m) { detailCode.value = null; historyTarget.value = null } })
+function pointHistory(p) {
+  historyTarget.value = { code: p.code, address: p.address, key: p.code }
+}
+function alarmHistory(a) {
+  if (!data.value?.mines.some(m => m.code === a.mineCode)) return
+  if (detailCode.value !== a.mineCode) openMine(a.mineCode)
+  popClose()
+  am.close()
+  historyTarget.value = { code:a.sensorCode, address:a.address, alarm:a, key:`${a.mineCode}-${a.id}` }
+}
 const pointsKind = ref(null) // null 概览，空串全部，其他为分组
 function openPoints(code) {
   openMine(code)
@@ -281,6 +293,7 @@ function changeMine(code) {
   detailCode.value = code
 }
 function openMine(code) {
+  historyTarget.value = null
   pointsKind.value = null
   if (!data.value?.mines.some(m => m.code === code)) return
   popClose()
@@ -291,6 +304,7 @@ function openMine(code) {
 function closeMine() {
   if (!detailMine.value) return
   const code = detailCode.value
+  historyTarget.value = null
   pointsKind.value = null
   detailCode.value = null
   select(code)

@@ -25,8 +25,8 @@
           <span>共 {{ rows.length }} 个测点</span>
         </div>
         <div class="table" :class="{ frozen }">
-          <div class="tr th"><span>位置 / 测点编码</span><span>类型</span><span>{{ frozen ? '上次读数' : '实时值' }}</span><span>状态</span><span>报警值</span><span>采集时间</span></div>
-          <div v-for="p in visible" :key="p.code" class="tr point" :class="p.level">
+          <div class="tr th"><span>位置 / 测点编码 · 点击查曲线</span><span>类型</span><span>{{ frozen ? '上次读数' : '实时值' }}</span><span>状态</span><span>报警值</span><span>采集时间</span></div>
+          <div v-for="p in visible" :key="p.code" class="tr point" role="button" tabindex="0" @click="$emit('history',p)" @keydown.enter="$emit('history',p)" :class="p.level">
             <div :title="`${p.address || '位置未提供'} · ${p.code} · 分站 ${p.station || '未提供'}`">
               <span>{{ p.address || '位置未提供' }}</span><small>{{ p.code }}</small>
             </div>
@@ -65,15 +65,15 @@ import StationStrip from './StationStrip.vue'
 
 const props = defineProps({
   mine: { type: Object, required: true }, data: { type: Object, required: true },
-  mock: Boolean, link: Object, initialKind: { type: String, default: '' },
+  mock: Boolean, paused: Boolean, link: Object, initialKind: { type: String, default: '' },
 })
-const emit = defineEmits(['back', 'lost'])
+const emit = defineEmits(['back', 'lost', 'history'])
 const snapshot = shallowRef(null)
 const failure = ref(false)
 // 组件按矿编码挂载；只在首页成功更新时补一次同矿明细，离开即撤销。
 let request
 async function load() {
-  if (request) return
+  if (request || props.paused) return
   const controller = new AbortController()
   request = controller
   const timer = setTimeout(() => controller.abort(), 8500)
@@ -93,7 +93,7 @@ async function load() {
   }
 }
 onMounted(load)
-watch(() => props.data, load)
+watch(() => [props.data, props.paused], load)
 onBeforeUnmount(() => { request?.abort(); request = null })
 const unhealthy = part => !props.mock && partState(part, parseTime(props.data.serverTime), Infinity) !== 'ok'
 const frozen = computed(() => props.link || props.mine.dq?.rtFrozen || unhealthy(snapshot.value?.realtime))
@@ -160,8 +160,8 @@ input::placeholder { color: #86a5c4; }
 .th { position: sticky; top: 0; z-index: 1; height: 39px; color: #91b2d1; background: #0b1c33; font-size: 16px; }
 .table { flex: 1; min-height: 0; }
 .frozen { opacity: .68; }
-.point { height: 58px; border-bottom: 1px solid #142841; }
-.point:hover { background: #10243c; }
+.point { cursor:pointer; height: 58px; border-bottom: 1px solid #142841; }
+.point:focus-visible,.point:hover { background: #10243c; }
 .tr > div { min-width: 0; }
 .tr small { display: block; color: #839fbd; font: 14px/1.5 var(--num); letter-spacing: .4px; }
 .tr time { font: 18px var(--num); color: #adc6df; }
