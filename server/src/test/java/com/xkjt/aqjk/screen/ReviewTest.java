@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -30,6 +31,25 @@ class ReviewTest {
         assertThat(ReviewJob.fresh(DbSnapshot.Part.NEVER, now)).isFalse();
         assertThat(ReviewJob.fresh(DbSnapshot.Part.NEVER.ok(now.minusSeconds(61)), now)).isFalse();
         assertThat(ReviewJob.fresh(DbSnapshot.Part.NEVER.ok(now), now)).isTrue();
+    }
+    private static List<Finding> observe(LocalDateTime seen, LocalDateTime pointTime) {
+        var sensor=Fx.sensor(MINE,"0004","T1","回风测试",1d,null,0,pointTime,24d);
+        Map<String,LocalDateTime> last=seen==null ? Map.of() : Map.of(MINE,seen);
+        var ok=DbSnapshot.Part.NEVER.ok(Instant.now());
+        var snapshot=new SnapshotBuilder(Fx.rules(),CollectProperties.defaults()).build(new SnapshotBuilder.Input(
+                "sg","陕甘库",1,Instant.now(),NOW,Fx.SG_MINES,List.of(sensor,FAN),last,last,List.of(),null,ok,ok,ok,ok));
+        return ReviewRules.scan(snapshot.mines().get(MINE),NOW,Fx.rules(),5,5);
+    }
+    @Test void 停传严格超过时限才提示_恢复后只核未恢复的点() {
+        assertThat(observe(null,null)).isEmpty();
+        assertThat(observe(NOW,null)).isEmpty();
+        assertThat(observe(NOW.minusMinutes(10),NOW.minusMinutes(30))).isEmpty();
+        assertThat(observe(NOW.minusMinutes(10).minusSeconds(1),NOW.minusHours(1))).singleElement()
+                .matches(f -> f.rule().equals("MINE_GAP") && f.sensor().isEmpty() && f.magnitude()==10);
+        assertThat(observe(NOW,NOW.minusMinutes(30).minusSeconds(1))).singleElement()
+                .matches(f -> f.rule().equals("POINT_GAP") && f.sensor().equals(GAS.code()) && f.magnitude()==30);
+        assertThat(observe(NOW,NOW)).isEmpty();
+        assertThat(observe(NOW,NOW.plusSeconds(34))).isEmpty();
     }
     @Test void 同点同刻只计一次_模拟量与开关分开_时窗左开右闭() {
         List<AlarmEvent> list = new ArrayList<>();
