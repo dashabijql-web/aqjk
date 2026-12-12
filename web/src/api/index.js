@@ -111,3 +111,10 @@ export async function fetchReviews(mock, mine, data, signal) {
   if (rows.some(r=>r.mineCode!==mine.code)) throw new Error('复核矿井不一致')
   return rows
 }
+
+export async function fetchBrief(mock, data, date, signal) {
+  const { validateBrief } = await import('../utils/brief')
+  const view = mock ? (await import('../mock/brief')).mockBrief(data, date)
+    : await getData('briefs' + (date ? '?' + new URLSearchParams({ date }) : ''), signal)
+  return validateBrief(view, data.mines, date)
+}

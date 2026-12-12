@@ -2,14 +2,14 @@
   <!-- 入场动画（⑥）：intro = 入场中（各块的 CSS 动画在下面"入场编排"一节），wait = 还在等地图和数据（动画停在第一帧，都看不见） -->
   <div ref="rootEl" class="layout-a" :class="{ drilling, clear, zoomable, 'is-3d': V3D, intro: intro.phase !== 'done', wait: intro.phase === 'wait', 'keep-top': fromLogin }" :style="introVars">
     <!-- 底层：全屏地图（默认 2D；?v=3d 是 B 版 3D 地图，外围共用） -->
-    <component :is="V3D ? MapStage3D : MapStage" class="map" v-bind="V3D ? { suspended: drilling } : {}" :mines="data ? data.mines : []" :alarms="data ? data.alarms : []" :focus="focus" :paused="hovering"
+    <component :is="V3D ? MapStage3D : MapStage" class="map" v-bind="V3D ? { suspended: drilling || brief.open.value } : {}" :mines="data ? data.mines : []" :alarms="data ? data.alarms : []" :focus="focus" :paused="hovering"
       :fx="fx" :cam="cam" :go="intro.phase !== 'wait'" :suppress-tip="!!pop && pop.pinned" @select="select" @detail="openMine" @hover="(on) => (hoverMap = on)" @ready="mapReady = true" @open-alarms="openFromMap" />
     <!-- 暗幕：两侧和顶部压暗，保证文字清楚；地图在下面自然隐去 -->
     <div class="curtain l" /><div class="curtain r" /><div class="curtain t" /><div class="curtain b" />
     <!-- 地图矿点悬停提示挂在这里（MapTip 用 Teleport 送过来）：压在暗幕上面、两翼下面 -->
     <div id="map-tip-layer" class="tip-layer" />
 
-    <TopBar :unread="unread" @center="openCenter()" @click="topClick" :zoom="clear ? zoomSwitch.on.value : null" @toggle-zoom="zoomSwitch.toggle" :mock="mock" :sound="sound" :fx="fx" :update-time="data?.updateTime" :refresh-seconds="refreshSeconds"
+    <TopBar :brief-new="brief.unread.value" @brief="openBrief" :unread="unread" @center="openCenter()" @click="topClick" :zoom="clear ? zoomSwitch.on.value : null" @toggle-zoom="zoomSwitch.toggle" :mock="mock" :sound="sound" :fx="fx" :update-time="data?.updateTime" :refresh-seconds="refreshSeconds"
       :health="H.top.value" :dbs="H.dbs.value" :restricted="restricted()" :link="link"
       :ringing="snd.ringing.value.length" :snooze-left="snd.snoozeLeft.value" :audio-ready="audioReady && !speechBlocked" :voice-ready="voiceReady" :user="user" @toggle-sound="$emit('toggle-sound')" @snooze="snd.snooze" @logout="$emit('logout')" />
 
@@ -81,6 +81,7 @@
       @change="changeMine" @close="closeMine" />
 
     <!-- 报警时刻（④）：四边红晕 + 横幅（只给甲烷、CO 超限） -->
+    <DailyBrief v-if="brief.open.value" :mock="mock" @jump="jumpBrief" />
     <AlarmMoment @history="alarmHistory" :in-detail="drilling" :fx="fx" :moment="am.moment.value" :alarm="am.alarm.value" :others="am.others.value"
       :notice="sn.notice.value" @notice-close="sn.close" @notice-pick="(code) => { sn.close(); closeMine(); select(code) }"
       :muteable="sound && audioReady && !!am.alarm.value && snd.isRinging(am.alarm.value.id)"
@@ -90,6 +91,8 @@
 
 <script setup>
 import { ref, computed, watch, provide, onBeforeUnmount, defineAsyncComponent } from 'vue'
+import DailyBrief from '../components/a/DailyBrief.vue'
+import { useBrief } from '../composables/useBrief'
 import DrillFrame from '../components/a/DrillFrame.vue'
 import '../styles/clear.css'
 import '../styles/zoom.css'
@@ -128,7 +131,7 @@ const props = defineProps({
   fromLogin: Boolean, // 从登录页切过来（不刷新页面）：登录页的顶栏和这里同一个位置、同一个样子，顶光、光轴、标题不再重放入场
   user: { type: Object, default: null }, // 登录的账号（顶栏左边显示、点开能退出）
 })
-defineEmits(['toggle-sound', 'logout', 'lost'])
+const emit = defineEmits(['toggle-sound', 'logout', 'lost'])
 
 // 首页默认的样子（2026-12-12 用户定）：A 的排布和大地图，不要毛玻璃、底栏和巡视卡不铺底板，读数放大、多列几条报警、底栏图标、
 // 地图的线到字底下淡掉、报警红光加强（styles/clear.css）。12-12 以前的老样子网址加 ?layout=a 还能打开
@@ -141,6 +144,22 @@ const zoomable = computed(() => clear && zoomSwitch.on.value)
 const restricted = () => !!props.user && props.user.scope !== 'ALL' // 受限账号：不直接写库名（第十二轮 #3）
 const H = useDataHealth(computed(() => props.snapshot), restricted)
 const data = H.view
+const brief = useBrief(data, props, emit)
+provide('brief', { ...brief, show: openBrief, jump: jumpBrief })
+function openBrief() {
+  popClose()
+  zoom.close()
+  brief.show()
+}
+function jumpBrief(point, date) {
+  if (!data.value?.mines.some(m => m.code === point.mineCode)) return
+  brief.close()
+  openMine(point.mineCode)
+  if (point.sensorCode) {
+    historyTarget.value = { key:point.sensorCode + date, code:point.sensorCode, address:'简报测点',
+      review:{ start: date + ' 00:30:00', observed: date + ' 23:30:00' } }
+  }
+}
 
 const liveSub = computed(() => {
   const k = data.value?.kpi
@@ -227,7 +246,8 @@ const onAct = () => (lastAct = Date.now())
 const onKey = (e) => {
   onAct()
   if (e.key !== 'Escape') return
-  if (historyTarget.value) historyTarget.value = null
+  if (brief.open.value) brief.close()
+  else if (historyTarget.value) historyTarget.value = null
   else if (detailMine.value && pointsKind.value != null) pointsKind.value = null
   else if (drilling.value) closeMine()
   else if (pop.value) popClose()
@@ -289,6 +309,7 @@ function pointHistory(p) {
   historyTarget.value = { code: p.code, address: p.address, key: p.code, review: p.review }
 }
 function alarmHistory(a) {
+  if (brief.open.value) brief.close()
   if (!data.value?.mines.some(m => m.code === a.mineCode)) return
   if (center.value) detailCode.value = a.mineCode
   else if (detailCode.value !== a.mineCode) openMine(a.mineCode)
@@ -329,7 +350,7 @@ function closeMine() {
 function topClick(e) {
   if (!e.target.closest('.side')) closeMine()
 }
-const hovering = computed(() => drilling.value || hoverMap.value || hoverCard.value || hoverRoster.value || !!pop.value)
+const hovering = computed(() => brief.open.value || drilling.value || hoverMap.value || hoverCard.value || hoverRoster.value || !!pop.value)
 const paused = computed(() => hovering.value || userPaused.value)
 const focusIndex = computed(() => Math.max(0, data.value?.mines.findIndex((m) => m.code === focus.value) ?? 0))
 const focusMine = computed(() => data.value?.mines.find((m) => m.code === focus.value) || null)

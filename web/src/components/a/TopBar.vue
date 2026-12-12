@@ -53,11 +53,12 @@
       <b class="time num">{{ timeText }}</b>
       <!-- 声音（2026-12-09）：有超限在响时给"静音 10 分钟"；都静音着时写还剩几分钟；总开关关着又有超限，开关变红；浏览器还不让出声时提示点一下 -->
       <template v-if="!bare">
-      <span v-if="sound && !audioReady" class="hint">点一下页面才能出声</span>
+      <span v-if="sound && !audioReady" class="hint">点击页面启用声音</span>
       <!-- 还没解锁时本来就没出声，不放"静音"（第七轮评审） -->
       <button v-if="sound && audioReady && ringing" class="mute" title="当前在响的气体报警静音 10 分钟，期间新来的照常响" @click="$emit('snooze')">静音 10 分钟</button>
-      <span v-else-if="sound && snoozeLeft" class="muted">静音中 · {{ Math.ceil(snoozeLeft / 60000) }} 分后恢复</span>
+      <span v-else-if="sound && snoozeLeft" class="muted">静音剩 {{ Math.ceil(snoozeLeft / 60000) }} 分钟</span>
       <button v-if="zoom != null" class="btn" :class="{ on: zoom }" :title="zoom ? '鼠标指到哪一块，哪一块就放大。点一下关掉' : '点一下打开：鼠标指到哪一块，哪一块就放大'" @click="$emit('toggle-zoom')">放大 {{ zoom ? '开' : '关' }}</button>
+      <button class="brief-link" @click.stop="$emit('brief')">每日简报<i v-if="briefNew" aria-label="新简报" /></button>
       <button class="btn" :class="{ on: sound, warn: !sound && (ringing || snoozeLeft) }" :title="!sound && (ringing || snoozeLeft) ? '有甲烷 / CO 报警没结束，声音关着' : sound && !voiceReady ? '这台电脑没有中文语音，报警时只响提示音、不念' : sound ? '语音：' + voiceName() : ''" @click="$emit('toggle-sound')">{{ sound ? '声音 开' : '声音 关' }}</button>
       </template>
     </div>
@@ -70,7 +71,7 @@ import { useNow } from '../../composables/useNow'
 import { voiceName } from '../../utils/sound'
 
 const props = defineProps({
-  unread: Boolean, mock: Boolean, sound: Boolean, bare: Boolean, updateTime: String, refreshSeconds: Number, fx: { type: Object, default: null },
+  briefNew: Boolean, unread: Boolean, mock: Boolean, sound: Boolean, bare: Boolean, updateTime: String, refreshSeconds: Number, fx: { type: Object, default: null },
   ringing: { type: Number, default: 0 }, // 在响的超限条数
   snoozeLeft: { type: Number, default: 0 }, // 都静音着时还剩多久（毫秒）
   audioReady: { type: Boolean, default: true },
@@ -82,7 +83,7 @@ const props = defineProps({
   link: { type: Object, default: null }, // 和后端连不上
   zoom: { type: Boolean, default: null }, // 指到哪块哪块放大的开关；null = 这个版式没有，不显示
 })
-defineEmits(['center', 'toggle-zoom', 'toggle-sound', 'snooze', 'logout'])
+defineEmits(['brief', 'center', 'toggle-zoom', 'toggle-sound', 'snooze', 'logout'])
 
 // 账号菜单：点外面、按 Esc 收起
 const menu = ref(false)
@@ -116,6 +117,10 @@ const timeText = computed(() => {
 </script>
 
 <style scoped>
+.brief-link {position:relative;white-space:nowrap;font:inherit;font-size:16px;color:#b3e8fa;cursor:pointer;background:transparent;border:none;border-left:1px solid #28516d;padding:0 2px 0 15px}
+.brief-link:hover{color:white}.brief-link i{position:absolute;top:-4px;right:-6px;width:7px;height:7px;border-radius:50%;background:#9cf9ff;box-shadow:0 0 9px #42ddef}
+.side.right {gap:10px}
+.side.right .btn {margin-left:3px}
 .center-link {position:relative; background:none; color:#9feaff; font-size:17px; border:none; border-right:1px solid #254a67; padding:0 17px 0 0; cursor:pointer; white-space:nowrap;}
 .center-link:hover {color:white}
 .center-link i {position:absolute;right:7px;top:-3px;width:8px;height:8px;border-radius:50%;background:#ff334e;box-shadow:0 0 10px #ff1739}

@@ -1,5 +1,14 @@
 <template>
   <div class="alarm-center">
+    <section class="brief-strip" v-if="briefReport">
+      <div><button class="summary" :aria-expanded="expanded" @click="toggleBrief"><i>{{ expanded ? '⌄' : '›' }}</i> 每日简报 · {{ briefReport.date.slice(5) }}</button>
+        <span>{{ briefReport.overview }}</span><small v-if="briefReport.missing">缺 {{ briefReport.missing }} 矿数据</small>
+        <small v-if="briefReport.ai">AI 生成，仅供参考</small><span class="spacer"/>
+        <button @click="brief.copy(briefReport)">{{ brief.copied.value || '复制全文' }}</button><button @click="brief.show">查看简报 ›</button>
+      </div>
+      <div v-if="expanded" class="excerpt"><button v-for="p in briefReport.points" :key="p.text" @click="brief.jump(p, briefReport.date)">{{ p.text }}</button></div>
+    </section>
+    <div v-else />
     <div class="headline">
       <nav><button :aria-pressed="!analysis" @click="analysis=false">报警明细</button><button :aria-pressed="analysis" @click="analysis=true">统计分析</button></nav>
       <div class="totals" v-if="view"><span>报警数 <b>{{ counts.alarm }}</b> 次</span><span>进行中 <b :class="{ red:counts.live }">{{ counts.live }}</b> 条</span><span>设备故障 <b>{{ counts.fault }}</b> 次</span><span title="当前级别已恢复记录的平均时长，按首次开始至最后结束计算"><small>平均时长</small> <strong>{{ duration(counts.average) }}</strong></span></div>
@@ -48,7 +57,7 @@
   </div>
 </template>
 <script setup>
-import { ref, computed, reactive, shallowRef, onBeforeUnmount, watch } from 'vue'
+import { inject, ref, computed, reactive, shallowRef, onBeforeUnmount, watch } from 'vue'
 import { REGIONS } from '../../config/mines'
 import { fetchAlarms, AuthLost } from '../../api'
 import { HOUR, tick, stamp } from '../../utils/history'
@@ -56,6 +65,16 @@ import { states, levels, prepare, selectRows, summary, analyze, duration, second
 import AlarmAnalysis from './AlarmAnalysis.vue'
 const props = defineProps({ data:Object, mock:Boolean, link:Object, mode:String, paused:Boolean })
 const emit = defineEmits(['lost','history'])
+const brief = inject('brief')
+const expanded = ref(false)
+const briefReport = computed(() => {
+  const view = brief.latest.value
+  return view?.report?.date === view?.due ? view?.report : null
+})
+function toggleBrief() {
+  expanded.value = !expanded.value
+  if (expanded.value) brief.mark()
+}
 const periods = [[24,'近 24 小时'],[168,'7 天'],[720,'30 天'],[0,'今日'],[-1,'自定义']]
 const choices = { ALARM:'报警', FAULT:'故障', INFO:'标校', ALL:'全部级别' }
 const defaults = () => ({ area:'',type:'',sensor:'',state:'',q:'' })
@@ -129,7 +148,9 @@ async function download(){
 }
 </script>
 <style scoped>
-.alarm-center {grid-column:1/-1;display:grid;grid-template-rows:72px 62px 68px minmax(0,1fr) 60px;min-height:0;padding:0 16px;color:#deefff}
+.alarm-center {grid-column:1/-1;display:grid;grid-template-rows:auto 72px 62px 68px minmax(0,1fr) 60px;min-height:0;padding:0 16px;color:#deefff}
+.brief-strip{margin-bottom:12px;padding:0 12px;background:linear-gradient(100deg,#103750,#0a2137 70%);border-left:2px solid #5ed8ea;color:#cce5f6;font-size:17px}
+.brief-strip div{display:flex;gap:20px;align-items:center;min-height:42px}.brief-strip button{font:inherit;color:#91def3;border:none;padding:4px 0;background:none}.brief-strip small{color:#b1cbe1}.brief-strip .summary{color:#9debff}.brief-strip i{font-style:normal;font-size:22px}.brief-strip .excerpt{align-items:stretch;padding:5px 0 12px}.excerpt button{text-align:left;line-height:1.55;color:#c9dfef;border-left:1px solid #346079;padding:0 12px;flex:1;font-size:16px}
 .headline,.totals,nav,.filters,.switches,footer {display:flex;align-items:center;gap:16px}
 .headline {justify-content:space-between;border-bottom:1px solid #25435d;padding-bottom:16px}
 button,select,input {background:#0a1d32;border:1px solid #234766;color:#bed6ef;cursor:pointer;font:inherit;padding:7px 14px;border-radius:3px;color-scheme:dark}
