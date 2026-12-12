@@ -216,6 +216,7 @@ class AuthFlowTests extends AuthTestBase {
         long t = System.currentTimeMillis() - 29 * 60_000L;
         s.setAttribute(AuthJson.LAST_ACTIVE, t);
         mvc.perform(get("/api/auth/state").session(s)).andExpect(status().isOk());
+        mvc.perform(get("/api/reviews").param("mineCode", XINAN).session(s)).andExpect(status().isOk());
         assertThat(s.getAttribute(AuthJson.LAST_ACTIVE)).as("轮询不续").isEqualTo(t);
         mvc.perform(withCsrf(post("/api/auth/touch"), xsrf(r)).session(s)).andExpect(status().isNoContent());
         assertThat((Long) s.getAttribute(AuthJson.LAST_ACTIVE)).as("动了鼠标键盘才续").isGreaterThan(t);
