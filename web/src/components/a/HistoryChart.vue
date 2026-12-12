@@ -6,7 +6,7 @@ import { tick, stamp, unitKey } from '../../utils/history'
 import { unitText } from '../../utils/alarmText'
 import { duration } from '../../utils/format'
 
-const props = defineProps({ views: Array, colors: Array, hideCal: Boolean, full: Boolean, recover: Boolean, zoomed: Boolean })
+const props = defineProps({ views: Array, colors: Array, hideCal: Boolean, full: Boolean, recover: Boolean, zoomed: Boolean, trial: Object })
 const el = ref(null)
 const eventColor = { ALARM: '#ff455e26', FAULT: '#ffad4626', INFO: '#95b5db26', WARN: '#ffdc7121' }
 function option() {
@@ -91,6 +91,13 @@ function option() {
       if (!sw && (!props.zoomed || props.full)) line.markLine = { symbol: 'none', silent: true, data: guides.map(([yAxis, label, c]) => ({
         yAxis, lineStyle: { color: c, type: label === '断电' ? 'solid' : 'dashed', width: 1.6 },
         label: { formatter: `${label} ${yAxis}`, color: c, position: 'insideEndTop', fontSize: 14 } })) }
+      const trial = props.trial
+      if (trial && trial.sensorCode === point.code && tick(trial.time) >= lo && tick(trial.time) < hi) {
+        line.markLine ??= { symbol:'none', silent:true, data:[] }
+        const label = { A:'原始突升', B:'统计峰值时刻', C:'持续变化起点' }[trial.kind]
+        line.markLine.data.push({ xAxis:tick(trial.time), lineStyle:{color:'#96c7ff',type:'dashed',width:1.5},
+          label:{formatter:`${label}  ${trial.time.slice(11)}`,position:'end',fontSize:15,color:'#b4d9ff'} })
+      }
     }
     series.push(line)
     if (src.mode === 'STATS') {
@@ -121,5 +128,5 @@ function option() {
       } } }
 }
 const { replay } = useChart(el, option)
-watch(() => [props.views, props.hideCal, props.full, props.recover, props.zoomed], replay)
+watch(() => [props.views, props.hideCal, props.full, props.recover, props.zoomed, props.trial], replay)
 </script>

@@ -80,10 +80,12 @@
       </div>
       <section class="recent" :class="{ busy: events.length > 1, dim: link || mine.dq?.alFrozen }">
         <nav class="record-tabs">
-          <button :aria-pressed="!review" @click="review=false">最近结束</button>
-          <button :aria-pressed="review" @click="review=true">异常复核</button>
+          <button :aria-pressed="review==='recent'" @click="review='recent'">最近结束</button>
+          <button :aria-pressed="review==='review'" @click="review='review'">异常复核</button>
+          <button :aria-pressed="review==='trial'" @click="review='trial'">突变试算</button>
         </nav>
-        <ReviewList v-if="review" :key="mine.code" :mine="mine" :data="data" :mock="mock" :link="link" @history="$emit('history',$event)" @lost="$emit('lost',$event)" />
+        <GasTrial v-if="review==='trial'" :key="mine.code" v-model="trialFilter" :mine="mine" :data="data" :mock="mock" @history="$emit('history',$event)" @lost="$emit('lost',$event)" />
+        <ReviewList v-else-if="review==='review'" :key="mine.code" :mine="mine" :data="data" :mock="mock" :link="link" @history="$emit('history',$event)" @lost="$emit('lost',$event)" />
         <template v-else>
         <div v-for="a in recent" :key="a.id" class="record">
           <div class="history" :title="full(a)">
@@ -100,10 +102,11 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { dbSentence } from '../../composables/useDataHealth'
 import { liveOf, what, full, unitText, notRecovered, endedDur, isLost, srcTag, repeatText, limitText, backText } from '../../utils/alarmText'
 import ReviewList from './ReviewList.vue'
+import GasTrial from './GasTrial.vue'
 import GasTrend from './GasTrend.vue'
 import MinePoints from './MinePoints.vue'
 import MineReport from './MineReport.vue'
@@ -117,7 +120,9 @@ const props = defineProps({
   link: { type: Object, default: null }, db: { type: Object, default: null },
 })
 defineEmits(['points', 'lost', 'history', 'alarm'])
-const review = ref(false)
+const review = ref('recent')
+const trialFilter = ref({kind:'A',page:1,strict:false})
+watch(()=>props.mine.code,()=>{trialFilter.value={kind:'A',page:1,strict:false}})
 const states = { normal: '运行正常', alarm: '报警中', fault: '设备故障', offline: '矿井离线', unknown: '数据不全' }
 const offline = computed(() => props.mine.status === 'offline')
 const onlineRate = computed(() => {

@@ -118,3 +118,9 @@ export async function fetchBrief(mock, data, date, signal) {
     : await getData('briefs' + (date ? '?' + new URLSearchParams({ date }) : ''), signal)
   return validateBrief(view, data.mines, date)
 }
+
+export async function fetchTrial(mock, mine, data, signal) {
+  const view = mock ? (await import('../mock/gasTrial')).mockTrial(mine,data)
+    : await getData(`mine/gas-trial?${new URLSearchParams({mineCode:mine.code})}`,signal)
+  return view
+}
