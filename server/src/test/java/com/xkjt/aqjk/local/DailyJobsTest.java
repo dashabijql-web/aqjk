@@ -1,6 +1,10 @@
 package com.xkjt.aqjk.local;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -54,6 +58,33 @@ class DailyJobsTest {
             assertThat(dir.resolve("backup/aqjk-20250101.db")).doesNotExist();
             try (LocalDb copy = LocalDb.open(b)) {
                 assertThat(copy.jdbc().queryForObject("SELECT COUNT(*) FROM sys_audit_log", Integer.class)).isEqualTo(1);
+            }
+        }
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void 每日任务记录耗时_同日重跑失败保留原备份(CapturedOutput output) throws Exception {
+        AuthProperties p = new AuthProperties("x", Duration.ofMinutes(30), 7, 15, 5, 15, 20, 90, 3, 10, 300, false, 30);
+        try (LocalDb db = LocalDb.open(dir.resolve("aqjk.db"))) {
+            AuditLog audit = new AuditLog(db);
+            var jobs = new DailyJobs(db, audit, new LoginGuard(db, audit, p), new RememberMeTokens(db), p);
+            jobs.run();
+            assertThat(output.getAll()).containsPattern("本机数据库已备份 file=aqjk-[0-9]{8}[.]db bytes=[1-9][0-9]* elapsedMs=[0-9]+");
+            LocalDate day = LocalDate.of(2026, 12, 10);
+            Path copy = jobs.backup(day);
+            db.jdbc().execute("CREATE TABLE backup_probe(id INTEGER)");
+            jobs.backup(day);
+            byte[] before = Files.readAllBytes(copy);
+            db.tx().executeWithoutResult(tx -> assertThatThrownBy(() -> jobs.backup(day))
+                    .hasMessageContaining("VACUUM"));
+            assertThat(Files.readAllBytes(copy)).isEqualTo(before);
+            try (var files = Files.list(copy.getParent())) {
+                assertThat(files).noneMatch(f -> f.toString().endsWith(".partial"));
+            }
+            try (var restored = LocalDb.open(copy)) {
+                assertThat(restored.jdbc().queryForObject("PRAGMA integrity_check",String.class)).isEqualTo("ok");
+                assertThat(restored.jdbc().queryForObject("SELECT count(*) FROM backup_probe",Integer.class)).isZero();
             }
         }
     }

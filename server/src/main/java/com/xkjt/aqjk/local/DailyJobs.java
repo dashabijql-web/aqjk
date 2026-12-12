@@ -70,10 +70,13 @@ public class DailyJobs {
             log.error("审计归档失败", e);
             audit.log("AUDIT_ARCHIVE_FAIL", Level.HIGH, null, null, null, "审计归档失败：" + e, "SYSTEM");
         }
+        long backupStart = System.nanoTime();
         try {
-            backup(LocalDate.now(ZONE));
+            Path file = backup(LocalDate.now(ZONE));
+            log.info("本机数据库已备份 file={} bytes={} elapsedMs={}", file.getFileName(), Files.size(file),
+                    (System.nanoTime() - backupStart) / 1_000_000);
         } catch (Exception e) {
-            log.error("本机数据库备份失败", e);
+            log.error("本机数据库备份失败 elapsedMs={}", (System.nanoTime() - backupStart) / 1_000_000, e);
             audit.log("DB_BACKUP_FAIL", Level.HIGH, null, null, null, "本机数据库备份失败：" + e, "SYSTEM");
         }
         try {
@@ -138,8 +141,14 @@ public class DailyJobs {
     Path backup(LocalDate day) throws IOException {
         Path dir = Files.createDirectories(dataDir().resolve("backup"));
         Path f = dir.resolve("aqjk-" + DateTimeFormatter.BASIC_ISO_DATE.format(day) + ".db");
-        Files.deleteIfExists(f);
-        jdbc.execute("VACUUM INTO '" + f.toAbsolutePath().toString().replace('\\', '/').replace("'", "''") + "'");
+        // 同一天重跑失败也要保留上次成功的副本。未完成的文件不参与保留天数清理。
+        Path tmp = Files.createTempFile(dir, f.getFileName().toString(), ".partial");
+        try {
+            jdbc.execute("VACUUM INTO '" + tmp.toAbsolutePath().toString().replace('\\', '/').replace("'", "''") + "'");
+            Files.move(tmp, f, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
         LocalDate oldest = day.minusDays(props.backupKeepDays());
         try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir, "aqjk-*.db")) {
             for (Path p : ds) {
@@ -147,7 +156,6 @@ public class DailyJobs {
                 if (d.length() == 8 && LocalDate.parse(d, DateTimeFormatter.BASIC_ISO_DATE).isBefore(oldest)) Files.deleteIfExists(p);
             }
         }
-        log.info("本机数据库已备份：{}", f);
         return f;
     }
 }
