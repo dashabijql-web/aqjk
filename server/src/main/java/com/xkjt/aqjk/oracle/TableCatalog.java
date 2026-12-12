@@ -20,7 +20,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 一个库的表名单（白名单）。启动时、每天 00:01 / 00:05 / 00:15、遇到 ORA-00942 时从 ALL_TABLES 重新查（见 {@link OracleDb}）：
+ * 一个库的表名单（白名单）。启动时、年末 23:55 与元旦 00:00:05、每天 00:01 / 00:05 / 00:15、遇到 ORA-00942 时从 ALL_TABLES 重新查（见 {@link OracleDb}）：
  * 只查表的主人（解析程序的账号）名下的；用只读账号登录时，ALL_TABLES 里只有授了权的表。
  *
  * <p>分表规则（12-10 只读查过三个库）：原始数据 {@code SENSOR_MONITOR_年月日}、分站 {@code STATION_MONITOR_年月日} 一天一张，

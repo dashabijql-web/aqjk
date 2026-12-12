@@ -11,6 +11,8 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.scheduling.support.CronExpression;
 
 import com.xkjt.aqjk.oracle.TableCatalog.Family;
 import com.xkjt.aqjk.oracle.TableCatalog.Part;
@@ -84,6 +86,26 @@ class TableCatalogTest {
         assertEquals(List.of("SENSOR_ALARM_2026", "SENSOR_ALARM_2027"), y.stream().map(Part::name).toList());
         assertEquals("2027-01-01 00:00:00", y.get(0).to());
         assertTrue(y.stream().allMatch(Part::exists));
+    }
+
+    @Test
+    void 年末提前刷新并保留次日重试() throws Exception {
+        var before = LocalDateTime.of(2026,12,31,23,54);
+        var after = LocalDateTime.of(2027,1,1,0,0);
+        var triggers = new java.util.TreeSet<LocalDateTime>();
+        for (var timer : OracleDbs.class.getMethod("dailyRefresh").getAnnotationsByType(Scheduled.class)) {
+            assertEquals("Asia/Shanghai",timer.zone());
+            var plan=CronExpression.parse(timer.cron());
+            for (var t=plan.next(before); t!=null && t.isBefore(after.plusHours(1)); t=plan.next(t)) triggers.add(t);
+        }
+        assertEquals(List.of(before.plusMinutes(1),after.plusSeconds(5),after.plusMinutes(1),after.plusMinutes(5),
+                after.plusMinutes(15)),List.copyOf(triggers));
+        var c = loaded();
+        assertTrue(c.at(Family.SENSOR_MONITOR,after).isEmpty());
+        c.replace(List.of("SENSOR_MONITOR_20261231","SENSOR_MONITOR_20270101","STATION_MONITOR_20270101"),
+                triggers.first().atZone(DbTime.ZONE).toInstant());
+        assertTrue(c.split(Family.SENSOR_MONITOR,after.minusSeconds(1),after.plusSeconds(1)).stream().allMatch(Part::exists));
+        assertTrue(c.at(Family.STATION_MONITOR,after).isPresent());
     }
 
     @Test

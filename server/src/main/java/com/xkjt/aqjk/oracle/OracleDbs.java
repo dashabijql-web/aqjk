@@ -26,7 +26,7 @@ import com.xkjt.aqjk.config.DbSettings.Conn;
  * 三个 Oracle 库（xj 新疆库、sg 陕甘库、tg 托管库）的取数入口，各一个 {@link OracleDb}。
  * 每个库里都有别的矿的旧数据，取数一律按 {@link #mines(String)} 给的矿编码过滤。
  *
- * <p>启动后、每天 00:01 / 00:05 / 00:15（解析程序换天建表前后）各查一次表名单。
+ * <p>启动后、年末 23:55 与元旦 00:00:05、每天 00:01 / 00:05 / 00:15（解析程序换天建表前后）各查一次表名单。
  * {@code aqjk.oracle.enabled=false}（后端测试）时一个库都不连。
  */
 @Component
@@ -60,6 +60,9 @@ public class OracleDbs implements DisposableBean {
         dbs.values().forEach(db -> db.refreshTablesAsync("启动"));
     }
 
+    // 解析程序通常在 12 月 31 日白天建表。提前取一次，零点后再取一次，仍保留日常三次刷新。
+    @Scheduled(cron = "0 55 23 31 12 *", zone = "Asia/Shanghai")
+    @Scheduled(cron = "5 0 0 1 1 *", zone = "Asia/Shanghai")
     @Scheduled(cron = "0 1,5,15 0 * * *", zone = "Asia/Shanghai")
     public void dailyRefresh() {
         dbs.values().forEach(db -> db.refreshTablesAsync("每天换表"));
