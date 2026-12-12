@@ -87,7 +87,7 @@ public class AlarmCenter {
 
     private static Item item(AlarmEvent e, Set<String> active) {
         boolean live = !e.ended() && active.contains(e.key());
-        boolean ended = e.ended() && e.end() != null && !e.end().isBefore(e.start());
+        boolean ended = e.hasConfirmedEnd();
         return new Item(e.type(), Codes.typeName(e.type(), e.sensorType()), DbTime.fmt(e.start()),
                 ended ? DbTime.fmt(e.end()) : null, live, !live && !ended, e.source(), e.estimated(), e.maxValue(), e.low(), e.report());
     }

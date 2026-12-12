@@ -67,6 +67,9 @@ test('补点期间报警收到结束时间才写恢复，其他矿同名测点�
   const view = { mineCode:'A', point, events:[event] }
   const ended = { ...event, end, ongoing:false, sensorCode:'a', mineCode:'A' }
   expect(updateEvents(view,[ended],start,end)[0]).toMatchObject({ end,ongoing:false })
+  const interrupted = { ...ended, level:'alarm', closeReason:'REPLAY_END' }
+  expect(updateEvents(view,[interrupted],start,end)[0]).toMatchObject({ end:null,ongoing:false })
+  expect(updateEvents({ ...view,events:[] },[interrupted],start,end)[0]).toMatchObject({ end:null,ongoing:false })
   expect(updateEvents(view,[{ ...ended,mineCode:'B' }],start,end)[0]).toMatchObject({ end:null,ongoing:false })
 })
 

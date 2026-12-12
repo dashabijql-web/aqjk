@@ -126,9 +126,9 @@ final class DerivedAlarmStore {
     }
 
     /** 这个测点 [from, to] 里有过的平台判出的（实时的、统计的；统计判的看要不要另算） */
-    List<Derived> overlapping(String sensor, LocalDateTime from, LocalDateTime to, SensorRules rules) {
-        return jdbc.query("SELECT * FROM derived_alarm WHERE sensor_code = ? AND start_ms <= ? AND (end_ms IS NULL OR end_ms >= ?)",
-                (rs, i) -> row(rs, rules), sensor, ms(to), ms(from));
+    List<Derived> overlapping(String dbKey, String sensor, LocalDateTime from, LocalDateTime to, SensorRules rules) {
+        return jdbc.query("SELECT * FROM derived_alarm WHERE db_key = ? AND sensor_code = ? AND start_ms <= ? AND (end_ms IS NULL OR end_ms >= ?)",
+                (rs, i) -> row(rs, rules), dbKey, sensor, ms(to), ms(from));
     }
 
     /** 重启时接回来：这个库的实时判出的、还没结束的，结束了但还在等矿上报警记录的，和 endedSince 以后才结束的。 */
@@ -200,6 +200,22 @@ final class DerivedAlarmStore {
                 ON CONFLICT(db_key) DO UPDATE SET last_rt_db_time = excluded.last_rt_db_time, last_rt_local_ms = excluded.last_rt_local_ms,
                   last_backfill_to = COALESCE(excluded.last_backfill_to, collect_watermark.last_backfill_to), updated_at = excluded.updated_at""",
                 dbKey, DbTime.fmt(covered), localMs, fmt(backfillTo), nowMs);
+    }
+
+    record Recovery(String mine, LocalDateTime from, LocalDateTime to) {}
+
+    List<Recovery> pending(String dbKey) {
+        return jdbc.query("SELECT mine_code,from_time,to_time FROM mine_recovery WHERE db_key=? ORDER BY to_time,mine_code",
+                (rs,i) -> new Recovery(rs.getString(1),DbTime.parse(rs.getString(2)),DbTime.parse(rs.getString(3))),dbKey);
+    }
+
+    void enqueue(String dbKey, Recovery task) {
+        jdbc.update("INSERT INTO mine_recovery VALUES(?,?,?,?) ON CONFLICT(db_key,mine_code,to_time) DO NOTHING",
+                dbKey,task.mine(),fmt(task.from()),fmt(task.to()));
+    }
+
+    void complete(String dbKey, Recovery task) {
+        jdbc.update("DELETE FROM mine_recovery WHERE db_key=? AND mine_code=? AND to_time=?",dbKey,task.mine(),fmt(task.to()));
     }
 
     /** 库时钟的时刻按北京时间换成毫秒（本机库按范围查用） */

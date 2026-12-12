@@ -1,3 +1,5 @@
+import { notRecovered } from './alarmText'
+
 // 业务时间由后端提供。用固定偏移做运算，避免大屏系统的时区 / 夏令时改变所查时段。
 export const tick = s => s ? Date.parse(s.replace(' ', 'T') + '+08:00') : NaN
 export const stamp = ms => new Date(ms + 28800000).toISOString().slice(0, 19).replace('T', ' ')
@@ -81,13 +83,13 @@ export function updateEvents(view, alarms, from, to) {
   const events = view.events.filter(e => (e.end || (e.ongoing ? to : e.start)) >= from).map(e => {
     if (!e.ongoing || e.end) return e
     const row = matching.find(a => a.start === e.start && a.type === e.type)
-    if (row?.end) return { ...e, ongoing: false, end: row.end, peak: row.value ?? e.peak, report: row.report || e.report }
+    if (row?.end) return { ...e, ongoing: false, end: notRecovered(row) ? null : row.end, peak: row.value ?? e.peak, report: row.report || e.report }
     const active = matching.some(a => a.ongoing && ((a.type === e.type && a.start === e.start) || a.companions?.includes(e.type)))
     return active ? e : { ...e, ongoing: false }
   })
   for (const a of matching) {
     if (a.start >= to || (a.end || to) < from || events.some(e => e.start === a.start && e.type === a.type)) continue
-    events.push({ type: a.type, name: a.typeName, level: a.level.toUpperCase(), start: a.start, end: a.end, ongoing: a.ongoing,
+    events.push({ type: a.type, name: a.typeName, level: a.level.toUpperCase(), start: a.start, end: notRecovered(a) ? null : a.end, ongoing: a.ongoing,
       peak: a.ongoing ? null : a.value, source: a.source, report: a.report, estimated: a.durationEstimated, low: a.low })
   }
   return events.sort((a,b) => b.start.localeCompare(a.start))

@@ -63,4 +63,13 @@ interface Source {
      * （12-12 量的：一段新疆 1 万行左右、陕甘 1 万、托管 2 万；三个库看过执行计划，都是 UPDATETIME 索引范围扫）。
      */
     List<Monitor> monitor(LocalDateTime from, LocalDateTime to);
+
+    /** 单矿恢复补算。生产数据源在 SQL 里限制矿，测试数据源也只返回该矿。 */
+    default List<Monitor> monitor(String mine, LocalDateTime from, LocalDateTime to) {
+        return monitor(from,to).stream().filter(r -> r.sensor().startsWith(mine)).toList();
+    }
+
+    default List<Stat> stats(String mine, LocalDateTime from, LocalDateTime to) {
+        return stats(from,to,false).stream().filter(r -> mine.equals(r.mine())).toList();
+    }
 }

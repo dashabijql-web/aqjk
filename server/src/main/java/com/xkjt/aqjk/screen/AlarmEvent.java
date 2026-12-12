@@ -72,6 +72,12 @@ public record AlarmEvent(String key, String mine, String sensor, String sensorTy
                 closeReason, repeat, estimated, unreported, platformKey, low, report);
     }
 
+    /** 内部用最后读数收尾以便核重。中断、失效和转标校都不能当成已收到恢复。 */
+    boolean hasConfirmedEnd() {
+        return ended && end != null && !end.isBefore(start)
+                && (fromMine() || estimated || "VALUE_RECOVERED".equals(closeReason) || "YCBJ_ENDED".equals(closeReason));
+    }
+
     /** 矿上报的（不是平台判的） */
     public boolean fromMine() {
         return MINE.equals(source);

@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -22,6 +23,7 @@ import com.xkjt.aqjk.config.AqjkProperties.Mine;
 import com.xkjt.aqjk.oracle.DbException;
 import com.xkjt.aqjk.oracle.DbTime;
 import com.xkjt.aqjk.screen.DbSnapshot.Part;
+import com.xkjt.aqjk.screen.DerivedAlarmStore.Recovery;
 import com.xkjt.aqjk.screen.MineFacts.GasRemoved;
 import com.xkjt.aqjk.screen.MineFacts.LiveAlarm;
 import com.xkjt.aqjk.screen.RealtimeDetector.Derived;
@@ -147,6 +149,12 @@ final class DbCollector {
     private Duration dbOffset;
     /** 每个矿：上次看到的最后上传、测点最新时间，和按库时钟最后一次看到它们往前走的时刻（#14：不拿矿的时钟和"现在"比） */
     private final Map<String, LocalDateTime> prevUpload = new HashMap<>(), prevValue = new HashMap<>(), lastSeen = new HashMap<>();
+    private final Set<Recovery> pendingRecovery = new LinkedHashSet<>(), unsavedRecovery = new LinkedHashSet<>();
+    private final Set<String> observedOffline = new HashSet<>();
+    private boolean recoveryLoaded, recoveryQueued;
+    private MineRecovery recovering;
+    private Instant recoveryRetry = Instant.EPOCH;
+
     private final Map<String, Instant> skewLogged = new HashMap<>();
     private Instant lastFullTry = Instant.EPOCH;
     private LocalDateTime alarmSince;
@@ -251,6 +259,7 @@ final class DbCollector {
                 log.warn("{} 报警增量失败（实时照常）：{}", name, r.alarmError().getMessage());
             }
             detect(r.now());
+            scheduleRecovery();
         } catch (DbException e) {
             pReal = pReal.fail(t, e);
             if (wantAlarms) pAlarm = pAlarm.fail(t, e); // 增量和实时在同一个事务里，一起没取到
@@ -311,6 +320,94 @@ final class DbCollector {
         } catch (RuntimeException e) {
             log.warn("{} 实时值判报警出错（采集照常，下一轮再写）：{}", name, e.toString());
         }
+    }
+
+    // 单矿恢复补传。和实时采集共用串行队列，每次只取一段。失败留在队列里，约一分钟后重试。
+    private void scheduleRecovery() {
+        if (detector == null || clock.instant().isBefore(recoveryRetry)) return;
+        try {
+            if (!recoveryLoaded) {
+                if (store != null) for (var task : store.pending(db))
+                    if (mines.stream().anyMatch(m -> m.code().equals(task.mine()))) pendingRecovery.add(task);
+                recoveryLoaded = true;
+            }
+            if (store != null) for (var task : unsavedRecovery) store.enqueue(db,task);
+            unsavedRecovery.clear();
+            if (recoveryQueued || pendingRecovery.isEmpty() || !restored || gapFrom != null || gapStatsRunning || alarmsStale()
+                    || pReal.failsInRow() > 0 || pAlarm.failsInRow() > 0) return;
+            var task = recovering != null ? recovering.task : pendingRecovery.stream()
+                    .filter(t -> !dataNow.isBefore(t.to().plus(MineRecovery.WAIT))).findFirst().orElse(null);
+            if (task == null) return;
+            recoveryQueued = true;
+            next.execute(() -> recoveryStep(task));
+        } catch (RuntimeException e) {
+            recoveryQueued = false;
+            recoveryRetry = clock.instant().plus(GAP_RETRY);
+            log.warn("{} 单矿补算登记或排队失败，下轮重试 {}",name,e.toString());
+        }
+    }
+
+    private void recoveryStep(Recovery task) {
+        recoveryQueued = false;
+        if (gapFrom != null || gapStatsRunning || alarmsStale() || pReal.failsInRow()>0 || pAlarm.failsInRow()>0) return;
+        try {
+            if (recovering == null) {
+                if (task.from().minus(p.statsLookback()).isBefore(windowStart())) {
+                    // 太久之前的任务超出矿报范围，保留本机记录供核查，不拿残缺矿报判报警。
+                    log.error("{} {} 单矿补算超出矿报窗口，保留任务待核查 {} 至 {}",name,task.mine(),task.from(),task.to());
+                    pendingRecovery.remove(task);
+                    return;
+                }
+                // 补传的矿报可能早于增量起点。刷新成功前不判，也不推进补算游标。
+                loadAlarms("单矿补传");
+                if (pAlarm.failsInRow()>0) throw new IllegalStateException("报警全量未载入");
+                var mine = mines.stream().filter(m -> m.code().equals(task.mine())).findFirst().orElseThrow();
+                recovering = new MineRecovery(task,mine,sensors,rules,detectProps);
+            } else if (recovering.statsFrom == null) {
+                var events = eventsForDetectors().stream().filter(e -> task.mine().equals(e.mine())).toList();
+                if (recovering.cursor.isBefore(recovering.replay.to)) recovering.slice(src,events);
+                if (!recovering.cursor.isBefore(recovering.replay.to)) {
+                    var current = new ArrayList<>(recentDerived.values());
+                    current.addAll(detector.current());
+                    current.addAll(statDetector.recent());
+                    if (store!=null) current.addAll(store.dailyHistory(db,task.mine(),task.from(),recovering.replay.to,rules));
+                    var rows = recovering.finished(current,events,dataNow);
+                    if (store != null && !rows.isEmpty()) {
+                        store.save(rows,clock.millis());
+                        if (rows.stream().anyMatch(d -> d.id == null)) throw new IllegalStateException("补传事件未全部入库");
+                    }
+                    Derived.saved(rows,dataNow);
+                    remember(rows);
+                    recovering.statsFrom = task.from().minus(p.statsLookback());
+                }
+            } else {
+                var from = recovering.statsFrom;
+                var to = from.plus(p.statsChunk());
+                if (to.isAfter(recovering.replay.to)) to = recovering.replay.to;
+                var rows = src.stats(task.mine(),from,to);
+                stats.merge(gasOnly(rows));
+                stats.prune(trendStart(dataNow).minusMinutes(10));
+                var result = detectStats(dataNow,rows);
+                if (result == StatRun.FAILED) throw new IllegalStateException("补传统计未完成");
+                if (result == StatRun.DONE) recovering.statsFrom = to;
+                if (!recovering.statsFrom.isBefore(recovering.replay.to)) {
+                    if (store!=null) store.complete(db,task);
+                    pendingRecovery.remove(task);
+                    log.info("{} {} 单矿补传回放完成 {} 至 {}，日表 {} 行",name,task.mine(),task.from(),task.to(),recovering.replay.rows);
+                    recovering = null;
+                    rebuild();
+                }
+            }
+        } catch (RuntimeException e) {
+            // 当前段可能已经回放过一部分，重新预热，避免沿用半段状态。已入库事件在写入前核重。
+            recovering = null;
+            pendingRecovery.remove(task);
+            pendingRecovery.add(task);
+            recoveryRetry = clock.instant().plus(GAP_RETRY);
+            log.warn("{} {} 单矿补算失败，保留任务稍后重试 {}",name,task.mine(),e.toString());
+            return;
+        }
+        scheduleRecovery();
     }
 
     // ================= 停机补算（3.8） =================
@@ -546,7 +643,7 @@ final class DbCollector {
                     for (Derived d : detector.current())
                         if (d.sensor.equals(sensor) && d.overlaps(from, to, now) && uids.add(d.uid)) out.add(d);
                     try {
-                        if (store != null) for (Derived d : store.overlapping(sensor, from, to, rules)) if (uids.add(d.uid)) out.add(d);
+                        if (store != null) for (Derived d : store.overlapping(db, sensor, from, to, rules)) if (uids.add(d.uid)) out.add(d);
                     } catch (RuntimeException e) {
                         run[0] = StatRun.FAILED;
                         log.warn("{} 统计判报警查本机库出错（{} 下一轮再判）：{}", name, sensor, e.toString());
@@ -662,11 +759,23 @@ final class DbCollector {
             LocalDateTime pu = prevUpload.get(c), pv = prevValue.get(c);
             boolean upMoved = up != null && pu != null && up.isAfter(pu);
             boolean moved = upMoved || (val != null && pv != null && val.isAfter(pv));
-            if (moved) lastSeen.put(c, now);
+            if (moved) {
+                var last = lastSeen.get(c);
+                if (detector != null && observedOffline.remove(c) && last != null && last.isBefore(now)) {
+                    var earliest = now.minus(detectProps.gapMax());
+                    if (last.isBefore(earliest)) log.warn("{} {} 单矿补算只回看最近 {} 小时",name,c,detectProps.gapMax().toHours());
+                    var task = new Recovery(c,last.isBefore(earliest) ? earliest : last,now);
+                    pendingRecovery.add(task);
+                    unsavedRecovery.add(task);
+                }
+                lastSeen.put(c, now);
+            }
             else if (!lastSeen.containsKey(c)) {
                 LocalDateTime own = later(up, val);
                 if (own != null) lastSeen.put(c, own.isAfter(now) ? now : own);
             }
+            if (detector != null && lastSeen.containsKey(c) && lastSeen.get(c).isBefore(now.minusMinutes(rules.mineOfflineMinutes())))
+                observedOffline.add(c);
             if (up != null) prevUpload.put(c, up);
             if (val != null) prevValue.put(c, val);
             logSkew(m, now, up, upMoved);
@@ -805,6 +914,17 @@ final class DbCollector {
 
     // ================= 5 分钟统计 =================
 
+    // 矿的补传文件可能先到统计，日表稍后才到。曲线随到随补，判尖峰留到该矿日表回放后。
+    private boolean waitingForReplay(Stat row) {
+        if (observedOffline.contains(row.mine()) && !row.start().isBefore(lastSeen.get(row.mine()).minus(p.statsLookback())))
+            return true;
+        for (var task : pendingRecovery) {
+            if (task.mine().equals(row.mine()) && !row.start().isBefore(task.from().minus(p.statsLookback()))
+                    && row.start().isBefore(task.to().plus(MineRecovery.WAIT))) return true;
+        }
+        return false;
+    }
+
     void statsCycle() {
         startGapStats(); // 停机那段的上次没补完（出错、报警没取到）：接着补
         if (backfillRunning) return;
@@ -823,7 +943,7 @@ final class DbCollector {
             stats.merge(gasOnly(rows));
             stats.prune(trendStart(now).minusMinutes(10));
             pStats = pStats.ok(t);
-            if (gap == null) detectStats(now, rows); // 补停机那段的时候不判（补完那段统计一起判，这几行下次回看还在）
+            if (gap == null) detectStats(now, rows.stream().filter(r -> !waitingForReplay(r)).toList()); // 补停机那段的时候不判（补完那段统计一起判，这几行下次回看还在）
         } catch (DbException e) {
             pStats = pStats.fail(t, e);
             log.warn("{} 5 分钟统计失败：{}", name, e.getMessage());

@@ -122,3 +122,9 @@ java -cp "$out:$OJDBC" YcbjLatency 60 "$out/day.tsv"
 ### Edge 全流程轮换
 
 `node tools/home-soak.mjs 新文件.jsonl 86400 msedge full` 在独立演示副本里做 19 步轮换。以 `drill` 为基础增加异常复核、局扇矿报曲线、突变试算、统计尖峰、试算曲线和每日简报。用 70 秒做两轮快速预检，查看 `python3 -B tools/soak_report.py browser 新文件.jsonl` 的页面和顺序。长测使用实际时间，快速预检不能替代长测。工具启用浏览器沙箱，Mac 上的 Edge 159 在本机需要该设置才能正常绘制画布。Windows 的临时开发副本使用目录联接。
+
+### 单矿断传恢复
+
+单矿离线时同库其他矿照常采集。发现上传或测点时刻重新前移后，SQLite V8 `mine_recovery` 保存该库、该矿的缺口。等库时钟前进 5 分钟，全量更新矿报，再按 5 分钟一段读该矿日表，预热 35 分钟，最多回看 48 小时。恢复后的 5 分钟只用于日表事件收尾。统计从缺口前 60 分钟起分小时补，曲线允许先刷新，待回放区间的尖峰判定等日表。任务失败后保留重试，重启可重放。超过矿报留存窗口的任务保留并记错误，需人工核查。等待 5 分钟无法保证三类文件都已入库。
+
+`cd server` 后运行 `mvn -q -B test -Dtest=MineRecoveryTest` 做模拟。开发机只读样本用 `mvn -q -B test -Dtest=MineRecoveryLiveTest -Daqjk.recovery.live=true`，固定玉华 2026-12-12 10:46 至 11:36，独立临时 SQLite。该时段为模拟恢复边界，实际到达顺序须另核实。

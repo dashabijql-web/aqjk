@@ -231,8 +231,15 @@ final class LocalSchema {
               mine_code TEXT PRIMARY KEY, end_day TEXT NOT NULL, batch TEXT NOT NULL
             )""");
 
+    // 单矿补传任务。重启后从缺口起点重新回放，已保存的事件按测点、方向与时间核对。
+    private static final List<String> V8 = List.of("""
+            CREATE TABLE mine_recovery (
+              db_key TEXT NOT NULL, mine_code TEXT NOT NULL, from_time TEXT NOT NULL, to_time TEXT NOT NULL,
+              PRIMARY KEY(db_key,mine_code,to_time), CHECK (from_time < to_time)
+            )""");
+
     /** 现在的版本 */
-    static final int LATEST = 7;
+    static final int LATEST = 8;
 
     /** 每一版在一个事务里建完（SQLite 的建表也能回滚），半途出错不会留下半套表。 */
     static void apply(JdbcTemplate jdbc, TransactionTemplate tx) {
@@ -241,7 +248,7 @@ final class LocalSchema {
 
     /** 升到 target 版为止（测试用它先造一个旧版本的库，再看升级）。 */
     static void apply(JdbcTemplate jdbc, TransactionTemplate tx, int target) {
-        List<List<String>> all = List.of(V1, V2, V3, V4, V5, V6, V7);
+        List<List<String>> all = List.of(V1, V2, V3, V4, V5, V6, V7, V8);
         tx.executeWithoutResult(s -> {
             Integer v = jdbc.queryForObject("PRAGMA user_version", Integer.class);
             int version = v == null ? 0 : v;

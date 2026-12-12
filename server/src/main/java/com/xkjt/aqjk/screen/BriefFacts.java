@@ -54,7 +54,7 @@ final class BriefFacts {
             if (!gas(e) || !day.equals(e.start().toLocalDate())) continue;
             int streak = 1;
             while (days.get(e.sensor()).contains(day.minusDays(streak))) streak++;
-            boolean closed = e.ended() && e.end() != null && !e.end().isBefore(e.start());
+            boolean closed = e.hasConfirmedEnd();
             Long seconds = closed && !e.estimated() ? Duration.between(e.start(), e.end()).toSeconds() : null;
             String status = closed ? (e.estimated() ? "统计时刻，时长未知" : "已收结束")
                     : !e.ended() && result.active().contains(e.key()) ? "生成时仍在进行" : "未收有效结束";

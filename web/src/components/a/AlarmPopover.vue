@@ -17,7 +17,7 @@
     <!-- 开着期间有新来的、恢复的：只在这里提示，点了才重排 -->
     <button v-if="!allClear && (newCount || goneCount)" class="news" :class="{ calm: !newCount }" @click="rebuild">
       <span v-if="newGas" class="gas">气体报警</span>
-      <span class="nt"><template v-if="newCount">新来 <b class="num">{{ newCount }}</b> 条进行中</template><template v-if="goneCount">{{ newCount ? ' · ' : '' }}<b class="num">{{ goneCount }}</b> 条已恢复</template> · 点击更新列表</span>
+      <span class="nt"><template v-if="newCount">新来 <b class="num">{{ newCount }}</b> 条进行中</template><template v-if="goneCount">{{ newCount ? ' · ' : '' }}<b class="num">{{ goneCount }}</b> 条已移出进行中</template> · 点击更新列表</span>
     </button>
 
     <div v-if="allClear" class="clear">进行中的报警已全部恢复</div>

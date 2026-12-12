@@ -116,7 +116,7 @@ class HistoryEvents {
         var result = load(am, mine, start, end);
         return result.events().stream().filter(e -> p.code().equals(e.sensor()))
                 .map(e -> new HistoryView.Event(e.type(), Codes.typeName(e.type(), e.sensorType()), e.level().name(),
-                        DbTime.fmt(e.start()), e.end() == null ? null : DbTime.fmt(e.end()), !e.ended() && result.active().contains(e.key()),
+                        DbTime.fmt(e.start()), e.hasConfirmedEnd() ? DbTime.fmt(e.end()) : null, !e.ended() && result.active().contains(e.key()),
                         e.maxValue(), e.source(), e.report(), e.estimated(), e.low())).toList();
     }
 }

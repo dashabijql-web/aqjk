@@ -43,6 +43,7 @@ const NOT_RECOVERED = {
   MINE_OFFLINE: ['矿离线', '矿离线了，离线前读数没有恢复'],
   SENSOR_REMOVED: ['测点失效', '测点失效了，之前读数没有恢复'],
   SENSOR_FAULT: ['断线', '测点断线 / 故障了，之前读数没有恢复'],
+  REPLAY_END: ['缺结束读数', '补传记录到此为止，未见读数恢复'],
   COLLECT_GAP: ['读数中断', '半小时没有新读数，之前读数没有恢复'],
   ENTERED_CALIBRATION: ['转标校', '测点进入标校，之后不再按报警算'],
   RULE_CHANGED: ['报警值取消', '测点的报警值被取消了'],

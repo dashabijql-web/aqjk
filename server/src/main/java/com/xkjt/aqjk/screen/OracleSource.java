@@ -90,6 +90,7 @@ final class OracleSource implements Source {
     static final String UPDATETIME_MAX = "2999-12-31 23:59:59";
 
     private final OracleDb db;
+    private final List<Mine> mines;
     private final List<String> mineCodes;
     private final String marks;
     private final int windowDays;
@@ -98,6 +99,7 @@ final class OracleSource implements Source {
     /** @param gasTypes 这个库的矿算甲烷、CO 的传感器类型（补 24 小时曲线时 5 分钟统计只取这些） */
     OracleSource(OracleDb db, List<Mine> mines, int windowDays, List<String> gasTypes) {
         this.db = db;
+        this.mines = List.copyOf(mines);
         this.mineCodes = mines.stream().map(Mine::code).toList();
         this.marks = mineCodes.stream().map(c -> "?").collect(Collectors.joining(","));
         this.windowDays = windowDays;
@@ -161,6 +163,28 @@ final class OracleSource implements Source {
             }
             return new AlarmLoad(now, rows);
         });
+    }
+
+    private OracleSource single(String code) {
+        var selected = mines.stream().filter(m -> m.code().equals(code)).findFirst().orElseThrow();
+        return new OracleSource(db,List.of(selected),windowDays,gasTypes);
+    }
+
+    @Override
+    public List<Monitor> monitor(String mine, LocalDateTime from, LocalDateTime to) {
+        requireParts(Family.SENSOR_MONITOR,from,to);
+        return single(mine).monitor(from,to);
+    }
+
+    @Override
+    public List<Stat> stats(String mine, LocalDateTime from, LocalDateTime to) {
+        requireParts(Family.SENSOR_STATISTIC,from,to);
+        return single(mine).stats(from,to,false);
+    }
+
+    private void requireParts(Family family, LocalDateTime from, LocalDateTime to) {
+        for (var part : db.tables().split(family,from,to)) if (!part.exists())
+            throw new DbException(db.key(),DbException.Kind.MISSING_TABLE,"单矿补传缺表 " + part.name());
     }
 
     @Override
