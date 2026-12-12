@@ -102,3 +102,17 @@ out=$(mktemp -d)
 javac -encoding UTF-8 -d "$out" tools/Reconcile.java tools/CurveCheck.java
 java -cp "$out:$OJDBC" CurveCheck "$out"/*.json
 ```
+
+## 白天矿报时差抽样
+
+在已配置只读连接的开发机，用项目的 JDK 17 和 ojdbc8，在北京时间白天执行。输出用仓库外的新文件。测试类只用合成样本。
+
+```sh
+umask 077
+out=$(mktemp -d)
+javac -encoding UTF-8 -d "$out" tools/Reconcile.java tools/YcbjLatency.java tools/YcbjLatencyTest.java
+java -cp "$out" YcbjLatencyTest
+java -cp "$out:$OJDBC" YcbjLatency 60 "$out/day.tsv"
+```
+
+每 15 秒查询三个库近 30 分钟更新的矿报。第一轮只建立基线。按矿、测点、类型和开始时间区分事件，开始和结束分别计一次，首见已结束的事件两项都记。`poll` 行末列是该轮异常时间行数，`start`、`end` 行末列是首次查到时库时钟减矿方填写时刻的秒数，包含轮询误差和时钟差。负值照录。先核每个库的首末时刻和轮询间隔，再分库、分阶段看样本量、分位数和超过宽限的次数。中断、样本不足和矿方事后补传应单独核实。输出不含测点、地点、原因和处置。
