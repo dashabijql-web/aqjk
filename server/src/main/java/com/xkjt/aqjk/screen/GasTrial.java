@@ -11,6 +11,7 @@ import java.util.stream.Collectors;
 
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -19,7 +20,7 @@ import com.xkjt.aqjk.config.AqjkProperties;
 import com.xkjt.aqjk.local.LocalDb;
 import com.xkjt.aqjk.oracle.DbTime;
 
-/** 只导入本机离线初筛结果。没有对外上传、改规则或写报警的入口。 */
+/** 从本机批次或原始归档生成试算。没有对外上传、改规则或写报警的入口。 */
 @Component
 public class GasTrial {
     public record Row(String sensorCode, String address, String gas, String kind, String time, String start,
@@ -32,13 +33,45 @@ public class GasTrial {
     private final JsonMapper json;
     private final LocalDb local;
     private final Set<String> configured;
-    private final boolean ready;
+    private volatile boolean ready;
+    private Thread replay;
 
-    public GasTrial(LocalDb local, JsonMapper json, AqjkProperties props, @Value("${aqjk.review.trial-file:}") String file) {
+    GasTrial(LocalDb local, JsonMapper json, AqjkProperties props, String file) {
+        this(local,json,props,file,"");
+    }
+
+    @Autowired
+    public GasTrial(LocalDb local, JsonMapper json, AqjkProperties props, @Value("${aqjk.review.trial-file:}") String file,
+            @Value("${aqjk.review.trial-archive:}") String archive) {
         this.local = local;
         this.json = json;
         configured = props.mines().stream().map(AqjkProperties.Mine::code).collect(Collectors.toSet());
+        if (!file.isBlank() && !archive.isBlank()) throw new IllegalArgumentException("试算批次和原始回放目录只能配置一项");
         ready = !file.isBlank() && load(file);
+        if (!archive.isBlank()) {
+            // 原始回放耗时较长，给首页采集和查询让路。整批提交前不展示旧数据。
+            replay = new Thread(() -> {
+                var log = LoggerFactory.getLogger(GasTrial.class);
+                try {
+                    var batches = GasArchive.replay(Path.of(archive), props.mines());
+                    if (Thread.currentThread().isInterrupted()) return;
+                    replace(batches);
+                    ready = true;
+                    log.info("气体回放完成，矿数 {}，候选 {}", batches.size(),batches.stream().mapToInt(b -> b.rows().size()).sum());
+                } catch (Exception e) {
+                    log.warn("气体回放不可用，已关闭试算展示 {}",e.getClass().getSimpleName());
+                }
+            }, "gas-trial-replay");
+            replay.setDaemon(true);
+            replay.start();
+        }
+    }
+
+    @jakarta.annotation.PreDestroy void stop() throws InterruptedException {
+        if (replay != null) {
+            replay.interrupt();
+            replay.join(5000);
+        }
     }
 
     private boolean load(String file) {
@@ -86,12 +119,14 @@ public class GasTrial {
     private static boolean finite(double v) { return Double.isFinite(v) && v >= 0; }
     private static boolean near(double x, double y) { return Math.abs(x-y) <= .000002; }
 
+    static boolean unreliable(String mine) { return Set.of("610301006605","620823009201","620823009203").contains(mine); }
+
     static void validate(String mine, Batch b) {
         var start = LocalDate.parse(b.start()).atStartOfDay();
         var end = LocalDate.parse(b.end()).atStartOfDay();
         if (!mine.equals(b.mineCode()) || !end.equals(start.plusDays(30)) || b.rawDays()<0 || b.rawDays()>30
                 || b.statDays()<0 || b.statDays()>30 || b.pairs()<0 || b.triples()<0 || b.windows()<0
-                || b.unreliable()!=Set.of("610301006605","620823009201","620823009203").contains(mine))
+                || b.unreliable()!=unreliable(mine))
             throw new IllegalArgumentException();
         var seen = new HashSet<List<String>>();
         for (var r : b.rows()) {

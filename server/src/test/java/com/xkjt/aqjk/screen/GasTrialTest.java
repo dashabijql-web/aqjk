@@ -56,6 +56,9 @@ class GasTrialTest {
                 assertThatThrownBy(()->trial.replace(bad)).isInstanceOf(IllegalArgumentException.class);
                 assertThat(trial.read(scope).batch()).isEqualTo(a);
             }
+            var old = List.of(A,B).stream().map(m -> new Batch(m,"2026-11-12","2026-12-12",true,30,30,1,1,1,List.of())).toList();
+            assertThatThrownBy(()->trial.replace(old)).isInstanceOf(IllegalArgumentException.class);
+            assertThat(trial.read(scope).batch()).isEqualTo(a);
             Files.writeString(path,"[]");
             assertThat(new GasTrial(db,json,props,path.toString()).read(scope).batch()).isNull();
             assertThat(new GasTrial(db,json,props,"").read(scope).batch()).isNull();
