@@ -79,7 +79,7 @@
     <div class="ft">
       <span v-if="rtFrozen" class="dqs">数据停于 {{ dq.rtP.stop }}（{{ lagText(dq.rtP.lag) }}）</span>
       <span v-else>最后上传 {{ ago(mine.lastTime, dbNow) }}</span>
-      <button class="detail" @click="$emit('detail', mine.code)">单矿概览 →</button>
+      <button class="detail" @click="$emit('detail', mine.code)">查看全矿测点 →</button>
       <span v-if="total > 1 && !fusion">{{ paused ? '巡视已暂停' : `自动巡视 ${index + 1}/${total}` }}</span>
     </div>
     <!-- 进度条：走满就换下一个矿（每次重新计时 cycle 加一，进度条从头走）；只看一个矿时不巡视，不画 -->

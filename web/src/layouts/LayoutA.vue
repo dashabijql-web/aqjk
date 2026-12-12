@@ -32,7 +32,7 @@
           <WingTitle title="近 24 小时报警" :sub="trendSub.text" :sub-class="trendSub.cls" :sub-title="trendSub.title" />
           <component :is="fusion ? FusionTrend : TrendChart" :trend="data.trend24h" />
         </section>
-        <PatrolCard @detail="openMine" :fusion="fusion" class="patrol" style="--i: 2" :mine="focusMine" :alarms="data.alarms" :mines="data.mines" :index="focusIndex" :total="data.mines.length" :paused="paused" :period="wait" :cycle="cycle" :update-time="data.updateTime" :db="focusMine && H.byDb.value[focusMine.db]"
+        <PatrolCard @detail="openPoints" :fusion="fusion" class="patrol" style="--i: 2" :mine="focusMine" :alarms="data.alarms" :mines="data.mines" :index="focusIndex" :total="data.mines.length" :paused="paused" :period="wait" :cycle="cycle" :update-time="data.updateTime" :db="focusMine && H.byDb.value[focusMine.db]"
           @mouseenter="hoverCard = true" @mouseleave="hoverCard = false"
           @pop-hover="(ms) => popHover('patrol', focus, ms)" @pop-pin="popPin('patrol', focus)" @pop-leave="popLeave" />
       </aside>
@@ -77,7 +77,8 @@
     </div>
 
     <MineOverview v-if="detailMine" :mine="detailMine" :data="data" :link="link" :db="H.byDb.value[detailMine.db]"
-      @change="openMine" @close="closeMine" />
+      :mock="mock" :points-kind="pointsKind" @points="pointsKind = $event" @lost="$emit('lost', $event)"
+      @change="changeMine" @close="closeMine" />
 
     <!-- 报警时刻（④）：四边红晕 + 横幅（只给甲烷、CO 超限） -->
     <AlarmMoment :in-detail="!!detailMine" :fx="fx" :moment="am.moment.value" :alarm="am.alarm.value" :others="am.others.value"
@@ -130,7 +131,7 @@ const props = defineProps({
   fromLogin: Boolean, // 从登录页切过来（不刷新页面）：登录页的顶栏和这里同一个位置、同一个样子，顶光、光轴、标题不再重放入场
   user: { type: Object, default: null }, // 登录的账号（顶栏左边显示、点开能退出）
 })
-defineEmits(['toggle-sound', 'logout'])
+defineEmits(['toggle-sound', 'logout', 'lost'])
 
 // 首页融合版（第十六轮，2026-12-12）：B（GPT 那版）的排布 + A（现在线上）的气质，网址加 ?layout=fusion 打开，真数据、演示数据都行；
 // 用户点头前默认还是 A。两版共用数据、巡视、报警和声音，只换排布和样式（styles/fusion.css，都在 .fusion 下面）
@@ -233,7 +234,8 @@ const onAct = () => (lastAct = Date.now())
 const onKey = (e) => {
   onAct()
   if (e.key !== 'Escape') return
-  if (detailMine.value) closeMine()
+  if (detailMine.value && pointsKind.value != null) pointsKind.value = null
+  else if (detailMine.value) closeMine()
   else if (pop.value) popClose()
 }
 const onDown = (e) => {
@@ -276,7 +278,18 @@ const lockUntil = ref(0) // 报警时刻：巡视停在报警的矿上
 const detailCode = ref(null)
 const detailMine = computed(() => detailCode.value && data.value?.mines.find(m => m.code === detailCode.value))
 watch(detailMine, m => { if (!m) detailCode.value = null })
+const pointsKind = ref(null) // null 概览，空串全部，其他为分组
+function openPoints(code) {
+  openMine(code)
+  pointsKind.value = ''
+}
+function changeMine(code) {
+  if (code === detailCode.value) return
+  if (pointsKind.value !== null) pointsKind.value = ''
+  detailCode.value = code
+}
 function openMine(code) {
+  pointsKind.value = null
   if (!data.value?.mines.some(m => m.code === code)) return
   popClose()
   zoom.close()
@@ -286,6 +299,7 @@ function openMine(code) {
 function closeMine() {
   if (!detailMine.value) return
   const code = detailCode.value
+  pointsKind.value = null
   detailCode.value = null
   select(code)
 }

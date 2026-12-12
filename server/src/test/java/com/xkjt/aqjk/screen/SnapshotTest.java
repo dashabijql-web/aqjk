@@ -55,6 +55,35 @@ class SnapshotTest {
         return fresh(GJH, XINAN);
     }
 
+    @Test
+    void 明细_缺数和零区分_沿用在线及标校判定_开关按标准译文() {
+        List<Sensor> sensors = List.of(
+                sensor(GJH, "0004", "A", "回风", 0.0, null, 0, NOW.minusMinutes(30), 24.0),
+                sensor(GJH, "0004", "B", "标校", 305.0, null, 4, NOW, 24.0),
+                sensor(GJH, "0004", "C", "旧数据", 10.0, null, 0, NOW.minusMinutes(31), 24.0),
+                sensor(GJH, "0001", "D", "分站故障", 3.0, null, 16, NOW, 0.0),
+                switchSensor(GJH, "1001", "E", "主扇", "0", null, 0, NOW, "测试1", "测试0"),
+                sensor(GJH, "0001", "F", "无值", null, null, 0, NOW, 1.0),
+                sensor(GJH, "0004", "G", "断线", 20.0, "004", 0, NOW, 24.0));
+        MineFacts m = build(Fx.SG_MINES, sensors, sg(), List.of(), null).mines().get(GJH);
+        var points = m.points();
+        assertThat(points).hasSize(m.sensors());
+        assertThat(points.stream().filter(MinePoints.Point::online).count()).isEqualTo(m.sensorsOnline());
+        assertThat(points.get(0).value()).isZero();
+        assertThat(points.get(1).calibrationWindow()).isTrue();
+        assertThat(points.get(2).unavailable()).isEqualTo("数据过期");
+        assertThat(points.get(3).unavailable()).isEqualTo("分站故障");
+        assertThat(points.get(3).alarmMax()).isNull();
+        assertThat(points.get(4).text()).isEqualTo("停");
+        assertThat(points.get(5).unavailable()).isEqualTo("读数缺失");
+        assertThat(points.get(6).unavailable()).isEqualTo("断线");
+        assertThat(points.subList(2, 7)).allMatch(p -> p.value() == null);
+        var offline = build(Fx.SG_MINES, sensors, Map.of(), List.of(), null).mines().get(GJH);
+        assertThat(offline.points()).allMatch(p -> !p.online() && p.value() == null && p.text() == null && p.event() == null);
+        assertThat(build(Fx.SG_MINES, null, Map.of(), null, null).mines().get(GJH).points()).isNull();
+        assertThat(build(Fx.SG_MINES, List.of(), sg(), null, null).mines().get(GJH).points()).isEmpty();
+    }
+
     // ---------------- 在线、最高值 ----------------
 
     @Test

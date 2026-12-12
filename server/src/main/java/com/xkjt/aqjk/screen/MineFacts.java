@@ -32,7 +32,7 @@ import java.util.List;
 public record MineFacts(String code, String name, String fullName, String region, boolean realtimeLoaded, boolean alarmsLoaded,
         LocalDateTime lastUpload, LocalDateTime lastSeen, boolean offline, int sensors, int sensorsOnline, int stations,
         List<KindCount> kinds, GasAt ch4At, GasAt coAt, List<Double> ch4Trend, List<Double> coTrend, List<AlarmEvent> events,
-        List<LiveAlarm> ongoing, List<LiveAlarm> gasBeforeOffline, List<GasRemoved> gasRemoved) {
+        List<LiveAlarm> ongoing, List<LiveAlarm> gasBeforeOffline, List<GasRemoved> gasRemoved, List<MinePoints.Point> points) {
 
     /** 一类传感器：有效测点数、有数据的个数。 */
     public record KindCount(SensorKind kind, int total, int online) {}

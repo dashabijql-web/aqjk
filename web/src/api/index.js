@@ -3,7 +3,7 @@
 //   ?mock=1 演示数据（演示、截图、?fire= 用）；?mock=0 真接口；都没写时，有后端就用真接口，本机只开了 vite（没有后端）用演示数据
 import { Offline } from './auth'
 
-const Q = new URLSearchParams(location.search)
+const Q = new URLSearchParams(globalThis.location?.search)
 
 /** 这次用不用演示数据。hasBackend：开页时问到了后端（App.vue 的 authOn） */
 export function useMock(hasBackend) {
@@ -31,10 +31,24 @@ export async function fetchScreen(mock) {
     mockMod = mockMod || (await import('../mock/screen'))
     return mockMod.getMockScreen()
   }
+  return getData('screen')
+}
+
+export async function fetchPoints(mock, mine, data, signal) {
+  if (mock) {
+    if (Date.now() >= LINKDOWN_AT) throw new Offline('演示：连接中断')
+    return (await import('../mock/points')).mockPoints(mine, data)
+  }
+  const result = await getData(`mine/points?mineCode=${encodeURIComponent(mine.code)}`, signal)
+  if (result.mineCode !== mine.code) throw new Error('矿井不一致')
+  return result
+}
+
+async function getData(path, signal) {
   // 断网、服务在重启（5xx）都当"连接中断"（页面提示，10 秒后接着试，不退出登录）
   let res
   try {
-    res = await fetch('./api/screen', { cache: 'no-store', credentials: 'same-origin' })
+    res = await fetch(`./api/${path}`, { signal, cache: 'no-store', credentials: 'same-origin' })
   } catch (e) {
     throw new Offline(e.message)
   }

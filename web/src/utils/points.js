@@ -1,0 +1,28 @@
+const labels = { ch4: '甲烷', co: '一氧化碳', o2: '氧气', temp: '温度', fanLocal: '局部通风机', fanMain: '主通风机', onoff: '设备开停' }
+const groupOf = p => p.kind || `type:${p.type || '?'}`
+const rank = p => p.level === 'alarm' ? 0 : p.level ? 1 : p.unavailable ? 2 : p.calibrationWindow ? 3 : 4
+
+export function pointGroups(points) {
+  const groups = new Map()
+  for (const p of points) {
+    const key = groupOf(p)
+    if (!groups.has(key)) groups.set(key, { key, kind: p.kind, name: labels[key] || `${p.name} ${p.type || ''}`, count: 0 })
+    groups.get(key).count++
+  }
+  const order = Object.keys(labels)
+  const idx = g => g.kind ? order.indexOf(g.kind) : order.length
+  return [...groups.values()].sort((a, b) => idx(a) - idx(b) || a.key.localeCompare(b.key))
+}
+
+export function pointRows(points, kind, status, input, station = '') {
+  const q = input.trim().toLowerCase()
+  return points.filter(p => (!kind || groupOf(p) === kind) && (!station || station === p.station)
+    && (!status || (status === 'event' ? p.level : status === 'missing' ? p.unavailable : p.calibrationWindow))
+    && (!q || [p.code, p.address, p.name, p.type, p.station].some(v => v?.toLowerCase().includes(q))))
+    .sort((a, b) => rank(a) - rank(b) || a.code.localeCompare(b.code))
+}
+
+export function pointLimit(p) {
+  if (!p.analog) return p.alarmText || '—'
+  return [p.alarmMin > 0 && `↓ ${p.alarmMin}`, p.alarmMax > 0 && `↑ ${p.alarmMax}`].filter(Boolean).join('  ') || '—'
+}

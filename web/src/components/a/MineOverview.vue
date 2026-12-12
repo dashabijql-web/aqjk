@@ -10,7 +10,9 @@
       <button ref="closeBtn" class="close" aria-label="关闭单矿概览" @click="$emit('close')"><svg viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5" /></svg></button>
     </header>
 
-    <div class="main">
+    <MinePoints v-if="pointsKind !== null" :key="mine.code" :mine="mine" :mock="mock" :data="data" :link="link" :initial-kind="pointsKind"
+      @back="$emit('points', null)" @lost="$emit('lost', $event)" />
+    <div v-else class="main">
       <section class="identity">
         <div class="region"><svg viewBox="0 0 24 24"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>{{ REGIONS[mine.region]?.name }}<span />最后上传 {{ mine.lastTime ?? '—' }}</div>
         <h2 :class="{ long: mine.fullName.length > 10 }">{{ mine.fullName }}</h2>
@@ -39,17 +41,19 @@
             <span class="where" :title="g.at?.address">{{ g.at?.address }}</span>
           </button>
         </h3>
-        <div ref="chart" class="chart" :class="{ dim: link || db?.stats === 'stale' }" />
+        <GasTrend :gas="gases.find(g => g.key === gas)" :data="data" class="chart" :class="{ dim: link || db?.stats === 'stale' }" />
       </section>
 
       <section class="sensors">
-        <WingTitle title="重点传感器在线" sub="在线 / 总数" />
+        <div class="sensor-head"><WingTitle title="重点传感器在线" sub="在线 / 总数" />
+          <button class="view-all" @click="$emit('points', '')">查看全矿测点 →</button>
+        </div>
         <div class="kinds" :class="{ dim: link || mine.dq?.rtFrozen }">
-          <div v-for="k in kinds" :key="k.key" class="kind" :class="{ fault: k.online != null && k.online < k.total }">
+          <button v-for="k in kinds" :disabled="!k.total" @click="$emit('points', k.key)" :key="k.key" class="kind" :class="{ fault: k.online != null && k.online < k.total }">
             <SensorIcon class="sensor" :kind="k.key" /><span>{{ k.name }}</span>
             <span v-if="k.total == null" class="unknown">未载入</span><span v-else-if="k.total === 0" class="muted">未接入</span>
             <strong v-else>{{ k.online ?? '—' }}<small> / {{ k.total }}</small></strong>
-          </div>
+          </button>
         </div>
       </section>
     </div>
@@ -101,16 +105,18 @@
 import { computed, onMounted, ref } from 'vue'
 import { dbSentence } from '../../composables/useDataHealth'
 import { liveOf, what, full, unitText, notRecovered, endedDur, isLost, srcTag, repeatText, limitText, backText } from '../../utils/alarmText'
-import { useChart, tooltipStyle } from '../../utils/echarts'
+import GasTrend from './GasTrend.vue'
+import MinePoints from './MinePoints.vue'
 import WingTitle from './WingTitle.vue'
 import { REGIONS } from '../../config/mines'
 import SensorIcon from './SensorIcon.vue'
 
 const props = defineProps({
+  mock: Boolean, pointsKind: { type: String, default: null },
   mine: { type: Object, required: true }, data: { type: Object, required: true },
   link: { type: Object, default: null }, db: { type: Object, default: null },
 })
-defineEmits(['change', 'close'])
+defineEmits(['change', 'close', 'points', 'lost'])
 const closeBtn = ref(null)
 onMounted(() => closeBtn.value.focus({ preventScroll: true }))
 const states = { normal: '运行正常', alarm: '报警中', fault: '设备故障', offline: '矿井离线', unknown: '数据不全' }
@@ -157,38 +163,6 @@ const gases = computed(() => [
 ])
 // 默认与巡视卡一致；用户手动切换后，刷新和切矿都保留选择。
 const gas = ref(props.mine.coAt?.value > 0 || props.mine.coAlarm24h > 0 ? 'co' : 'ch4')
-const chart = ref(null)
-const series = computed(() => gases.value.find(g => g.key === gas.value))
-useChart(chart, () => {
-  const { trend = [], unit, name } = series.value
-  // 按接口时间标整点，不让大屏电脑的时区或夏令时改变横轴。
-  const hour = Number((props.data.updateTime || props.data.serverTime).slice(11, 13))
-  const hours = trend.map((_, i) => {
-    const h = hour - (trend.length - 1 - i)
-    return `${h < 0 ? '昨日 ' : ''}${String((h + 24) % 24).padStart(2, '0')}:00`
-  })
-  const vals = trend.filter(v => v != null)
-  const peak = vals.length ? Math.max(...vals) : null
-  const at = trend.lastIndexOf(peak)
-  // 一段只有一个小时有值时也保留该点，不跨过缺失时段连线。
-  const points = trend.map((v, i) => v != null && trend[i - 1] == null && trend[i + 1] == null
-    ? { value: v, symbolSize: 7 } : v)
-  const color = '#54deff'
-  return {
-    animation: false, grid: { left: 57, right: 38, top: 45, bottom: 42 },
-    title: { text: vals.length ? '' : '暂无统计数据', left: 'center', top: 'center', textStyle: { color: '#93aaca', fontWeight: 'normal' } },
-    tooltip: { ...tooltipStyle, trigger: 'axis', confine: true, valueFormatter: v => v == null ? '—' : `${v} ${unit}` },
-    xAxis: { type: 'category', data: hours, boundaryGap: false, axisLabel: { color: '#89a9ce', fontSize: 16, interval: 2 }, axisTick: { show: false }, axisLine: { lineStyle: { color: '#244267' } } },
-    yAxis: { type: 'value', splitNumber: 4, axisLabel: { color: '#89a9ce', fontSize: 16 }, splitLine: { lineStyle: { color: '#162944', type: 'dashed' } } },
-    series: [{ type: 'line', name, data: points, connectNulls: false, symbol: 'circle', symbolSize: 0, showAllSymbol: true,
-      color, lineStyle: { width: 3, shadowBlur: 12, shadowColor: '#27c5ff99' },
-      markPoint: { symbol: 'circle', symbolSize: 10, itemStyle: { color: '#eefeff', shadowColor: '#12cfff', shadowBlur: 14 },
-        label: { position: 'top', distance: 9, color: '#baf1ff', fontSize: 17, align: at < 3 ? 'left' : at > 20 ? 'right' : 'center', formatter: `峰值 ${peak} ${unit}` },
-        data: peak > 0 ? [{ coord: [at, peak] }] : [] },
-      areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
-        colorStops: [{ offset: 0, color: '#16b9ff96' }, { offset: 1, color: '#005fb508' }] } } }],
-  }
-}, () => [series.value, props.data.updateTime])
 </script>
 
 <style scoped>
@@ -245,6 +219,11 @@ h3 button svg { width: 46px; height: 46px; flex: none; color: #77dfff; }
 .gas-info strong { font-size: 40px; }
 .where { margin-left: auto; max-width: 246px; font-size: 16px; line-height: 1.6; color: #98b2d0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .chart { height: 257px; }
+.sensor-head { position: relative; }
+.view-all { position: absolute; right: 6px; top: 5px; color: #70eaff; height: 38px; }
+button.kind:disabled { cursor: default; background: none; }
+button.kind { text-align: left; color: #daebff; }
+button.kind.fault { color: #ffb261; }
 .kinds { display: grid; grid-template-columns: repeat(7, 1fr); margin-top: 20px; }
 .kind { display: grid; grid-template-columns: 50px 1fr; align-items: center; gap: 2px 10px; padding-left: 10px; font-size: 17px; }
 .kind svg { grid-row: span 2; width: 40px; height: 40px; color: #86dfff; }

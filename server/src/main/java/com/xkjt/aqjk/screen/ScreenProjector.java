@@ -122,6 +122,21 @@ public class ScreenProjector {
         return cached(Set.copyOf(am.codes())).withServerTime(clockNow(clock));
     }
 
+    /** 只投影指定矿；不因同库而带出别的矿，也不触发数据库查询。 */
+    public MinePoints points(AuthorizedMines am) {
+        if (am.codes().size() != 1) throw new IllegalArgumentException("只允许单矿查询");
+        String code = am.codes().iterator().next();
+        for (DbSnapshot db : source.snapshots()) {
+            if (db == null || !am.byDb().containsKey(db.db())) continue;
+            MineFacts m = db.mines().get(code);
+            if (m != null && code.equals(m.code())) {
+                return new MinePoints(code, m.realtimeLoaded() ? DbTime.fmt(db.now()) : null,
+                        m.realtimeLoaded() ? m.offline() : null, part(db.realtime()), part(db.alarms()), m.points());
+            }
+        }
+        return new MinePoints(code, null, null, part(Part.NEVER), part(Part.NEVER), null);
+    }
+
     /** 缓存里的那份（serverTime 是 null）。 */
     ScreenView cached(Set<String> key) {
         List<DbSnapshot> snaps = source.snapshots();

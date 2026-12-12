@@ -179,7 +179,7 @@ class IncidentsTest {
         List<Double> none = java.util.Collections.nCopies(24, null);
         List<MineFacts.KindCount> kinds = java.util.Arrays.stream(SensorKind.values()).map(k -> new MineFacts.KindCount(k, 0, 0)).toList();
         return new MineFacts(mine, "矿", null, "sg", true, true, NOW, NOW, false, 1, 1, 1, kinds, null, null, none, none, events, ongoing, List.of(),
-                removed);
+                removed, List.of());
     }
 
     @Test

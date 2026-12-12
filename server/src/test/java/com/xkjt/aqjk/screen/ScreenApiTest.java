@@ -144,6 +144,20 @@ class ScreenApiTest {
     }
 
     @Test
+    void 单矿测点_同库只返回所选矿_首页不带明细() throws Exception {
+        var session = login("xinan");
+        String json = mvc.perform(get("/api/mine/points").param("mineCode", XINAN).session(session))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.mineCode").value(XINAN))
+                .andExpect(jsonPath("$.points.length()").value(1)).andExpect(jsonPath("$.points[0].level").value("alarm"))
+                .andExpect(jsonPath("$.points[0].value").value(43.0)).andExpect(jsonPath("$.points[0].alarmMax").value(24.0))
+                .andExpect(jsonPath("$.points[0].kind").value("co")).andExpect(jsonPath("$.points[0].unit").value("ppm"))
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        for (Mine m : props.mines()) if (!XINAN.equals(m.code())) assertNoMine(json, m);
+        assertThat(screen(session)).doesNotContain("\"points\"");
+        mvc.perform(get("/api/mine/points").param("mineCode", ZHANG).session(session)).andExpect(status().isForbidden());
+    }
+
+    @Test
     void 没登录401_一个矿都没分的账号403() throws Exception {
         mvc.perform(get("/api/screen")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/screen").session(login("nomine"))).andExpect(status().isForbidden()); // 不悄悄给空的

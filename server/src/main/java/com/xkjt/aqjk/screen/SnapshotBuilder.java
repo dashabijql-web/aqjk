@@ -214,6 +214,7 @@ final class SnapshotBuilder {
         int[] kindTotal = new int[SensorKind.values().length], kindOnline = new int[SensorKind.values().length];
         int online = 0;
         Set<String> stations = new HashSet<>();
+        List<MinePoints.Point> points = new ArrayList<>(sensors.size());
         Sensor ch4Max = null, coMax = null;
         for (Sensor s : sensors) {
             if (s.station() != null) stations.add(s.station());
@@ -224,8 +225,9 @@ final class SnapshotBuilder {
                 kindTotal[k.ordinal()]++;
                 if (on) kindOnline[k.ordinal()]++;
             }
-            if (on && (k == SensorKind.CH4 || k == SensorKind.CO) && s.value() != null
-                    && !calibrating(s, latest.get(s.code()), overSensors.contains(s.code()), now)) {
+            boolean calibration = calibrating(s, latest.get(s.code()), overSensors.contains(s.code()), now);
+            points.add(MinePoints.point(s, rules, k, offline, on, calibration, alLoaded ? bySensor.get(s.code()) : null));
+            if (on && (k == SensorKind.CH4 || k == SensorKind.CO) && s.value() != null && !calibration) {
                 if (k == SensorKind.CH4 && higher(s, ch4Max)) ch4Max = s;
                 if (k == SensorKind.CO && higher(s, coMax)) coMax = s;
             }
@@ -269,7 +271,7 @@ final class SnapshotBuilder {
 
         return new MineFacts(m.code(), m.name(), m.fullName(), m.region(), rtLoaded, alLoaded, lastUpload, lastSeen, offline,
                 sensors.size(), online, stations.size(), List.copyOf(kinds), ch4At, coAt, ch4Trend, coTrend, recent, ongoing, gasBefore,
-                rtLoaded && alLoaded ? removed : null);
+                rtLoaded && alLoaded ? removed : null, rtLoaded ? List.copyOf(points) : null);
     }
 
     /**
