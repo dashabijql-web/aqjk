@@ -1,7 +1,7 @@
 <template>
   <div class="veil" @click.self="close">
     <section class="daily" role="dialog" aria-label="每日安全简报" aria-modal="true" @keydown.tab="tab">
-      <header><h2>每日安全简报</h2><small v-if="mock">演示</small><span>北京时间</span>
+      <header><h2>每日安全简报</h2><small v-if="mock">演示</small><small v-if="notice" class="notice">{{ notice }}</small><span>北京时间</span>
         <button v-if="report" class="copy" @click="copy(report)">{{ copied || '复制全文' }}</button>
         <button ref="exit" class="exit" aria-label="关闭简报" @click="close">×</button>
       </header>
@@ -17,7 +17,7 @@
           <button class="point" v-for="(p,i) of report.points" :key="i" @click="$emit('jump',p,report.date)" :title="p.sensorCode ? '回看测点曲线' : '进入单矿概览'">
             <b>0{{ i + 1 }}</b><span>{{ p.text }}</span><i>›</i>
           </button>
-          <h3>今日关注</h3><p>{{ report.attention.join('') }}</p>
+          <h3>{{ notice ? '当日关注' : '今日关注' }}</h3><p>{{ report.attention.join('') }}</p>
         </template>
         <div v-else class="empty">{{ busy ? '正在读取简报…' : '暂无已发布简报，每天 07:30 汇总前一天数据。' }}</div>
       </main>
@@ -27,10 +27,12 @@
 </template>
 <script setup>
 import { ref, computed, inject, onMounted, onBeforeUnmount, watch } from 'vue'
+import { briefNotice } from '../../utils/brief'
 defineProps({ mock:Boolean })
 defineEmits(['jump'])
 const { active, close, load, busy, error, requested, copy, copied } = inject('brief')
 const report = computed(() => busy.value || error.value ? null : active.value?.report)
+const notice = computed(() => report.value ? briefNotice(active.value) : '')
 const exit = ref(null)
 const previous = document.activeElement
 onMounted(() => exit.value.focus())
@@ -43,6 +45,7 @@ function tab(e) {
 }
 </script>
 <style scoped>
+.notice{font-size:14px;line-height:1.45;max-width:185px}
 .veil{position:absolute;inset:0;z-index:5;background:#010917b5;display:grid;place-items:center;color:#daeeff}
 .daily{width:760px;height:580px;display:grid;grid-template-columns:136px 1fr;grid-template-rows:66px minmax(0,1fr) 44px;background:#081b30;border:1px solid #386482;box-shadow:0 24px 70px #0009,inset 0 2px #55d5ed;font-size:17px}
 header,footer,.meta{display:flex;align-items:center;gap:18px}header{grid-column:1/-1;padding:0 20px 0 26px;background:linear-gradient(115deg,#113753,#0b223a);border-bottom:1px solid #23465f}

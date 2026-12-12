@@ -1,5 +1,5 @@
 import { test, expect } from 'vitest'
-import { briefText, validateBrief } from '../src/utils/brief'
+import { briefNotice, briefText, validateBrief } from '../src/utils/brief'
 const date = '2026-12-12'
 const report = { date, published:'2026-12-13 07:30:00', mines:1, missing:1, ai:true, overview:'报警2次。', points:[{mineCode:'A',text:'甲矿2次。'}], attention:['请核实。'] }
 const view = {dates:[date], due:date, report}
@@ -24,4 +24,12 @@ test('复制保留报告日、发布时间、缺失及生成方式', () => {
   for (const s of [date, report.published, '另有 1 矿缺数据', 'AI 生成，仅供参考','甲矿2次。','请核实。','零记录可能与缺传有关']) expect(text).toContain(s)
   expect(briefText({...report, ai:false},true)).toContain('演示')
   expect(briefText({...report, ai:false},false)).not.toContain('AI')
+})
+
+test('报告日缺报时标出历史，主动翻阅旧报时不误称当日缺报', () => {
+  expect(briefNotice(view)).toBe('')
+  expect(briefNotice({ ...view, report:null })).toBe('')
+  const due = '2026-12-13'
+  expect(briefNotice({ ...view, due })).toContain('12-13 简报暂不可用')
+  expect(briefNotice({ ...view, due, dates:[due, date] })).toBe('历史简报')
 })

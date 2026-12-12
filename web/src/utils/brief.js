@@ -11,6 +11,12 @@ export function validateBrief(view, mines, date) {
       report.points.some(p => !codes.has(p.mineCode))) throw new Error('简报范围异常')
   return view
 }
+// 有些矿当天还没有可见的简报。允许查阅旧版，但要明确指出正在看历史。
+export function briefNotice(view) {
+  if (!view?.report || view.report.date === view.due) return ''
+  if (view.dates.includes(view.due)) return '历史简报'
+  return `${view.due.slice(5)} 简报暂不可用，当前为历史简报`
+}
 export function briefText(r, mock) {
   return [r.date + ' 每日安全简报' + (mock ? '（演示）' : ''),
     `覆盖 ${r.mines} 矿` + (r.missing ? `，另有 ${r.missing} 矿缺数据，未计入汇总` : ''), r.overview,
