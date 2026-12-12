@@ -174,9 +174,13 @@ def steps(p, hourly, q, start, end):
         base = sum(hourly[k] for k in range(h - 6, h)) / 6
         first, second = hourly[h], hourly[h + 1]
         delta = round(first - base, 6)
-        if abs(delta) < threshold or round((second - base) * (1 if delta > 0 else -1), 6) < threshold:
+        following = round(second - base, 6)
+        if abs(delta) < threshold or following * (1 if delta > 0 else -1) < threshold:
             continue
-        row = record(p, 'C', h * 3600, base, first, after=round(second, 6))
+        # 不能拿已分别舍入的展示值反推临界命中，两个小时都要过线。
+        margin = min(abs(delta), abs(following))
+        row = record(p, 'C', h * 3600, base, first, after=round(second, 6),
+                     following=following, margin=margin, equal=margin == threshold)
         if run and (run[0] + 1 != h or run[1]['delta'] * delta < 0):
             yield run[1]
             run = None

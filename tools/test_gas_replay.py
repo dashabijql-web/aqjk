@@ -67,6 +67,17 @@ class GasTest(unittest.TestCase):
             del h[-1]
             self.assertFalse(detect(h))
 
+    def test_step_boundary_uses_weaker_hour_before_display_rounding(self):
+        for sign in (1, -1):
+            h = dict.fromkeys(range(-6, 0), 0.10000049)
+            h.update({0: .10000049 + sign * .08, 1: .10000049 + sign * .0500004})
+            row, = steps(CH4, h, Counter(), 0, DAY)
+            self.assertEqual((row['equal'], row['margin'], row['following']), (True, .05, sign * .05))
+            h[1] += sign * .000001
+            self.assertFalse(next(steps(CH4, h, Counter(), 0, DAY))['equal'])
+            h[1] -= sign * .000002
+            self.assertFalse(list(steps(CH4, h, Counter(), 0, DAY)))
+
     def test_files_and_midnight(self):
         start = seconds('2026-12-01')
         code = '62082300920101MN0001001'
