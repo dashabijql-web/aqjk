@@ -24,7 +24,15 @@ import com.xkjt.aqjk.screen.Codes.Level;
  */
 public record AlarmEvent(String key, String mine, String sensor, String sensorType, SensorKind gas, String type,
         LocalDateTime start, LocalDateTime end, boolean ended, String address, String unit, Double maxValue, Double alarmValue,
-        String source, String closeReason, int repeat, boolean estimated, boolean unreported, String mergedFrom, boolean low) {
+        String source, String closeReason, int repeat, boolean estimated, boolean unreported, String mergedFrom, boolean low,
+        MineReport report) {
+
+    public AlarmEvent(String key, String mine, String sensor, String sensorType, SensorKind gas, String type,
+            LocalDateTime start, LocalDateTime end, boolean ended, String address, String unit, Double maxValue, Double alarmValue,
+            String source, String closeReason, int repeat, boolean estimated, boolean unreported, String mergedFrom, boolean low) {
+        this(key, mine, sensor, sensorType, gas, type, start, end, ended, address, unit, maxValue, alarmValue, source,
+                closeReason, repeat, estimated, unreported, mergedFrom, low, null);
+    }
 
     public static final String MINE = "MINE", REALTIME = "REALTIME", STAT = "STAT";
 
@@ -41,10 +49,16 @@ public record AlarmEvent(String key, String mine, String sensor, String sensorTy
                 null, low);
     }
 
+    AlarmEvent withReport(MineReport report) {
+        if (report == null) return this;
+        return new AlarmEvent(key, mine, sensor, sensorType, gas, type, start, end, ended, address, unit, maxValue, alarmValue, source,
+                closeReason, repeat, estimated, unreported, mergedFrom, low, report);
+    }
+
     /** 换个结束（别的不变） */
     AlarmEvent withEnd(LocalDateTime newEnd, boolean nowEnded) {
         return new AlarmEvent(key, mine, sensor, sensorType, gas, type, start, newEnd, nowEnded, address, unit, maxValue, alarmValue, source,
-                closeReason, repeat, estimated, unreported, mergedFrom, low);
+                closeReason, repeat, estimated, unreported, mergedFrom, low, report);
     }
 
     /** 当它在开始那一刻就结束了（没结束、又不算进行中的老记录——孤儿，给平台判定看，3.9d） */
@@ -55,7 +69,7 @@ public record AlarmEvent(String key, String mine, String sensor, String sensorTy
     /** 记下它是从平台先判出的哪条接过来的 */
     AlarmEvent withMergedFrom(String platformKey) {
         return new AlarmEvent(key, mine, sensor, sensorType, gas, type, start, end, ended, address, unit, maxValue, alarmValue, source,
-                closeReason, repeat, estimated, unreported, platformKey, low);
+                closeReason, repeat, estimated, unreported, platformKey, low, report);
     }
 
     /** 矿上报的（不是平台判的） */

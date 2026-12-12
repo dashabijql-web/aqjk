@@ -30,6 +30,9 @@ final class AlarmBook {
             .thenComparing((Alarm a) -> DbTime.parse(a.updated()), Comparator.nullsFirst(Comparator.naturalOrder()))
             .thenComparing(Alarm::id);
 
+    private static final Comparator<Alarm> LATEST_REPORT = Comparator
+            .comparing((Alarm a) -> a.report().enteredAt(), Comparator.nullsFirst(Comparator.naturalOrder())).thenComparing(BEST);
+
     private final Map<String, Alarm> rows = new HashMap<>();
     private boolean loaded;
 
@@ -73,9 +76,12 @@ final class AlarmBook {
         for (Map.Entry<String, List<Alarm>> g : groups.entrySet()) {
             List<Alarm> same = g.getValue();
             Alarm best = same.size() == 1 ? same.get(0) : same.stream().max(BEST).orElseThrow();
+            Alarm reported = best.report() == null ? null : best;
             String address = best.address(), unit = best.unit();
             Double max = best.maxValue(), min = best.minValue();
             for (Alarm a : same) { // 挑中的那行缺的，从别的重复行补
+                if (a.report() != null && a.mine().equals(best.mine()) && (reported == null || LATEST_REPORT.compare(a, reported) > 0))
+                    reported = a;
                 if (address == null) address = a.address();
                 if (unit == null) unit = a.unit();
                 if (a.maxValue() != null && (max == null || a.maxValue() > max)) max = a.maxValue();
@@ -88,7 +94,8 @@ final class AlarmBook {
             SensorKind gas = rules.envGas(best.mine(), st, address);
             boolean low = s != null && belowMin(rules, s, best, max, min);
             out.add(new AlarmEvent(g.getKey(), best.mine(), best.sensor(), st, gas, best.type(), best.start(), best.end(),
-                    best.ended(), address, unit, low && min != null ? min : max, s == null ? null : low ? s.alarmMin() : s.alarmMax(), low));
+                    best.ended(), address, unit, low && min != null ? min : max, s == null ? null : low ? s.alarmMin() : s.alarmMax(), low)
+                    .withReport(reported == null ? null : reported.report()));
         }
         out.sort(Comparator.comparing(AlarmEvent::start).reversed().thenComparing(AlarmEvent::key));
         return out;

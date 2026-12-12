@@ -78,6 +78,10 @@ class ScreenLiveTest {
                         DbTime.fmt(s.now()), ms(t0, t1), ms(t1, t2), ms(t2, t3), ms(t3, t4), ms(t4, t5));
                 System.out.printf("实时 %s｜报警 %s｜统计 %s%n", s.realtime(), s.alarms(), s.stats());
                 assertTrue(s.realtime().loaded() && s.alarms().loaded() && s.stats().loaded(), s.name() + " 有一类没载入");
+                var events = s.mines().values().stream().flatMap(m -> m.events().stream()).filter(AlarmEvent::fromMine).toList();
+                System.out.printf("REPORT %s 事件 %d 有原因或措施 %d 有录入时间 %d%n", c.key(), events.size(),
+                        events.stream().filter(e -> e.report() != null).count(),
+                        events.stream().filter(e -> e.report() != null && e.report().enteredAt() != null).count());
                 for (var m : s.mines().values()) {
                     assertTrue(m.points().size() == m.sensors());
                     assertTrue(m.points().stream().filter(MinePoints.Point::online).count() == m.sensorsOnline());

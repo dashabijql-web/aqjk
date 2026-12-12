@@ -258,6 +258,10 @@ const REMOVED = [] // 报着气体报警被删的测点：{ e, at }
 {
   const has = (k) => CASES.has(k)
   const co = (i, ago, dur, more) => Object.assign(makeCoEvent(CO_EVENTS[i], now0 - ago * 1000, dur), more)
+  if (has('report')) {
+    const report = { reason: '演示原因：现场设备检修', handle: '演示处置：已通知值班人员核实', enteredAt: fmt(now0 - 12000) }
+    state.events.push(co(1, 240, 3600, { report }), co(1, 1800, 360, { report }))
+  }
   if (has('rt')) state.events.push(co(1, 240, 3600, { id: 'RT|62082300920101MN0004A1|HIGH|demo', source: 'REALTIME' }))
   if (has('handover')) state.events.push(co(2, -5, 900, { id: 'RT|62082300920201MN0004A1|HIGH|demo', source: 'REALTIME', mineAt: now0 + 25000, mineId: '62082300920201MN0004A1|001|demo' }))
   if (has('stat')) state.events.push(co(4, 480, 0, { id: 'STAT|65422600981401MN0004A1|HIGH|demo', source: 'STAT', closeReason: 'STAT_POINT', visibleFrom: now0 + 15000 }))
@@ -377,6 +381,7 @@ function toAlarm(e, now) {
   // 进行中的气体馈电异常给此刻读数（后端第十二轮 #7）；已结束的不给
   if (gas && e.type === '003') value = ongoing ? (gas === 'ch4' ? state.ch4[e.mineCode] : 0) : null
   return {
+    report: e.report || null,
     id: e.mineAt && source === 'MINE' ? e.mineId : e.id,
     mineCode: e.mineCode,
     mineName: mineByCode[e.mineCode].name,

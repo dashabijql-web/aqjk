@@ -16,6 +16,29 @@ class AlarmBookTest {
     private final SensorRules rules = Fx.rules();
 
     @Test
+    void 原因与处置按填报时间成对取_迟到的空重传不覆盖_不串事件() {
+        var b = new AlarmBook();
+        String sensor = code(GJH, "0004", "A1");
+        var start = t("2026-12-10 21:00:00");
+        var end = start.plusMinutes(7);
+        var old = MineReport.of("最初原因", "旧措施", "2026-12-10 21:15:00");
+        var latest = MineReport.of(" 修订原因 ", "  ", "2026-12-10 21:20:00");
+        assertThat(latest.reason()).isEqualTo("修订原因");
+        assertThat(latest.handle()).isNull();
+        assertThat(MineReport.of(" ", null, "x")).isNull();
+        b.replaceAll(List.of(
+                new Rows.Alarm("1", sensor, GJH, "回风", "ppm", "001", start, end, true, 30., "2026-12-11 01:00:00", null, old),
+                new Rows.Alarm("2", sensor, GJH, "回风", "ppm", "001", start, end, true, 32., "2026-12-10 21:20:00", null, latest),
+                new Rows.Alarm("3", sensor, GJH, "回风", "ppm", "001", start, end, true, 34., "2026-12-11 02:00:00"),
+                new Rows.Alarm("4", sensor, GJH, "回风", "ppm", "001", end, null, false, 27., "2026-12-11 02:00:00")));
+        var events = b.events(c -> null, rules);
+        assertThat(events).hasSize(2);
+        assertThat(events.get(0).report()).isNull();
+        assertThat(events.get(1).withMergedFrom("p").withEnd(end, true).report()).isEqualTo(latest);
+        assertThat(events.get(1).maxValue()).isEqualTo(34.);
+    }
+
+    @Test
     void 重复行合成一条_已结束的优先() {
         String s = code(GJH, "1009", "0270515D");
         AlarmBook b = new AlarmBook();

@@ -53,3 +53,18 @@ test('最近结束只列本矿、排除标校，未恢复的记录标明结束�
   expect(html).not.toMatch(/别的矿|例行标校/)
   expect(html).toContain('当前无进行中')
 })
+
+test('矿方原因处置为原文，最近结束可展开，平台事件不误称矿上未填', async () => {
+  const report = { reason: '原因<示例>', handle: '记录核对中', enteredAt: '2026-12-12 12:23:10' }
+  const html = await render({}, [
+    { ...alarm, source: 'MINE', report },
+    { ...alarm, source: 'MINE', id: 'done', ongoing: false, report, end: '2026-12-12 12:20:00' },
+    { ...alarm, id: 'p', source: 'REALTIME' },
+  ])
+  expect(html.match(/记录核对中/g)).toHaveLength(2)
+  expect(html).toContain('原因&lt;示例&gt;')
+  expect(html).toContain('矿方填报 2026-12-12 12:23:10')
+  expect(html).toMatch(/<summary[^>]*>矿方原因与处置/)
+  expect(html).not.toContain('暂未收到矿方原因及处置')
+  expect(await render({}, [{ ...alarm, source: 'MINE' }])).toContain('暂未收到矿方原因及处置')
+})

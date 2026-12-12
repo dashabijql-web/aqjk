@@ -83,6 +83,7 @@
               <span v-else-if="a.value && !what(a).includes(a.value)">{{ a.value }}</span>
             </div>
           </div>
+          <MineReport :alarm="a" />
         </article>
         <div v-if="!events.length && !eventNote" class="empty">
           <svg viewBox="0 0 56 56"><path d="m28 4 20 8v14q0 16-20 26Q8 42 8 26V12Z M18 27l7 7 14-15"/></svg>当前无进行中的报警或故障
@@ -90,10 +91,13 @@
       </div>
       <section class="recent" :class="{ dim: link || mine.dq?.alFrozen }">
         <WingTitle title="最近结束" />
-        <div v-for="a in recent" :key="a.id" class="history" :title="full(a)">
-          <time>{{ a.end?.slice(5, 16) }}</time>
-          <div><b>{{ what(a) }}</b><span v-if="srcTag(a)"> · {{ srcTag(a).text }}</span><p>{{ a.address || '位置未提供' }}</p></div>
-          <span>{{ notRecovered(a)?.text || endedDur(a) }}</span>
+        <div v-for="a in recent" :key="a.id" class="record">
+          <div class="history" :title="full(a)">
+            <time>{{ a.end?.slice(5, 16) }}</time>
+            <div><b>{{ what(a) }}</b><span v-if="srcTag(a)"> · {{ srcTag(a).text }}</span><p>{{ a.address || '位置未提供' }}</p></div>
+            <span>{{ notRecovered(a)?.text || endedDur(a) }}</span>
+          </div>
+          <details v-if="a.report"><summary>矿方原因与处置</summary><MineReport :alarm="a" /></details>
         </div>
         <p v-if="!recent.length" class="muted">{{ mine.alarmToday == null ? '报警数据未载入' : '近期列表中暂无该矿记录' }}</p>
       </section>
@@ -107,6 +111,7 @@ import { dbSentence } from '../../composables/useDataHealth'
 import { liveOf, what, full, unitText, notRecovered, endedDur, isLost, srcTag, repeatText, limitText, backText } from '../../utils/alarmText'
 import GasTrend from './GasTrend.vue'
 import MinePoints from './MinePoints.vue'
+import MineReport from './MineReport.vue'
 import WingTitle from './WingTitle.vue'
 import { REGIONS } from '../../config/mines'
 import SensorIcon from './SensorIcon.vue'
@@ -246,9 +251,13 @@ article.fault, article.warn { background: linear-gradient(100deg, #60331666, #37
 .reading small { font-size: 22px; }
 .empty { flex-direction: column; gap: 20px; padding: 48px 0 62px; color: #92b5d6; }
 .empty svg { color: #53d9e5; width: 60px; height: 60px; stroke-width: 2px; }
-.recent { margin-top: 24px; flex: none; }
+.recent { margin-top: 24px; flex: none; max-height: 410px; overflow-y: auto; scrollbar-color: #285173 transparent; }
+.record { border-bottom: 1px solid #12253b; }
+details { padding: 0 10px 10px; }
+summary { cursor: pointer; color: #7ed7fb; font-size: 16px; }
+summary:hover { color: white; }
 .recent > p { padding: 20px 8px; }
-.history { display: grid; grid-template-columns: 110px 1fr auto; gap: 10px; align-items: baseline; padding: 10px 8px; border-bottom: 1px solid #12253b; color: #99b1cd; font-size: 16px; }
+.history { display: grid; grid-template-columns: 110px 1fr auto; gap: 10px; align-items: baseline; padding: 10px 8px; color: #99b1cd; font-size: 16px; }
 .history b { color: #c4d9f0; font-weight: 500; font-size: 18px; }
 .history p { margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .history div { min-width: 0; }

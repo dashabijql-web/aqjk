@@ -38,7 +38,12 @@ public final class Rows {
      * @param minValue 报警期间最小值（MIN_VALUE）：低于下限报的（风速、氧气、井口温度等）看它
      */
     public record Alarm(String id, String sensor, String mine, String address, String unit, String type, LocalDateTime start,
-            LocalDateTime end, boolean ended, Double maxValue, String updated, Double minValue) {
+            LocalDateTime end, boolean ended, Double maxValue, String updated, Double minValue, MineReport report) {
+        public Alarm(String id, String sensor, String mine, String address, String unit, String type, LocalDateTime start,
+                LocalDateTime end, boolean ended, Double maxValue, String updated, Double minValue) {
+            this(id, sensor, mine, address, unit, type, start, end, ended, maxValue, updated, minValue, null);
+        }
+
         public Alarm(String id, String sensor, String mine, String address, String unit, String type, LocalDateTime start,
                 LocalDateTime end, boolean ended, Double maxValue, String updated) {
             this(id, sensor, mine, address, unit, type, start, end, ended, maxValue, updated, null);

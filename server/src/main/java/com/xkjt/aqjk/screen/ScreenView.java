@@ -78,7 +78,8 @@ public record ScreenView(String updateTime, String serverTime, String startedAt,
             List<String> companions, String sensorType, String sensorName, String address, Object value, String unit,
             Double alarmValue, String start, String end, Long seconds, boolean ongoing, String source, boolean unreported, String closeReason,
             int repeatCount,
-            String firstStart, boolean durationEstimated, boolean readingLost, String recoveredSince, String mergedFromId, boolean low) {}
+            String firstStart, boolean durationEstimated, boolean readingLost, String recoveredSince, String mergedFromId, boolean low,
+            String sensorCode, MineReport report) {}
 
     /** 一小时的计数；授权的矿报警都没载入过时全是 null。 */
     public record HourRow(String hour, Integer alarm, Integer fault, Integer info, Integer alarmPrev, Integer faultPrev) {}

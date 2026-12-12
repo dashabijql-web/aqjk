@@ -456,7 +456,7 @@ public class ScreenProjector {
                 e.gas() == null ? null : e.gas().key, List.copyOf(companions), st, SensorTypes.name(st, e.gas()), e.address(),
                 value, SensorTypes.unit(e.unit(), st, e.gas()), SensorTypes.analog(st) ? e.alarmValue() : null, DbTime.fmt(e.start()), end,
                 seconds, ongoing, e.source(), e.unreported(), ongoing ? null : e.closeReason(), times, DbTime.fmt(firstStart), estimated, readingLost, recoveredSince, mergedFrom,
-                e.low() && e.alarmValue() != null);
+                e.low() && e.alarmValue() != null, e.sensor(), e.report());
     }
 
     private static String level(Level lv) {
