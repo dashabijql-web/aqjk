@@ -9,7 +9,7 @@ export function mockBrief(data, date) {
   const point = mockPoints(a, data).points.find(p => p.kind === 'ch4')
   return { dates, due: dates[0], report: {
     date:day, mines:data.mines.length, missing:0, published:stamp(tick(day+' 07:30:00') + 24*HOUR), ai:false,
-    overview:`共记录报警${68+n}次，故障${23+n}次。`,
+    overview:`已收报警${68+n}次，故障${23+n}次。`,
     points:[
       { mineCode:a.code, sensorCode:point?.code, text:`${a.name}在 08:35 出现甲烷超限，峰值 1.12%，持续约 3 分钟。该测点已连续两天有超限记录。` },
       { mineCode:b.code, text:`${b.name}记录报警${14+n}次，较前一天增加 4 次。请核对同一测点反复报警的起止时间。` },

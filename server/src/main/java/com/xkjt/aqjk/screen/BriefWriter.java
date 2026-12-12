@@ -26,7 +26,7 @@ final class BriefWriter {
         var facts = BriefFacts.combine(rows);
         var mines = rows.stream().collect(Collectors.toMap(MineDay::code, Function.identity()));
         var points = new ArrayList<Point>();
-        var overview = "共记录报警" + facts.alarms().total() + "次，故障" + facts.faults().total() + "次。";
+        var overview = "已收报警" + facts.alarms().total() + "次，故障" + facts.faults().total() + "次。";
         // 同一测点的其余气体明细仍在 facts 中，优先给不同矿和不同测点留位置。
         var seen = new HashSet<String>();
         for (var g : facts.gas()) {
@@ -57,9 +57,18 @@ final class BriefWriter {
         }
         var first = facts.highlights().get(0);
         add(points, first.code(), "", first.name() + "的报警记录按开始时刻归入当天。核对跨日记录时，请同时查看前一天开始、当天仍在持续的报警。");
+        // 日常使用矿名。名称本身含禁词或过长时，用授权范围内的固定称谓保留可核验的事实。
+        if (points.size() < 4) {
+            String label = rows.size() == 1 ? "本矿" : "报警记录最多的矿井";
+            var m = mines.get(first.code());
+            add(points, first.code(), "", label + "已收报警" + first.alarms() + "次，故障" + m.faults().get(0) + "次。可打开单矿页核实涉及的测点和起止时刻。");
+            add(points, first.code(), "", label + "前一天记录报警" + first.previous() + "次。对照两天的记录时，请一并检查上传中断和事后补传的时段。");
+            add(points, first.code(), "", label + "甲烷和一氧化碳超限明细共" + m.gas().size() + "条。核实时请逐条查看开始时间、峰值和对应的报警上限。");
+            add(points, first.code(), "", label + "的报警次数按开始时刻归入当天。跨日持续的记录可从前一天的报警明细中查看。");
+        }
         var guidance = facts.gas().isEmpty() ? "今天交接班时，请核对各矿最近一次上传时间，遇到数据中断可先查看分站和相关测点的时间记录。"
                 : "今天交接班时，请回看气体超限前后的测点曲线，逐条核对矿方填写的原因、处置记录和实际结束时间。";
-        var comparison = "本日报警" + diff(facts.alarms().change()) + "，前七天日均" + number(facts.alarms().priorWeekAverage())
+        var comparison = "按已收记录，本日报警" + diff(facts.alarms().change()) + "，前七天日均" + number(facts.alarms().priorWeekAverage())
                 + "次，故障" + diff(facts.faults().change()) + "，前七天日均" + number(facts.faults().priorWeekAverage()) + "次。";
         return new Menu(facts, overview, List.copyOf(points), List.of(comparison, guidance,
                 "核对反复出现的记录时，请展开报警明细，确认每一次的开始和结束时刻，并与矿方反馈逐项比对。"));

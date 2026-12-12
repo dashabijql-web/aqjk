@@ -1,16 +1,21 @@
 export function validateBrief(view, mines, date) {
-  const { report, dates } = view
-  if (!Array.isArray(dates) || dates.length > 30 || dates.some(s => !/^\d{4}-\d\d-\d\d$/.test(s))) throw new Error('简报日期异常')
+  const { report, dates, due } = view
+  const day = s => typeof s === 'string' && /^\d{4}-\d\d-\d\d$/.test(s) && Number.isFinite(Date.parse(s)) && new Date(s).toISOString().startsWith(s)
+  if (!day(due) || !Array.isArray(dates) || dates.length > 30 || dates.some((s,i) => !day(s) || s > due ||
+      Date.parse(due) - Date.parse(s) >= 30 * 86400000 || i > 0 && s >= dates[i-1])) throw new Error('简报日期异常')
+  if (!report && (date || dates.length)) throw new Error('简报正文缺失')
   if (!report) return view
   const codes = new Set(mines.map(m => m.code))
-  if (report.date !== (date || dates[0]) || !dates.includes(report.date) || report.points.some(p => !codes.has(p.mineCode))) throw new Error('简报范围异常')
+  if (report.date !== (date || dates[0]) || !dates.includes(report.date) || !Number.isInteger(report.mines) || report.mines < 1 ||
+      !Number.isInteger(report.missing) || report.missing < 0 || report.mines + report.missing !== codes.size ||
+      report.points.some(p => !codes.has(p.mineCode))) throw new Error('简报范围异常')
   return view
 }
 export function briefText(r, mock) {
   return [r.date + ' 每日安全简报' + (mock ? '（演示）' : ''),
     `覆盖 ${r.mines} 矿` + (r.missing ? `，另有 ${r.missing} 矿缺数据，未计入汇总` : ''), r.overview,
     ...r.points.map((p, i) => `${i+1}. ${p.text}`), '今日关注', ...r.attention,
-    r.ai ? 'AI 生成，仅供参考' : '按已收到的记录汇总', `发布时间 ${r.published}（北京时间）`].join('\n')
+    r.ai ? 'AI 生成，仅供参考' : '按已收到的记录汇总', '零记录可能与缺传有关，请结合上传情况核实。', `发布时间 ${r.published}（北京时间）`].join('\n')
 }
 export async function copyBrief(r, mock) {
   const text = briefText(r, mock)

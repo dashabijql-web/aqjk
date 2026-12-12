@@ -7,10 +7,10 @@
       </header>
       <nav aria-label="近 30 天报告日">
         <label>报告日</label>
-        <button v-for="date in active?.dates" :key="date" :aria-current="date===report?.date" @click="load(date)">{{ date.slice(5).replace('-', ' / ') }}<i v-if="date===active.due">最新</i></button>
+        <button v-for="date in active?.dates" :key="date" :aria-current="date===(requested || report?.date)" @click="load(date)">{{ date.slice(5).replace('-', ' / ') }}<i v-if="date===active.due">最新</i></button>
       </nav>
       <main :aria-busy="busy">
-        <div v-if="error" class="empty">简报读取失败 <button @click="load()">重试</button></div>
+        <div v-if="error" class="empty">{{ requested || '' }} 简报读取失败 <button @click="load(requested)">重试</button></div>
         <template v-else-if="report">
           <div class="meta">{{ report.date }}<span>覆盖 {{ report.mines }} 矿</span><em v-if="report.missing">另有 {{ report.missing }} 矿缺数据，未计入</em></div>
           <strong>{{ report.overview }}</strong>
@@ -21,7 +21,7 @@
         </template>
         <div v-else class="empty">{{ busy ? '正在读取简报…' : '暂无已发布简报，每天 07:30 汇总前一天数据。' }}</div>
       </main>
-      <footer v-if="report"><span>{{ report.ai ? 'AI 生成，仅供参考' : '按已收到的记录汇总' }}</span>发布于 {{ report.published.slice(0,16) }}</footer>
+      <footer v-if="report"><span>{{ report.ai ? 'AI 生成，仅供参考' : '按已收记录汇总' }}，零记录可能与缺传有关</span>发布于 {{ report.published.slice(0,16) }}</footer>
     </section>
   </div>
 </template>
@@ -29,8 +29,8 @@
 import { ref, computed, inject, onMounted, onBeforeUnmount, watch } from 'vue'
 defineProps({ mock:Boolean })
 defineEmits(['jump'])
-const { active, close, load, busy, error, copy, copied } = inject('brief')
-const report = computed(() => active.value?.report)
+const { active, close, load, busy, error, requested, copy, copied } = inject('brief')
+const report = computed(() => busy.value || error.value ? null : active.value?.report)
 const exit = ref(null)
 const previous = document.activeElement
 onMounted(() => exit.value.focus())

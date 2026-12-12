@@ -39,6 +39,7 @@ class PointHistoryLiveTest {
         var guard = new MineAccessGuard(props);
         try (var local = LocalDb.open(dir.resolve("history.db"))) {
             var events = new HistoryEvents(oracle, local, props, DetectProperties.defaults());
+            var dailyRows = new java.util.ArrayList<BriefFacts.MineDay>();
             for (String key : List.of("sg", "xj", "tg")) {
                 var db = oracle.get(key);
                 db.refreshTablesAsync("历史联测");
@@ -103,6 +104,7 @@ class PointHistoryLiveTest {
                         }
                     }
                     var packet = BriefFacts.combine(rows);
+                    dailyRows.addAll(rows);
                     System.out.printf("BRIEF %s %s mines=%d alarms=%d faults=%d gas=%d%n", key, day, rows.size(),
                             packet.alarms().total(), packet.faults().total(), packet.gas().size());
                     continue;
@@ -167,6 +169,26 @@ class PointHistoryLiveTest {
                         assertThat(raw.size()).isEqualTo(series.rows().size() + series.duplicates());
                     }
                 }
+            }
+            if (Boolean.getBoolean("aqjk.brief.live")) {
+                assertThat(dailyRows.size()).isEqualTo(props.mines().size());
+                var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
+                int maxSingle = 0;
+                for (var row : dailyRows) {
+                    var menu = BriefWriter.prepare(List.of(row));
+                    var text = BriefWriter.template(menu);
+                    assertThat(BriefWriter.check(menu, text)).isNull();
+                    assertThat(text.points().stream().allMatch(p -> p.mineCode().equals(row.code()))).isTrue();
+                    maxSingle = Math.max(maxSingle, mapper.writeValueAsBytes(menu).length);
+                }
+                var menu = BriefWriter.prepare(dailyRows);
+                var text = BriefWriter.template(menu);
+                assertThat(BriefWriter.check(menu, text)).isNull();
+                assertThat(menu.facts().health().size()).isEqualTo(3);
+                assertThat(menu.facts().gas().size()).isEqualTo(dailyRows.stream().mapToInt(m -> m.gas().size()).sum());
+                System.out.printf("BRIEF GROUP date=%s mines=%d gas=%d reviews=%d factsBytes=%d menuBytes=%d maxSingleBytes=%d chars=%d%n",
+                        menu.facts().date(),dailyRows.size(),menu.facts().gas().size(),menu.facts().reviews().size(),
+                        mapper.writeValueAsBytes(menu.facts()).length,mapper.writeValueAsBytes(menu).length,maxSingle,text.size());
             }
         } finally {
             oracle.destroy();

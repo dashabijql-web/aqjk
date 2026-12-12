@@ -72,7 +72,13 @@ class BriefModel {
             var response = client.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() != 200) throw new IOException("模型服务不可用");
             try {
-                String content = json.readTree(response.body()).at("/choices/0/message/content").asString();
+                var envelope = json.reader().with(tools.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                        .readTree(response.body());
+                var choice = envelope == null ? null : envelope.at("/choices/0");
+                if (choice == null || !choice.at("/message/content").isString()
+                        || choice.has("finish_reason") && !"stop".equals(choice.path("finish_reason").asString("")))
+                    throw new IllegalArgumentException("模型未返回完整正文");
+                String content = choice.at("/message/content").asString();
                 var reader = json.readerFor(Text.class).with(tools.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
                         .with(tools.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
                 Text text = reader.readValue(content);

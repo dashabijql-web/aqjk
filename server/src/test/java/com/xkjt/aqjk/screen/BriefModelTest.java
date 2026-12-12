@@ -26,10 +26,14 @@ class BriefModelTest {
     @AfterEach void stop() { if (server != null) server.stop(0); }
 
     BriefModel model(int status, IntFunction<String> reply) throws IOException {
+        return endpoint(status, n -> json.writeValueAsString(Map.of("choices", List.of(Map.of("message", Map.of("content", reply.apply(n)))))));
+    }
+
+    BriefModel endpoint(int status, IntFunction<String> reply) throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
         server.createContext("/chat", exchange -> {
             received.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-            byte[] bytes = json.writeValueAsBytes(Map.of("choices", List.of(Map.of("message", Map.of("content", reply.apply(received.size()))))));
+            byte[] bytes = reply.apply(received.size()).getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(status, bytes.length);
             try (var out = exchange.getResponseBody()) { out.write(bytes); }
         });
@@ -46,6 +50,37 @@ class BriefModelTest {
             assertThat(draft.text().size()).isBetween(220,350);
         }
         assertThatThrownBy(() -> new BriefModel(json,"https://example.org/chat", "a")).isInstanceOf(IllegalArgumentException.class);
+    }
+    @Test void 名称含禁词或过长时模板仍能生成并保留本矿跳转() {
+        for (var code : List.of("安全", "测".repeat(70))) {
+            var choices = BriefWriter.prepare(List.of(sample(code,0,0)));
+            var text = BriefWriter.template(choices);
+            assertThat(BriefWriter.check(choices,text)).isNull();
+            assertThat(text.points()).allMatch(p -> p.mineCode().equals(code) && !p.text().contains(code));
+        }
+    }
+    @Test void 空响应_缺少正文_截断标识均不得发布为模型简报() throws Exception {
+        var valid = json.writeValueAsString(BriefWriter.template(menu));
+        var draft = endpoint(200,n -> switch(n) {
+            case 1 -> "";
+            case 2 -> "{\"choices\":[{\"message\":{\"content\":null}}]}";
+            default -> json.writeValueAsString(Map.of("choices",List.of(Map.of("finish_reason","length","message",Map.of("content",valid)))));
+        }).compose(menu);
+        assertThat(received).hasSize(3);
+        assertThat(draft.ai()).isFalse();
+        assertThat(BriefWriter.check(menu,draft.text())).isNull();
+    }
+    @Test void 超预算不截掉气体记录也不联网() throws Exception {
+        var a = sample("A",1,0);
+        var gas = new BriefFacts.Gas("A","A矿","s1","回风","甲烷","2026-12-12 08:02:00",null,
+                1.5,1.0,"%",null,null,"未收有效结束",2,false,"核实".repeat(2100),"MINE");
+        var row = new BriefFacts.MineDay(a.date(),a.code(),a.name(),a.db(),a.health(),a.alarms(),a.faults(),List.of(gas),List.of());
+        var choices = BriefWriter.prepare(List.of(row));
+        var draft = model(200,n -> "{}").compose(choices);
+        assertThat(received).isEmpty();
+        assertThat(draft.ai()).isFalse();
+        assertThat(draft.text().points().get(0).text()).contains("1.5%");
+        assertThat(choices.facts().gas()).containsExactly(gas);
     }
     @Test void 错矿_错点_数字对调_结论_超长全部拒绝() {
         var draft = BriefWriter.template(menu);

@@ -5,6 +5,7 @@ import { copyBrief } from '../utils/brief'
 export function useBrief(data, props, emit) {
   const latest = shallowRef(null), active = shallowRef(null), open = ref(false)
   const busy = ref(false), error = ref(false), copied = ref('')
+  const requested = ref()
   const key = `aqjk-brief-${props.mock ? 'demo' : 'live'}-${props.user?.username || ''}`
   const read = ref(localStorage.getItem(key))
   const unread = computed(() => !!latest.value?.report && latest.value.report.published !== read.value)
@@ -18,6 +19,7 @@ export function useBrief(data, props, emit) {
     request?.abort()
     const current = request = new AbortController()
     busy.value = true
+    requested.value = date
     error.value = false
     copied.value = ''
     try {
@@ -58,5 +60,5 @@ export function useBrief(data, props, emit) {
   }, { immediate:true })
   timer = setInterval(() => { if (!open.value && !document.hidden && !busy.value) load() }, 60000)
   onBeforeUnmount(() => { request?.abort(); clearInterval(timer); clearTimeout(toast) })
-  return { open, active, latest, busy, error, unread, mark, show, close, load, copy, copied }
+  return { open, active, latest, busy, error, requested, unread, mark, show, close, load, copy, copied }
 }
