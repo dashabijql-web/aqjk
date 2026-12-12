@@ -14,7 +14,6 @@ import java.util.Set;
 import java.util.function.Predicate;
 
 import com.xkjt.aqjk.oracle.DbTime;
-import com.xkjt.aqjk.screen.Codes.Level;
 import com.xkjt.aqjk.screen.RealtimeDetector.Derived;
 import com.xkjt.aqjk.screen.RealtimeDetector.Dir;
 import com.xkjt.aqjk.screen.RealtimeDetector.Ycbj;
@@ -33,7 +32,7 @@ import com.xkjt.aqjk.screen.Rows.Stat;
  *     另外时段长过 15 分钟、最小 ≤ 平均 ≤ 最大不成立、极值时刻比现在还晚 5 分钟以上的也不用</li>
  * <li>极值时刻所在的那 5 分钟里（含开始时正处在的状态），日表的实时读数带标校位（没挂超 30 分钟的）或故障位：不算；
  *     极值时刻落在矿上的标校记录（007）开始～结束之间的也不算（哈密的实时晚 2～3 分钟，用户 12-11 定，不留余量）</li>
- * <li>矿上报了的（同测点报警档、前后 2 分钟重叠）不另算；平台实时已经判出的（前后 3 分钟）也不另算，统计的峰值更极端就补到那条上</li>
+ * <li>矿上报了的（同测点报警档、前后 2 分钟重叠；只报着馈电异常 003 的不算，用户 12-12 定）不另算；平台实时已经判出的（前后 3 分钟）也不另算，统计的峰值更极端就补到那条上</li>
  * </ul>
  * 统计晚 5～10 分钟才到，判出来时多半已经过去了：直接是"已结束"；到时矿上还没有报警记录就记"矿上没传"。只在这个库的采集线程上用。
  */
@@ -107,7 +106,7 @@ final class StatDetector {
     List<Derived> cycle(LocalDateTime now, List<Stat> rows, Map<String, Sensor> sensors, List<AlarmEvent> ycbj, Lookup lookup) {
         Map<String, List<AlarmEvent>> alarmsOf = new HashMap<>(), faultsOf = new HashMap<>(), calOf = new HashMap<>();
         for (AlarmEvent e : ycbj) {
-            if (e.level() == Level.ALARM) alarmsOf.computeIfAbsent(e.sensor(), k -> new ArrayList<>(2)).add(e);
+            if (e.standsFor(true)) alarmsOf.computeIfAbsent(e.sensor(), k -> new ArrayList<>(2)).add(e);
             else if (e.type() != null && FAULT_TYPES.contains(e.type())) faultsOf.computeIfAbsent(e.sensor(), k -> new ArrayList<>(2)).add(e);
             else if (Codes.T_CALIBRATE.equals(e.type())) calOf.computeIfAbsent(e.sensor(), k -> new ArrayList<>(2)).add(e);
         }

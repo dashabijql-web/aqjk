@@ -727,7 +727,7 @@ final class DbCollector {
 
     /**
      * 矿上后来补传了报警记录（第二天整批重传等）：本机库里"矿上没传"的（内存里判定器手上的它们自己会对），对上了改成"后来补的"。
-     * 和实时判定一样看时间有没有重叠（前后放宽 2 分钟）；矿上结束后读数还超才另开的那种，不拿之前结束了的那条来对；没结束的老孤儿当它在开始那一刻结束
+     * 和实时判定一样看时间有没有重叠（前后放宽 2 分钟）、读数超限判的不拿馈电异常来对；矿上结束后读数还超才另开的那种，不拿之前结束了的那条来对；没结束的老孤儿当它在开始那一刻结束
      * （第十五轮 #10、#11：原来只看开始时间，10 秒就结束的短报警会把后面另开的并掉，漏传的长报警补传了又对不上）。
      */
     private void lateMerge(LocalDateTime now) {
@@ -742,7 +742,7 @@ final class DbCollector {
         for (Derived d : recentDerived.values()) {
             if (d.ycbj != Ycbj.UNREPORTED || d.active || inMemory.contains(d.uid)) continue;
             for (AlarmEvent e : alarmsOf.getOrDefault(d.sensor, List.of())) {
-                if (e.start().isAfter(d.end.plus(detectProps.matchSlack())) || e.until(now).isBefore(d.start.minus(detectProps.matchSlack()))
+                if (!e.standsFor(d.byValue()) || e.start().isAfter(d.end.plus(detectProps.matchSlack())) || e.until(now).isBefore(d.start.minus(detectProps.matchSlack()))
                         || detector.endedBefore(d, e, now)) continue;
                 d.ycbj = Ycbj.LATE_MERGED;
                 d.matchedKey = e.key();

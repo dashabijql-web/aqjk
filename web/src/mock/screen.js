@@ -245,6 +245,7 @@ for (const pair of (new URLSearchParams(location.search).get('states') || '').sp
 //   lost      CO 超限报着断了线：读数是断线前峰值
 //   back      矿上还报着 CO 超限、读数 20 分钟前就回到报警值以下
 //   low       风速低于下限（张双楼 12-12 真报过）：进行中，报警值给的是下限
+//   feed      CO 测点的馈电异常挂了 2 小时，开页 10 秒后真超限、矿上没报超限：换成平台那条（超限·馈电异常，该弹该响），2 分钟后恢复、退回馈电异常（不该再弹）
 //   calib     平台判的 CO 超限，读数没恢复、进了标校才结束（"最近恢复"里要写明）
 //   removed   报着 CO 超限、测点被删了（mines[].gasRemoved）
 const CASES = new Set((new URLSearchParams(location.search).get('cases') || '').split(',').filter(Boolean))
@@ -258,6 +259,11 @@ const REMOVED = [] // 报着气体报警被删的测点：{ e, at }
   if (has('lost')) state.events.push(co(3, 1200, 7200, { lost: true, companions: ['004'] }))
   if (has('back')) state.events.push(co(1, 3600, 7200, { backSince: now0 - 1200000 }))
   if (has('low')) state.events.push({ id: `m${seq++}`, mineCode: '620823009203', type: '001', sensorType: '0002', sensorName: '风速', address: '21采区回风风速', value: 0.1, unit: 'm/s', alarmValue: 0.25, low: true, start: now0 - 150000, dur: 3600 })
+  if (has('feed')) {
+    const at = now0 + 10000, dur = 120
+    state.events.push(co(1, 7200, 14400, { id: '62082300920101MN0004A3|003|demo', type: '003', gas: undefined, peak: undefined, coveredFrom: at, coveredTo: at + dur * 1000 }))
+    state.events.push(co(1, -10, dur, { id: 'RT|62082300920101MN0004A3|HIGH|demo', source: 'REALTIME', withFeed: true }))
+  }
   if (has('calib')) state.events.push(co(1, 400, 250, { id: 'RT|62082300920101MN0004A2|HIGH|demo', source: 'REALTIME', closeReason: 'ENTERED_CALIBRATION' }))
   if (has('removed')) REMOVED.push({ e: co(2, 900, 7200), at: now0 - 120000 })
   const feed = ['001', '1004', 0, 12, [['A4301采面-回风巷馈电', null]]] // 赛尔六矿，12-11 真有一天报了 515 次
@@ -373,7 +379,7 @@ function toAlarm(e, now) {
     typeName: typeNameOf(e.type, e.sensorType),
     level: levelOf(e),
     gas,
-    companions: e.companions || [], // 同一事件里一起报的别的类型（如超限时一起报的断电 002）
+    companions: e.companions || (ongoing && e.withFeed ? ['003'] : []), // 同一事件里一起报的别的类型（如超限时一起报的断电 002）
     sensorType: e.sensorType,
     sensorName: e.sensorName,
     address: e.address,
@@ -486,7 +492,7 @@ function snapshot() {
   const sinceToday = (e) => e.start >= dayStart && e.start <= now // 报警、合并后的一次都能用
   const sameTimeYesterday = (e) => e.start >= dayStart - 86400000 && e.start <= now - 86400000
   const seen = state.events.filter((e) => e.start <= now && (e.visibleFrom || 0) <= now)
-  const live = seen.filter((e) => ongoingAt(e, now))
+  const live = seen.filter((e) => ongoingAt(e, now) && !(now >= e.coveredFrom && now < e.coveredTo))
   const allRuns = runsOf(seen, now)
   const dbs = Object.fromEntries(Object.keys(DBS).map((db) => [db, dbState(db, now)]))
 

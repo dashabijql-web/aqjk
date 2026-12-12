@@ -68,6 +68,16 @@ public record AlarmEvent(String key, String mine, String sensor, String sensorTy
         return Codes.level(type, sensorType);
     }
 
+    /**
+     * 矿上这条能不能顶平台判的那种（能顶的：平台不另报、拿它来"对上"）：报警档的都能，只有<b>馈电异常 003 顶不了读数超限的</b>——
+     * 它能挂好几天，挂着的时候真超限，页面上只有旧的"馈电异常"，不响、峰值也留不下（用户 12-12 定，第十五轮 #32）。断电 002 照旧能顶。
+     *
+     * @param byValue 平台那条是读数到了报警值判的（不是只靠状态位）
+     */
+    boolean standsFor(boolean byValue) {
+        return level() == Level.ALARM && !(byValue && Codes.T_FEED.equals(type));
+    }
+
     /** 报警持续到什么时候：结束了是结束时间（读不出来当开始时间），没结束是 now（矿的钟比库快、开始时间比 now 还晚时是开始时间，别倒过来）。 */
     public LocalDateTime until(LocalDateTime now) {
         return ended ? (end == null ? start : end) : now.isAfter(start) ? now : start;

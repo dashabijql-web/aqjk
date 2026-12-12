@@ -338,25 +338,31 @@ public class Reconcile {
         eqA("alarms[] 进行中故障档 = kpi.faultNow", lng(kpi.get("faultNow")), ongoingFault);
     }
 
-    /** 平台那层自己对不对：记"矿上没传"的，报警表里确实没有（前后 2 分钟，同一测点的报警档）；记"对上了"的，矿上那条在。 */
+    /**
+     * 平台那层自己对不对：记"矿上没传"的，报警表里确实没有（前后 2 分钟，同一测点的报警档）；记"对上了"的，矿上那条在。
+     * 读数超限判的（编号里是 HIGH / LOW），矿上的馈电异常 003 不算：只报着馈电异常的要另报，也不能拿它来对（用户 12-12 定）。
+     */
     static void checkLocal(Facts f, LocalDateTime now) {
         section("A 档 · 平台判的（本机库：没对上 " + f.platform.size() + " 条、对上 " + f.matched.size() + " 条）");
         Set<String> ids = Stream.of(f.alarms, f.open, f.ended).flatMap(List::stream).map(Alarm::id).collect(Collectors.toSet());
         for (Alarm p : f.platform) {
             if (!p.unreported() || p.end() == null || LocalDateTime.parse(p.end(), F).isAfter(now.minusMinutes(40))) continue; // 补传的最晚等到对账（30 分钟）才改
             String lo = LocalDateTime.parse(p.start(), F).minusMinutes(2).format(F), hi = LocalDateTime.parse(p.end(), F).plusMinutes(2).format(F);
-            List<String> hit = f.alarms.stream().filter(a -> a.sensor().equals(p.sensor()) && "alarm".equals(a.lv()) && between(a.start(), lo, hi)).map(Alarm::id).toList();
+            List<String> hit = f.alarms.stream().filter(a -> a.sensor().equals(p.sensor()) && "alarm".equals(a.lv()) && !(byValue(p) && "003".equals(a.type())) && between(a.start(), lo, hi)).map(Alarm::id).toList();
             if (!hit.isEmpty()) badA++;
             if (!hit.isEmpty() || detail) System.out.println((hit.isEmpty() ? "   ok  " : "  ✗    ") + p.id() + " 记的是矿上没传" + (hit.isEmpty() ? "" : "，报警表里有 " + hit));
         }
         String from = now.minusHours(40).format(F);
         for (Alarm p : f.matched) {
             if (p.start().compareTo(from) < 0) continue;
-            boolean ok = p.matched() != null && ids.contains(p.matched());
+            boolean there = p.matched() != null && ids.contains(p.matched()), feed = byValue(p) && p.matched() != null && p.matched().contains("|003|");
+            boolean ok = there && !feed;
             if (!ok) badA++;
-            if (!ok || detail) System.out.println((ok ? "   ok  " : "  ✗    ") + p.id() + " 对上 " + p.matched() + (ok ? "" : "，报警表里没有这条"));
+            if (!ok || detail) System.out.println((ok ? "   ok  " : "  ✗    ") + p.id() + " 对上 " + p.matched() + (ok ? "" : feed ? "，是馈电异常、不该拿来对" : "，报警表里没有这条"));
         }
     }
+    /** 平台判的这条是读数到了报警值判的（不是只靠状态位） */
+    static boolean byValue(Alarm p) { return p.id().contains("|HIGH|") || p.id().contains("|LOW|"); }
 
     /** 计数：今日报警 / 故障（合并后的次数、原始条数）、较昨日、逐小时、近 24 小时 CO 超限；平台判的、没对上的并进来。 */
     static void checkCounts(Map<String, Object> s, List<Mine> mines, LocalDateTime now, Facts f) {
@@ -436,7 +442,7 @@ public class Reconcile {
     /**
      * 进行中（B 档，首页接口字段.md 的 alarms[] 一节）。矿上报的：这个测点这种类型最新的一条没结束 ∩ 实时表 WARN_STATUS 同类型；平台对上了、按实时值看着没完的
      * （本机库里还 ACTIVE）不看 WARN_STATUS。同一测点 10 分钟内开始的没结束的别的类型并成一件，主报警超限优先、再报警档。平台判的没结束的：同测点矿上正报着
-     * 报警档的不另算，矿上只报着故障的合成一件算报警。
+     * 报警档的不另算，矿上只报着故障的合成一件算报警；矿上只报着馈电异常、平台判着读数超限的，是一件、主报警是平台那条、馈电异常做伴生。
      * 有两种要看后端记着的历史、光查库定不了的，给个范围：甲烷 / CO 报着警断了线的（照挂不照挂看断线前那份快照）、矿上报了 24 小时以上而此刻读数正常的
      * （读数正常满 24 小时才退出，从后端启动后算起）。
      */
@@ -483,6 +489,7 @@ public class Reconcile {
                     if ("fault".equals(lv)) faLess++; else alLess++;
                 }
                 if (p != null && !"alarm".equals(lv)) { lv = "alarm"; list.add(p.id()); }
+                else if (p != null && byValue(p) && hit != null && "003".equals(hit.type()) && mine.stream().noneMatch(a -> Set.of("001", "002").contains(a.type()))) checkFeed(s1, s2, p);
                 if ("alarm".equals(lv) || "warn".equals(lv)) al++; else if ("fault".equals(lv)) fa++;
             }
             range(m.name() + " 进行中报警", lng(j1.get(m.code()).get("alarmNow")), lng(j2.get(m.code()).get("alarmNow")), al - alLess, al + alMore);
@@ -490,6 +497,13 @@ public class Reconcile {
             if (!unsure.isEmpty()) System.out.println("      光查库定不了的（上面给的范围）：" + unsure);
             if (detail && !list.isEmpty()) System.out.println("      SQL 的进行中：" + list);
         }
+    }
+    /** 矿上只报着馈电异常、平台判着读数超限：接口进行中那一行是平台这条、馈电异常在伴生里（两次取的里有一次对就行） */
+    static void checkFeed(Map<String, Object> s1, Map<String, Object> s2, Alarm p) {
+        boolean ok = Stream.of(s1, s2).flatMap(s -> list(s.get("alarms")).stream()).map(Reconcile::map)
+                .anyMatch(x -> Boolean.TRUE.equals(x.get("ongoing")) && p.id().equals(str(x.get("id"))) && list(x.get("companions")).contains("003"));
+        if (!ok) badB++;
+        System.out.println((ok ? "   ok  " : "  ✗    ") + p.id() + " 矿上只报着馈电异常：进行中" + (ok ? "以它为主、馈电异常伴生" : "没有以它为主的那一行"));
     }
     /** 此刻读数正常：近 30 分钟有读数，状态位没有超限、断电、标校、故障，有报警值的没到报警值 */
     static boolean normal(Sensor x, LocalDateTime dn) {

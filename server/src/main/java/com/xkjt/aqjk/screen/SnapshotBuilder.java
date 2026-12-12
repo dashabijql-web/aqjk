@@ -363,13 +363,14 @@ final class SnapshotBuilder {
     }
 
     /**
-     * 平台判的、没结束的一条（3.9a）。同一测点矿上正报着报警档的：只出矿上那条（平台这条马上会"对上"）；矿上只报着断线 / 故障 / 预警的：
-     * 合成一条，平台这条为主、矿上的做伴生。测点断线 / 故障时读数不可信（平台判的甲烷 / CO 断线照挂，峰值是断线前的）。
+     * 平台判的、没结束的一条（3.9a）。同一测点矿上正报着报警档的：只出矿上那条（平台这条马上会"对上"）；矿上只报着断线 / 故障 / 预警的，
+     * 或只报着馈电异常、平台是读数超限判的（用户 12-12 定）：合成一条，平台这条为主、矿上的做伴生。测点断线 / 故障时读数不可信（平台判的甲烷 / CO 断线照挂，峰值是断线前的）。
      */
     private LiveAlarm platformLive(AlarmEvent e, Sensor s, LiveAlarm mine, LocalDateTime now) {
-        if (mine != null && mine.event().level() == Level.ALARM) return null;
         List<String> comp = List.of();
         if (mine != null) {
+            boolean byValue = e.alarmValue() != null; // 读数超限判的带着报警值，只靠状态位判的没有
+            if (mine.event().standsFor(byValue) || (byValue && mine.companions().contains(Codes.T_CUTOFF))) return null; // 馈电异常为主、断电伴生的也算矿上报着
             List<String> c = new ArrayList<>(mine.companions());
             c.add(mine.event().type());
             comp = c.stream().distinct().sorted().toList();
@@ -391,8 +392,12 @@ final class SnapshotBuilder {
             for (AlarmEvent e : events) {
                 if (e.fromMine() || !e.ended() || !"MINE_OFFLINE".equals(e.closeReason()) || e.gas() == null || e.level() != Level.ALARM) continue;
                 if (e.end() == null || e.end().isBefore(lastSeen.minusMinutes(30))) continue;
-                if (out.stream().anyMatch(a -> a.event().sensor().equals(e.sensor()))) continue;
-                out.add(platformLive(e, byCode.get(e.sensor()), null, now));
+                // 同测点矿上也报着：顶得了的只给矿上那条；只报着馈电异常的换成平台这条（馈电异常做伴生）
+                LiveAlarm same = out.stream().filter(a -> a.event().sensor().equals(e.sensor())).findFirst().orElse(null);
+                LiveAlarm a = platformLive(e, byCode.get(e.sensor()), same, now);
+                if (a == null) continue;
+                out.remove(same);
+                out.add(a);
             }
         out.sort(Comparator.comparing((LiveAlarm a) -> a.event().start()).reversed().thenComparing(a -> a.event().key()));
         return List.copyOf(out);

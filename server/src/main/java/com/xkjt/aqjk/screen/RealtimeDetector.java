@@ -29,7 +29,8 @@ import com.xkjt.aqjk.screen.Rows.Sensor;
  * <li>不判：分站电源 4002（算故障）；状态位带故障（16 / 32 / 64 / 128）或矿上正报着断线、基站断电、基站不通（004～006）；
  *     读数 30 分钟没更新；矿离线；<b>标校只认实时状态位带标校（4）</b>，前后不留余量，标校位连着挂 30 分钟以上不再信</li>
  * <li>矿上已经报着（或刚结束 90 秒以内的旧读数；哈密能源实时晚将近 3 分钟，放宽到 4 分钟）的不另开；平台先判出、矿上后来报的，记"对上了"，以矿上那条为准；
- *     矿上那条结束 90 秒后读数还超着，另开一条接着报</li>
+ *     矿上那条结束 90 秒后读数还超着，另开一条接着报。<b>矿上只报着馈电异常 003 的不算"已经报着"</b>：读数超了照样另报、也不拿它来对
+ *     （用户 12-12 定；只报着断电 002 的照旧不另报，读数没超、只有状态位带着的也照旧，见 {@link AlarmEvent#standsFor}）</li>
  * <li>读数回到解除值以下就结束；3 分钟内又越限算同一次（接着原来那条，次数 +1；方向不同、或原来那条已经对上矿上记录的另开，第十五轮 #1）</li>
  * <li>中途断线 / 故障：井下甲烷、CO 照挂（读不到不等于安全，用户 12-11 同意），别的就此结束；测点连着两轮不见了算删了、结束；矿离线结束</li>
  * <li>判出来先算"等矿上的报警记录"，90 秒还没对上才记"矿上没传"</li>
@@ -126,6 +127,11 @@ final class RealtimeDetector {
                 d.dirty = false;
                 d.writtenAt = now;
             }
+        }
+
+        /** 读数到了报警值判的（不是只靠状态位） */
+        boolean byValue() {
+            return dir != Dir.STATUS;
         }
 
         /** 没对上矿上的报警记录（还在等、或等过了没有）：这种才单独算一条报警 */
@@ -392,9 +398,11 @@ final class RealtimeDetector {
         }
         // 对上的矿上那条已经结束了，读数还超着：原来那条跟着矿上的收尾，下面另开一条接着报（和"矿上先报的、结束后读数还超"一样）。
         // 不这样的话对上了的不再显示、矿上那条又结束了，读数超多久页面上都没有（3.10e 查出来的，3.5 起就有）
-        if (live && d.ycbj.matched() && (d.dir == Dir.HIGH ? hi : d.dir == Dir.LOW ? lo : bits != 0) && !coveredByYcbj(s.mine(), t, ycbj, now)) {
+        // 只靠状态位判的、对上的是馈电异常，读数后来真超了：馈电异常顶不了超限，也这样另开（12-12）
+        if (live && d.ycbj.matched() && (d.dir == Dir.HIGH ? hi : d.dir == Dir.LOW ? lo : bits != 0)
+                && !coveredByYcbj(s.mine(), t, ycbj, now, d.byValue() || hi || lo)) {
             LocalDateTime end = d.lastSeen;
-            for (AlarmEvent e : ycbj) if (e.key().equals(d.matchedKey)) end = e.until(now);
+            for (AlarmEvent e : ycbj) if (e.ended() && e.key().equals(d.matchedKey)) end = e.until(now);
             close(d, end, "YCBJ_ENDED");
             closedFrame.remove(s.code()); // 就是要拿这条读数另开
             live = false;
@@ -420,7 +428,7 @@ final class RealtimeDetector {
             return;
         }
         Dir dir = hi ? Dir.HIGH : lo ? Dir.LOW : bits != 0 ? Dir.STATUS : null;
-        if (dir == null || coveredByYcbj(s.mine(), t, ycbj, now) || calTail) return;
+        if (dir == null || coveredByYcbj(s.mine(), t, ycbj, now, dir != Dir.STATUS) || calTail) return;
         if (t.equals(closedFrame.get(s.code()))) return; // 矿离线、断线恢复了，可还是收尾前那条读数：等新的来
         LocalDateTime start = t;
         if (dir == Dir.STATUS) {
@@ -480,10 +488,10 @@ final class RealtimeDetector {
         return since != null && !s.valueTime().isBefore(since.plus(p.calibrateStuck()));
     }
 
-    /** 矿上已经报着，或者刚结束、这条读数还是结束前的（读数时间 ≤ 结束 + 90 秒；哈密能源 4 分钟，见 {@link DetectProperties#mineEndSlack}）：不另开 */
-    private boolean coveredByYcbj(String mine, LocalDateTime t, List<AlarmEvent> ycbj, LocalDateTime now) {
+    /** 矿上已经报着，或者刚结束、这条读数还是结束前的（读数时间 ≤ 结束 + 90 秒；哈密能源 4 分钟，见 {@link DetectProperties#mineEndSlack}）：不另开。byValue：这次是读数超了（馈电异常不算） */
+    private boolean coveredByYcbj(String mine, LocalDateTime t, List<AlarmEvent> ycbj, LocalDateTime now, boolean byValue) {
         for (AlarmEvent e : ycbj) // 没结束的就是正报着（不拿 now 去比：矿的钟可能比库快）
-            if (!e.start().isAfter(t.plus(p.matchSlack())) && (!e.ended() || !e.until(now).isBefore(t.minus(p.endSlack(mine))))) return true;
+            if (e.standsFor(byValue) && !e.start().isAfter(t.plus(p.matchSlack())) && (!e.ended() || !e.until(now).isBefore(t.minus(p.endSlack(mine))))) return true;
         return false;
     }
 
@@ -544,12 +552,12 @@ final class RealtimeDetector {
         d.dirty = true;
     }
 
-    /** 和矿上的报警对：同一测点、报警档、时间前后放宽 2 分钟有重叠 */
+    /** 和矿上的报警对：同一测点、报警档（读数超限判的不拿馈电异常来对）、时间前后放宽 2 分钟有重叠 */
     private void match(Derived d, LocalDateTime now, List<AlarmEvent> ycbj) {
         if (d.ycbj.matched()) return;
         LocalDateTime from = d.start.minus(p.matchSlack()), to = d.until(now).plus(p.matchSlack());
         for (AlarmEvent e : ycbj) {
-            if (e.start().isAfter(to) || e.until(now).isBefore(from) || d.knownEnded.contains(e.key())) continue;
+            if (!e.standsFor(d.byValue()) || e.start().isAfter(to) || e.until(now).isBefore(from) || d.knownEnded.contains(e.key())) continue;
             if (endedBefore(d, e, now)) continue;
             d.ycbj = d.ycbj == Ycbj.UNREPORTED && !d.active ? Ycbj.LATE_MERGED : Ycbj.MERGED;
             d.matchedKey = e.key();
