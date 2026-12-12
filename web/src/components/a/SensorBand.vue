@@ -10,7 +10,7 @@
     </div>
     <div class="cells">
       <div v-for="k in kinds" :key="k.key" class="cell" :class="{ warn: k.online < k.total }" @mouseenter="hover = k.key" @mouseleave="hover = null">
-        <div class="lb"><SensorIcon v-if="fusion" :kind="k.key" />{{ k.name }}</div>
+        <div class="lb"><SensorIcon v-if="fusion || icons" :kind="k.key" />{{ k.name }}</div>
         <div class="v"><b class="num">{{ k.online ?? '—' }}</b><i>/{{ k.total ?? '—' }}</i></div>
         <!-- 片区：没取到（库断）写靛紫"—"、不变橙；没有这类测点写灰"—"；停住的旧数压暗（A5） -->
         <!-- 融合版的横条：全在线时压暗，有掉线才亮橙（红色只代表报警，不用） -->
@@ -43,6 +43,7 @@ import { LITE } from '../../config/lite'
 
 const props = defineProps({
   fusion: Boolean,
+  icons: Boolean, // 名字前面加线条小图标（?layout=clear，第 3 样）
   kinds: { type: Array, required: true },
   mines: { type: Array, default: () => [] }, // 带 dq 的矿（A5：标哪些矿的数据滞后 / 中断）
 })

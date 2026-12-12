@@ -38,7 +38,7 @@
       </aside>
 
       <!-- 地图下方：传感器在线（2026-12-09 领导要） -->
-      <SensorBand :fusion="fusion" v-if="data.sensorKinds" class="sband" :kinds="data.sensorKinds" :mines="data.mines" />
+      <SensorBand :fusion="fusion" :icons="clear" v-if="data.sensorKinds" class="sband" :kinds="data.sensorKinds" :mines="data.mines" />
 
       <!-- 右翼：实时报警、11 矿名册 -->
       <aside class="wing right">

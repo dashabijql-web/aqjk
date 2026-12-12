@@ -19,3 +19,9 @@
 
 /* 实时报警：1 张大卡 + 3 条细条 + "另有…" + 最近恢复 2 行，比原来锁的 392 多要 12px，从名册底下的空里补 */
 .layout-a.clear .wing.right > section:first-child { height: 404px; }
+
+/* 底栏 7 类加线条图标（第 3 样）：放在名字和数字左边、占两行高，和顶上四个大数字的图标一个样子；有不在线的那格，图标跟着变橙 */
+.layout-a.clear .sband .lb { letter-spacing: 0; padding-left: 39px; }
+.layout-a.clear .sband .v { padding-left: 39px; }
+.layout-a.clear .sband .lb svg { position: absolute; left: 6px; top: 11px; width: 32px; color: #8fe9ff; filter: drop-shadow(0 0 4px rgba(34, 228, 255, 0.55)); }
+.layout-a.clear .sband .warn .lb svg { color: #ffc47e; filter: drop-shadow(0 0 4px rgba(255, 154, 46, 0.6)); }
