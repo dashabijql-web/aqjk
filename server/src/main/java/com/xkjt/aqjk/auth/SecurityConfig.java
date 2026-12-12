@@ -80,7 +80,7 @@ public class SecurityConfig {
 
     /** 同时登录几处：会话登记表；会话销毁时要靠 HttpSessionEventPublisher 通知它。 */
     @Bean
-    LoginPlaces sessionRegistry() { return new LoginPlaces(System::currentTimeMillis); }
+    LoginPlaces sessionRegistry(RememberMeTokens tokens) { return new LoginPlaces(System::currentTimeMillis,tokens); }
 
     @Bean
     HttpSessionEventPublisher httpSessionEventPublisher() { return new HttpSessionEventPublisher(); }
@@ -125,7 +125,7 @@ public class SecurityConfig {
                 .deleteCookies("JSESSIONID"))
             // spa()：令牌放 Cookie、请求头带明文或 Xor 编码的都认（7.0 起官方提供）；仓库换成上面那个（同一种），退出时要用
             .csrf(c -> c.spa().csrfTokenRepository(csrfRepo))
-            .sessionManagement(s -> s.sessionAuthenticationStrategy(registry.strategy(tokens)))
+            .sessionManagement(s -> s.sessionAuthenticationStrategy(registry.strategy()))
             // 旧标签页的迟到请求只作废旧会话，不能清掉新标签页刚续上的设备登录。
             .addFilter(new ConcurrentSessionFilter(registry,json::kicked))
             .exceptionHandling(e -> e

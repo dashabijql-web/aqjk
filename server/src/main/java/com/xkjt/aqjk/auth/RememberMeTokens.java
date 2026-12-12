@@ -73,6 +73,13 @@ public class RememberMeTokens {
         jdbc.update("DELETE FROM persistent_logins WHERE series = ?", series);
     }
 
+    /** 名额上限下调时可能同时释放多处，SQLite 单条删除保持原子性。 */
+    void deleteDevices(List<String> devices) {
+        if (devices.isEmpty()) return;
+        String marks = String.join(",", java.util.Collections.nCopies(devices.size(), "?"));
+        jdbc.update("DELETE FROM persistent_logins WHERE series IN (" + marks + ")", devices.toArray());
+    }
+
     /** 删这个账号所有电脑的（改密、停用、改范围、踢下线、角色不许用时）。返回删了几条。 */
     public int deleteUser(String username) {
         return jdbc.update("DELETE FROM persistent_logins WHERE username = ?", username);

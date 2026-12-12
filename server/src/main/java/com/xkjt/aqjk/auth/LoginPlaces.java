@@ -3,6 +3,7 @@ package com.xkjt.aqjk.auth;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.LongSupplier;
 
 import org.springframework.security.core.session.SessionInformation;
@@ -16,10 +17,11 @@ final class LoginPlaces extends SessionRegistryImpl {
     private record Place(long order, long last) {}
     private final Map<String,Place> places = new HashMap<>();
     private final LongSupplier now;
+    private final RememberMeTokens tokens;
     private long sequence;
     private final Map<String,String> remembered = new HashMap<>();
 
-    SessionAuthenticationStrategy strategy(RememberMeTokens tokens) {
+    SessionAuthenticationStrategy strategy() {
         var rotate = new ChangeSessionIdAuthenticationStrategy();
         return (auth,request,response) -> {
             rotate.onAuthentication(auth,request,response);
@@ -43,33 +45,44 @@ final class LoginPlaces extends SessionRegistryImpl {
         return true;
     }
 
-    LoginPlaces(LongSupplier now) { this.now = now; }
+    LoginPlaces(LongSupplier now, RememberMeTokens tokens) {
+        this.now = now;
+        this.tokens = tokens;
+    }
 
     @Override public synchronized void registerNewSession(String id, Object principal) {
         register(id,principal,null);
     }
 
     private void register(String id, Object principal, String series) {
-        if (series != null) {
-            for (var prior : getAllSessions(principal,false)) {
-                if (series.equals(remembered.get(prior.getSessionId()))) {
-                    prior.expireNow();
-                    remembered.remove(prior.getSessionId());
-                }
+        long at = now.getAsLong();
+        long cutoff = at-60_000;
+        int limit = principal instanceof AqjkUser u ? u.maxSessions() : 1;
+        var active = getAllSessions(principal,false);
+        var replaced = active.stream().filter(s -> series != null && series.equals(remembered.get(s.getSessionId()))).toList();
+        active.removeAll(replaced);
+        active.removeIf(s -> id.equals(s.getSessionId()));
+        var victims = active.stream()
+                .sorted(Comparator.comparing((SessionInformation s) -> places.get(s.getSessionId()).last()>cutoff)
+                        .thenComparingLong(s -> places.get(s.getSessionId()).order()))
+                .limit(Math.max(0,active.size()+1-limit)).toList();
+        var devices = victims.stream().map(s -> remembered.get(s.getSessionId())).filter(Objects::nonNull).toList();
+        // 先用一条语句撤销全部被释放设备的自动登录。写失败时不改变已有名额。
+        if (!devices.isEmpty()) {
+            try { tokens.deleteDevices(devices); }
+            catch (RuntimeException ex) {
+                var failure = new SessionAuthenticationException("暂时无法释放登录名额");
+                failure.initCause(ex);
+                throw failure;
             }
+        }
+        for (var old : java.util.stream.Stream.concat(replaced.stream(),victims.stream()).toList()) {
+            remembered.remove(old.getSessionId());
+            old.expireNow();
         }
         super.registerNewSession(id,principal);
         if (series != null) remembered.put(id,series);
-        long at = now.getAsLong();
         places.put(id,new Place(++sequence,at));
-        int limit = principal instanceof AqjkUser u ? u.maxSessions() : 1;
-        var active = getAllSessions(principal,false);
-        if (active.size() <= limit) return;
-        long cutoff = at-60_000;
-        active.stream().filter(s -> !s.getSessionId().equals(id))
-                .sorted(Comparator.comparing((SessionInformation s) -> places.get(s.getSessionId()).last()>cutoff)
-                        .thenComparingLong(s -> places.get(s.getSessionId()).order()))
-                .limit(active.size()-limit).forEach(SessionInformation::expireNow);
     }
 
     @Override public synchronized void removeSessionInformation(String id) {

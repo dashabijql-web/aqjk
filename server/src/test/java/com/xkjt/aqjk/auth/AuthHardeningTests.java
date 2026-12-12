@@ -157,6 +157,27 @@ class AuthHardeningTests extends AuthTestBase {
         mvc.perform(get("/api/auth/state").session(session(latest))).andExpect(status().isOk());
     }
 
+    @Test void 已关闭的设备被释放名额时立即撤销自动登录_其他设备不受影响() throws Exception {
+        var closed = login("zhang",PASS,true,"10.3.0.1");
+        var second = login("zhang",PASS,true,"10.3.0.2");
+        assertThat(tokens.countUser("zhang")).isEqualTo(2);
+        var third = login("zhang");
+        assertThat(tokens.countUser("zhang")).isOne();
+        mvc.perform(get("/api/auth/me").cookie(remember(closed))).andExpect(jsonPath("$.authenticated").value(false));
+        for(var online:List.of(second,third))
+            mvc.perform(get("/api/auth/state").session(session(online))).andExpect(status().isOk());
+        mvc.perform(get("/api/auth/state").cookie(remember(second))).andExpect(status().isOk());
+        mvc.perform(get("/api/auth/state").session(session(third))).andExpect(status().isOk());
+    }
+
+    @Test void 续登录后再被挤掉也撤销该设备_普通超时仍能续() throws Exception {
+        var first=login("zhang",PASS,true,"10.3.0.1");
+        var renewed=mvc.perform(get("/api/auth/state").cookie(remember(first))).andExpect(status().isOk()).andReturn();
+        login("zhang");login("zhang");
+        assertThat(tokens.countUser("zhang")).isZero();
+        mvc.perform(get("/api/auth/me").cookie(remember(renewed))).andExpect(jsonPath("$.authenticated").value(false));
+    }
+
     // ---------- 3 会话 ----------
 
     @Test
