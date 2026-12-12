@@ -12,14 +12,23 @@ import com.xkjt.aqjk.auth.scope.MineAccessGuard;
 import com.xkjt.aqjk.auth.scope.RequireMineScope;
 import com.xkjt.aqjk.oracle.DbTime;
 import com.xkjt.aqjk.screen.ReviewStore;
+import com.xkjt.aqjk.screen.GasTrial;
 
 @RestController
 public class ReviewController {
     private final MineAccessGuard guard;
     private final ReviewStore store;
-    public ReviewController(MineAccessGuard guard, ReviewStore store) {
+    private final GasTrial trial;
+    public ReviewController(MineAccessGuard guard, ReviewStore store, GasTrial trial) {
         this.guard = guard;
         this.store = store;
+        this.trial = trial;
+    }
+
+    @RequireMineScope
+    @GetMapping("/api/mine/gas-trial")
+    public GasTrial.View trial(@AuthenticationPrincipal AqjkUser user, @RequestParam String mineCode) {
+        return trial.read(guard.require(user,mineCode));
     }
 
     @RequireMineScope

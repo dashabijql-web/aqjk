@@ -144,6 +144,15 @@ class ScreenApiTest {
     }
 
     @Test
+    void 试算只准查授权单矿_未配置时不返回旧批次() throws Exception {
+        var session = login("xinan");
+        mvc.perform(get("/api/mine/gas-trial").session(session).param("mineCode",XINAN))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.mineCode").value(XINAN)).andExpect(jsonPath("$.batch").doesNotExist());
+        mvc.perform(get("/api/mine/gas-trial").session(session).param("mineCode",ZHANG)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/mine/gas-trial").session(login("nomine")).param("mineCode",XINAN)).andExpect(status().isForbidden());
+    }
+
+    @Test
     void 复核线索按授权范围读取() throws Exception {
         var session = login("xinan");
         var now = LocalDateTime.now(com.xkjt.aqjk.oracle.DbTime.ZONE).minusMinutes(2);

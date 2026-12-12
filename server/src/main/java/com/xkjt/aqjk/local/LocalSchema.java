@@ -225,8 +225,14 @@ final class LocalSchema {
               model_attempts INTEGER NOT NULL, published_ms INTEGER, scope TEXT, draft TEXT
             )""");
 
+    // 只留每矿最新一批完整回放，独立于报警和每日简报。
+    private static final List<String> V7 = List.of("""
+            CREATE TABLE gas_trial (
+              mine_code TEXT PRIMARY KEY, end_day TEXT NOT NULL, batch TEXT NOT NULL
+            )""");
+
     /** 现在的版本 */
-    static final int LATEST = 6;
+    static final int LATEST = 7;
 
     /** 每一版在一个事务里建完（SQLite 的建表也能回滚），半途出错不会留下半套表。 */
     static void apply(JdbcTemplate jdbc, TransactionTemplate tx) {
@@ -235,7 +241,7 @@ final class LocalSchema {
 
     /** 升到 target 版为止（测试用它先造一个旧版本的库，再看升级）。 */
     static void apply(JdbcTemplate jdbc, TransactionTemplate tx, int target) {
-        List<List<String>> all = List.of(V1, V2, V3, V4, V5, V6);
+        List<List<String>> all = List.of(V1, V2, V3, V4, V5, V6, V7);
         tx.executeWithoutResult(s -> {
             Integer v = jdbc.queryForObject("PRAGMA user_version", Integer.class);
             int version = v == null ? 0 : v;
