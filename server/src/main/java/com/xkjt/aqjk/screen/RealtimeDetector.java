@@ -27,7 +27,7 @@ import com.xkjt.aqjk.screen.Rows.Sensor;
  * <li>开关量：局扇、主扇、风门（1001 / 1010 / 1002，及算局扇的 1004）不按单个测点判（等同停的规则）；别的开关量只看状态位 1 / 2（同样防拖尾）</li>
  * <li>不判：分站电源 4002（算故障）；状态位带故障（16 / 32 / 64 / 128）或矿上正报着断线、基站断电、基站不通（004～006）；
  *     读数 30 分钟没更新；矿离线；<b>标校只认实时状态位带标校（4）</b>，前后不留余量，标校位连着挂 30 分钟以上不再信</li>
- * <li>矿上已经报着（或刚结束 90 秒以内的旧读数）的不另开；平台先判出、矿上后来报的，记"对上了"，以矿上那条为准；
+ * <li>矿上已经报着（或刚结束 90 秒以内的旧读数；哈密能源实时晚将近 3 分钟，放宽到 4 分钟）的不另开；平台先判出、矿上后来报的，记"对上了"，以矿上那条为准；
  *     矿上那条结束 90 秒后读数还超着，另开一条接着报</li>
  * <li>读数回到解除值以下就结束；3 分钟内又越限算同一次（接着原来那条，次数 +1）</li>
  * <li>中途断线 / 故障：井下甲烷、CO 照挂（读不到不等于安全，用户 12-11 同意），别的就此结束；测点连着两轮不见了算删了、结束；矿离线结束</li>
@@ -347,7 +347,7 @@ final class RealtimeDetector {
         }
         // 对上的矿上那条已经结束了，读数还超着：原来那条跟着矿上的收尾，下面另开一条接着报（和"矿上先报的、结束后读数还超"一样）。
         // 不这样的话对上了的不再显示、矿上那条又结束了，读数超多久页面上都没有（3.10e 查出来的，3.5 起就有）
-        if (live && d.ycbj.matched() && (d.dir == Dir.HIGH ? hi : d.dir == Dir.LOW ? lo : bits != 0) && !coveredByYcbj(t, ycbj, now)) {
+        if (live && d.ycbj.matched() && (d.dir == Dir.HIGH ? hi : d.dir == Dir.LOW ? lo : bits != 0) && !coveredByYcbj(s.mine(), t, ycbj, now)) {
             LocalDateTime end = d.lastSeen;
             for (AlarmEvent e : ycbj) if (e.key().equals(d.matchedKey)) end = e.until(now);
             close(d, end, "YCBJ_ENDED");
@@ -374,7 +374,7 @@ final class RealtimeDetector {
             return;
         }
         Dir dir = hi ? Dir.HIGH : lo ? Dir.LOW : bits != 0 ? Dir.STATUS : null;
-        if (dir == null || coveredByYcbj(t, ycbj, now)) return;
+        if (dir == null || coveredByYcbj(s.mine(), t, ycbj, now)) return;
         LocalDateTime start = t;
         if (dir == Dir.STATUS) {
             // 只靠状态位：连着两次读数都带着；矿上的或平台的报警刚结束 6 分钟内的不算（状态位比报警多挂几分钟）
@@ -431,10 +431,10 @@ final class RealtimeDetector {
         return since != null && !s.valueTime().isBefore(since.plus(p.calibrateStuck()));
     }
 
-    /** 矿上已经报着，或者刚结束、这条读数还是结束前的（读数时间 ≤ 结束 + 90 秒）：不另开 */
-    private boolean coveredByYcbj(LocalDateTime t, List<AlarmEvent> ycbj, LocalDateTime now) {
+    /** 矿上已经报着，或者刚结束、这条读数还是结束前的（读数时间 ≤ 结束 + 90 秒；哈密能源 4 分钟，见 {@link DetectProperties#mineEndSlack}）：不另开 */
+    private boolean coveredByYcbj(String mine, LocalDateTime t, List<AlarmEvent> ycbj, LocalDateTime now) {
         for (AlarmEvent e : ycbj)
-            if (!e.start().isAfter(t.plus(p.matchSlack())) && !e.until(now).isBefore(t.minus(p.ycbjEndSlack()))) return true;
+            if (!e.start().isAfter(t.plus(p.matchSlack())) && !e.until(now).isBefore(t.minus(p.endSlack(mine)))) return true;
         return false;
     }
 

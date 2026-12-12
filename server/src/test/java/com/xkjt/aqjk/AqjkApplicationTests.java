@@ -23,6 +23,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.xkjt.aqjk.config.AqjkProperties;
+import com.xkjt.aqjk.screen.DetectProperties;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -31,6 +32,7 @@ class AqjkApplicationTests {
 
     @Autowired MockMvc mvc;
     @Autowired AqjkProperties props;
+    @Autowired DetectProperties detect;
 
     @Test
     void 首页是打进jar的页面且每次确认() throws Exception {
@@ -44,6 +46,13 @@ class AqjkApplicationTests {
                 .andExpect(header().string("Cache-Control", Matchers.containsString("no-cache")))
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
         assertThat(html).contains("徐矿集团安全监控智能管理平台");
+    }
+
+    @Test
+    void 平台判报警的设置_配置文件里的和测试用的默认值一样() {
+        assertThat(detect).isEqualTo(DetectProperties.defaults());
+        assertThat(detect.mineEndSlack()).containsOnlyKeys("652201028630");
+        assertThat(props.mines()).anyMatch(m -> m.code().equals("652201028630") && m.name().equals("哈密能源"));
     }
 
     @Test

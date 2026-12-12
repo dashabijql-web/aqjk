@@ -1,6 +1,7 @@
 package com.xkjt.aqjk.screen;
 
 import java.time.Duration;
+import java.util.Map;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
@@ -22,6 +23,9 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param gapSlice       补的时候一次取多长一段日表（段与段之间把采集线程让给实时一轮）。12-12 从 Mac 连真库量：15 分钟一段新疆 3.3 秒、托管 2～2.6 秒，
  *                       超过 2 秒的慢查询线；5 分钟一段最长新疆 1.2 秒、托管 0.7 秒、陕甘 0.3 秒（服务器上新疆库在本机，更快）
  * @param watermarkEvery "判到哪了"隔多久记一次本机库（collect_watermark；重启后从这算缺口）
+ * @param mineEndSlack   个别矿的 ycbjEndSlack（矿编码 → 多久；没写的矿用上面那个）。哈密能源的实时数据比它自己的报警、统计晚将近 3 分钟：
+ *                       12-05 风速超限矿上报到 10:20:59，同一次 10:22:41～10:23:41 才在实时里出现，90 秒挡不住、平台又另开一条"矿上没传"。
+ *                       用户 12-12 定哈密放宽到 4 分钟，矿上把延迟修好就从 application.yml 去掉
  */
 @ConfigurationProperties("aqjk.detect")
 public record DetectProperties(
@@ -37,17 +41,28 @@ public record DetectProperties(
         @DefaultValue("2m") Duration gapMin,
         @DefaultValue("48h") Duration gapMax,
         @DefaultValue("5m") Duration gapSlice,
-        @DefaultValue("60s") Duration watermarkEvery) {
+        @DefaultValue("60s") Duration watermarkEvery,
+        @DefaultValue Map<String, Duration> mineEndSlack) {
 
     public DetectProperties {
         if (gapSlice.isZero() || gapSlice.isNegative()) throw new IllegalArgumentException("aqjk.detect.gap-slice 要大于 0");
         if (gapMax.compareTo(gapMin) < 0) throw new IllegalArgumentException("aqjk.detect.gap-max 不能比 gap-min 小");
+        mineEndSlack = Map.copyOf(mineEndSlack);
+        mineEndSlack.forEach((mine, d) -> {
+            if (d.isNegative() || d.compareTo(Duration.ofMinutes(30)) > 0)
+                throw new IllegalArgumentException("aqjk.detect.mine-end-slack." + mine + " 要在 0～30 分钟之间");
+        });
     }
 
-    /** 默认值（测试用）。 */
+    /** 这个矿的报警结束后，读数时间在多久以内的还当是结束前的旧读数 */
+    Duration endSlack(String mine) {
+        return mineEndSlack.getOrDefault(mine, ycbjEndSlack);
+    }
+
+    /** 默认值，加上 application.yml 里写的那个矿（测试用；和 application.yml 一不一样由 AqjkApplicationTests 看着）。 */
     public static DetectProperties defaults() {
         return new DetectProperties(true, Duration.ofSeconds(90), Duration.ofMinutes(3), Duration.ofMinutes(30), Duration.ofMinutes(6),
                 Duration.ofMinutes(2), Duration.ofSeconds(90), Duration.ofSeconds(60), "2026-12-11", Duration.ofMinutes(2), Duration.ofHours(48),
-                Duration.ofMinutes(5), Duration.ofSeconds(60));
+                Duration.ofMinutes(5), Duration.ofSeconds(60), Map.of("652201028630", Duration.ofMinutes(4)));
     }
 }

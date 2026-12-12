@@ -321,4 +321,32 @@ class RealtimeDetectorTest {
         det2.cycle(t("2026-12-11 10:03:05"), List.of(ch4("2026-12-11 10:03:00", 0.2, 0)), Set.of(), ycbj, x -> null);
         assertThat(old.closeReason).isEqualTo("VALUE_RECOVERED");
     }
+
+    /** 12-05 哈密能源"+170西翼回风大巷风速"的真数据（报警值 6）：矿上报 10:19:38～10:20:59，实时里同一次 10:22:41 才出现 */
+    private static List<Derived> windSpeed(String mine, String... timeAndValue) {
+        String code = code(mine, "0002", "W1");
+        RealtimeDetector det = new RealtimeDetector("xj", Fx.rules(), DetectProperties.defaults());
+        AlarmEvent e = new AlarmEvent(code + "|001|2026-12-05 10:19:38", mine, code, "0002", null, "001", t("2026-12-05 10:19:38"),
+                t("2026-12-05 10:20:59"), true, "回风大巷风速", "m/s", 6.3, 6.0);
+        for (int i = 0; i < timeAndValue.length; i += 2) {
+            LocalDateTime at = t("2026-12-05 " + timeAndValue[i]);
+            double v = Double.parseDouble(timeAndValue[i + 1]);
+            Sensor s = new Sensor(code, mine, mine + "-S1", "0002", "回风大巷风速", 6.0, "m/s", v, null, null, v >= 6 ? Codes.ST_OVER : 0, at, null, null,
+                    0.25, 6.0, null, null, "MN");
+            Derived.saved(det.cycle(at.plusSeconds(5), List.of(s), Set.of(), List.of(e), null), at);
+        }
+        return det.current();
+    }
+
+    @Test
+    void 哈密能源实时晚将近3分钟_矿上报警结束4分钟内的还当刚才那次_过了4分钟还超照样另开_别的矿照旧90秒() {
+        String hami = "652201028630";
+        String[] real = { "10:21:42", "4.8", "10:22:41", "6.0", "10:23:41", "6.3", "10:24:41", "5.1" };
+        assertThat(windSpeed(hami, real)).isEmpty();
+        assertThat(windSpeed(GJH, real)).as("别的矿结束 102 秒后还超就是又一次").singleElement()
+                .satisfies(d -> assertThat(d.start).isEqualTo(t("2026-12-05 10:22:41")));
+        assertThat(windSpeed(hami, "10:24:59", "6.1")).as("正好 4 分钟").isEmpty();
+        assertThat(windSpeed(hami, "10:22:41", "6.0", "10:25:00", "6.1")).as("过了 4 分钟").singleElement()
+                .satisfies(d -> assertThat(d.start).isEqualTo(t("2026-12-05 10:25:00")));
+    }
 }
