@@ -70,6 +70,20 @@ class PointHistoryLiveTest {
                             (System.nanoTime() - t) / 1_000_000, codes.size(), view.rows().size(),
                             view.rows().stream().filter(AlarmCenter.Row::missingEnd).count(),
                             view.rows().stream().flatMap(r -> r.items().stream()).filter(i -> i.report() != null).count());
+                    var collected = new java.util.concurrent.atomic.AtomicReference<DbSnapshot>();
+                    var collector = new DbCollector(key, key, mines, src, rules, CollectProperties.defaults(), DetectProperties.defaults(),
+                            null, java.time.Clock.system(DbTime.ZONE), Runnable::run, collected::set);
+                    collector.realtimeCycle();
+                    var current = collected.get();
+                    var actual = new ScreenProjector(() -> List.of(current), props);
+                    var home = actual.project(all).kpi();
+                    var today = new AlarmCenter(actual, events, TallyProperties.defaults(), CollectProperties.defaults()).query(all,
+                            DbTime.fmt(current.now().toLocalDate().atStartOfDay()), DbTime.fmt(current.now().plusSeconds(1)), false);
+                    var alarms = today.rows().stream().filter(r -> r.level().equals("ALARM")).toList();
+                    System.out.printf("COMPARE %s today=%d/%d active=%d/%d%n", key, home.alarmToday(),
+                            alarms.stream().filter(r -> !r.carried()).count(), home.alarmNow(), alarms.stream().filter(AlarmCenter.Row::ongoing).count());
+                    assertThat(alarms.stream().filter(r -> !r.carried()).count()).isEqualTo(home.alarmToday().longValue());
+                    assertThat(alarms.stream().filter(AlarmCenter.Row::ongoing).count()).isEqualTo(home.alarmNow().longValue());
                     continue;
                 }
                 for (String mode : List.of("RAW", "STATS", "SWITCH")) {

@@ -1,25 +1,25 @@
 <template>
   <!-- 入场动画（⑥）：intro = 入场中（各块的 CSS 动画在下面"入场编排"一节），wait = 还在等地图和数据（动画停在第一帧，都看不见） -->
-  <div ref="rootEl" class="layout-a" :class="{ drilling: detailMine, clear, zoomable, 'is-3d': V3D, intro: intro.phase !== 'done', wait: intro.phase === 'wait', 'keep-top': fromLogin }" :style="introVars">
+  <div ref="rootEl" class="layout-a" :class="{ drilling, clear, zoomable, 'is-3d': V3D, intro: intro.phase !== 'done', wait: intro.phase === 'wait', 'keep-top': fromLogin }" :style="introVars">
     <!-- 底层：全屏地图（默认 2D；?v=3d 是 B 版 3D 地图，外围共用） -->
-    <component :is="V3D ? MapStage3D : MapStage" class="map" v-bind="V3D ? { suspended: !!detailMine } : {}" :mines="data ? data.mines : []" :alarms="data ? data.alarms : []" :focus="focus" :paused="hovering"
+    <component :is="V3D ? MapStage3D : MapStage" class="map" v-bind="V3D ? { suspended: drilling } : {}" :mines="data ? data.mines : []" :alarms="data ? data.alarms : []" :focus="focus" :paused="hovering"
       :fx="fx" :cam="cam" :go="intro.phase !== 'wait'" :suppress-tip="!!pop && pop.pinned" @select="select" @detail="openMine" @hover="(on) => (hoverMap = on)" @ready="mapReady = true" @open-alarms="openFromMap" />
     <!-- 暗幕：两侧和顶部压暗，保证文字清楚；地图在下面自然隐去 -->
     <div class="curtain l" /><div class="curtain r" /><div class="curtain t" /><div class="curtain b" />
     <!-- 地图矿点悬停提示挂在这里（MapTip 用 Teleport 送过来）：压在暗幕上面、两翼下面 -->
     <div id="map-tip-layer" class="tip-layer" />
 
-    <TopBar @click="topClick" :zoom="clear ? zoomSwitch.on.value : null" @toggle-zoom="zoomSwitch.toggle" :mock="mock" :sound="sound" :fx="fx" :update-time="data?.updateTime" :refresh-seconds="refreshSeconds"
+    <TopBar :unread="unread" @center="openCenter()" @click="topClick" :zoom="clear ? zoomSwitch.on.value : null" @toggle-zoom="zoomSwitch.toggle" :mock="mock" :sound="sound" :fx="fx" :update-time="data?.updateTime" :refresh-seconds="refreshSeconds"
       :health="H.top.value" :dbs="H.dbs.value" :restricted="restricted()" :link="link"
       :ringing="snd.ringing.value.length" :snooze-left="snd.snoozeLeft.value" :audio-ready="audioReady && !speechBlocked" :voice-ready="voiceReady" :user="user" @toggle-sound="$emit('toggle-sound')" @snooze="snd.snooze" @logout="$emit('logout')" />
 
     <!-- 和后端整个连不上（连续 2 次）：顶栏下面一条靛紫虚线细条（第十二轮第 5 题；原来页面中间的红底条去掉了） -->
-    <div v-if="link && !detailMine" class="link-down">
+    <div v-if="link && !drilling" class="link-down">
       <i />{{ link.kind === 'offline' ? '与平台服务连接中断' : '数据获取失败' }}<template v-if="link.since"> · 数据停留在 {{ link.since.slice(11, 16) }}</template> · 每 {{ refreshSeconds }} 秒重试
     </div>
 
     <template v-if="data">
-      <KpiRow class="kpi" :kpi="data.kpi" :regions="data.regions" :mines="data.mines" :rt-out="H.notIn('rt')" :al-out="H.notIn('al')" :live-out="H.notIn('live')" :platform-now="platformNow" @open-alarms="(tab) => popPin('kpi', null, tab)" />
+      <KpiRow @center="openCenter" class="kpi" :kpi="data.kpi" :regions="data.regions" :mines="data.mines" :rt-out="H.notIn('rt')" :al-out="H.notIn('al')" :live-out="H.notIn('live')" :platform-now="platformNow" @open-alarms="(tab) => popPin('kpi', null, tab)" />
 
       <!-- 左翼：片区概况、近 24 小时趋势、巡视卡 -->
       <aside class="wing left">
@@ -47,6 +47,7 @@
             <template #sub>
               <button class="live-btn" :class="{ on: liveCount > 0 }" data-pop-trigger :title="liveCount ? '点击列出全部进行中的报警和故障' : ''"
                 @mouseenter="liveCount > (clear ? 4 : 2) && popHover('feed', null, 150)" @mouseleave="popLeave" @click="liveCount && popPin('feed')">{{ liveSub }}<span v-if="liveNote" class="dqn">{{ liveNote }}</span></button>
+              <button class="all-alarms" @click="openCenter()">全部 ›</button>
             </template>
           </WingTitle>
           <AlarmFeed @history="alarmHistory" :big="clear" :alarms="data.alarms" :mines="data.mines" :fresh="fx && fx.id" :al-out="H.notIn('live')" :restricted="restricted()" @select="select"
@@ -75,12 +76,12 @@
       </Transition>
     </div>
 
-    <MineOverview v-if="detailMine" :target="historyTarget" @alarm="alarmHistory" @history="pointHistory" @back="historyTarget = null" @overview="historyTarget = null; pointsKind = null" :mine="detailMine" :data="data" :link="link" :db="H.byDb.value[detailMine.db]"
+    <DrillFrame v-if="drilling" :center="center" :target="historyTarget" @alarm="alarmHistory" @history="pointHistory" @back="historyTarget = null" @overview="historyTarget = null; pointsKind = null" :mine="detailMine" :data="data" :link="link" :db="H.byDb.value[detailMine?.db]"
       :mock="mock" :points-kind="pointsKind" @points="pointsKind = $event" @lost="$emit('lost', $event)"
       @change="changeMine" @close="closeMine" />
 
     <!-- 报警时刻（④）：四边红晕 + 横幅（只给甲烷、CO 超限） -->
-    <AlarmMoment @history="alarmHistory" :in-detail="!!detailMine" :fx="fx" :moment="am.moment.value" :alarm="am.alarm.value" :others="am.others.value"
+    <AlarmMoment @history="alarmHistory" :in-detail="drilling" :fx="fx" :moment="am.moment.value" :alarm="am.alarm.value" :others="am.others.value"
       :notice="sn.notice.value" @notice-close="sn.close" @notice-pick="(code) => { sn.close(); closeMine(); select(code) }"
       :muteable="sound && audioReady && !!am.alarm.value && snd.isRinging(am.alarm.value.id)"
       @close="am.close" @locate="locate" @switch="am.switchTo" @hover="am.hover" @snooze="snd.snooze" />
@@ -89,7 +90,7 @@
 
 <script setup>
 import { ref, computed, watch, provide, onBeforeUnmount, defineAsyncComponent } from 'vue'
-import MineOverview from '../components/a/MineOverview.vue'
+import DrillFrame from '../components/a/DrillFrame.vue'
 import '../styles/clear.css'
 import '../styles/zoom.css'
 import { useZoom, useZoomSwitch } from '../composables/useZoom'
@@ -228,7 +229,7 @@ const onKey = (e) => {
   if (e.key !== 'Escape') return
   if (historyTarget.value) historyTarget.value = null
   else if (detailMine.value && pointsKind.value != null) pointsKind.value = null
-  else if (detailMine.value) closeMine()
+  else if (drilling.value) closeMine()
   else if (pop.value) popClose()
 }
 const onDown = (e) => {
@@ -270,6 +271,18 @@ const lockUntil = ref(0) // 报警时刻：巡视停在报警的矿上
 // 单矿概览只保存编码，每次刷新都从当前账号的快照重新取矿，不能把过期数据留在浮层。
 const detailCode = ref(null)
 const detailMine = computed(() => detailCode.value && data.value?.mines.find(m => m.code === detailCode.value))
+const center = ref(null)
+const unread = ref(false)
+const drilling = computed(() => !!(detailMine.value || (center.value && data.value)))
+function openCenter(mode = 'default') {
+  if (!data.value) return
+  popClose()
+  zoom.close()
+  hoverRoster.value = hoverMap.value = hoverCard.value = false
+  detailCode.value = historyTarget.value = pointsKind.value = null
+  center.value = mode
+  unread.value = false
+}
 const historyTarget = ref(null)
 watch(detailMine, m => { if (!m) { detailCode.value = null; historyTarget.value = null } })
 function pointHistory(p) {
@@ -277,7 +290,9 @@ function pointHistory(p) {
 }
 function alarmHistory(a) {
   if (!data.value?.mines.some(m => m.code === a.mineCode)) return
-  if (detailCode.value !== a.mineCode) openMine(a.mineCode)
+  if (center.value) detailCode.value = a.mineCode
+  else if (detailCode.value !== a.mineCode) openMine(a.mineCode)
+  unread.value = false
   popClose()
   am.close()
   historyTarget.value = { code:a.sensorCode, address:a.address, alarm:a, key:`${a.mineCode}-${a.id}` }
@@ -293,6 +308,7 @@ function changeMine(code) {
   detailCode.value = code
 }
 function openMine(code) {
+  center.value = null
   historyTarget.value = null
   pointsKind.value = null
   if (!data.value?.mines.some(m => m.code === code)) return
@@ -302,8 +318,9 @@ function openMine(code) {
   detailCode.value = code
 }
 function closeMine() {
-  if (!detailMine.value) return
-  const code = detailCode.value
+  if (!drilling.value) return
+  const code = detailCode.value || focus.value
+  center.value = null
   historyTarget.value = null
   pointsKind.value = null
   detailCode.value = null
@@ -312,7 +329,7 @@ function closeMine() {
 function topClick(e) {
   if (!e.target.closest('.side')) closeMine()
 }
-const hovering = computed(() => !!detailMine.value || hoverMap.value || hoverCard.value || hoverRoster.value || !!pop.value)
+const hovering = computed(() => drilling.value || hoverMap.value || hoverCard.value || hoverRoster.value || !!pop.value)
 const paused = computed(() => hovering.value || userPaused.value)
 const focusIndex = computed(() => Math.max(0, data.value?.mines.findIndex((m) => m.code === focus.value) ?? 0))
 const focusMine = computed(() => data.value?.mines.find((m) => m.code === focus.value) || null)
@@ -376,6 +393,7 @@ const am = useAlarmMoment(data, {
   seconds: () => BANNER_S,
   operating,
   onStart(m) {
+    unread.value = true
     fx.value = { key: m.key, id: m.id, code: m.code, light: m.light }
     clearTimeout(fxTimer)
     fxTimer = setTimeout(() => (fx.value = null), FX_KEEP_MS)
@@ -395,6 +413,7 @@ function locate() {
   const m = am.moment.value
   if (!m) return
   closeMine()
+  unread.value = false
   am.locate()
   select(m.code)
 }
@@ -458,6 +477,8 @@ const cam = computed(() => {
 .link-down i { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--data); animation: dpulse 1.6s ease-in-out infinite; }
 @keyframes dpulse { 50% { box-shadow: 0 0 0 4px rgba(149, 158, 255, 0.18); opacity: 0.6; } }
 /* 报警浮框层（第九轮评审）：两翼、KPI、传感器板块是 3，顶栏 4，报警时刻 6 */
+.all-alarms { margin-left: 12px; font: inherit; border: 0; background: none; color: #71dcff; cursor: pointer; padding: 0; }
+.all-alarms:hover { color: white; }
 .drilling > .top { z-index: 5; cursor: pointer; }
 .drilling > .map, .drilling > .wing, .drilling > .kpi, .drilling > .sband { visibility: hidden; }
 .layout-a.drilling .am :deep(.banner), .layout-a.drilling .am :deep(.notice) { top: 80px; }

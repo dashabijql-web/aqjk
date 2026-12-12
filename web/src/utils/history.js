@@ -7,6 +7,7 @@ export function period(hours, now, alarm) {
   const end = tick(now)
   if (hours) return [stamp(end - hours * HOUR), now]
   const from = tick(alarm.firstStart || alarm.start) - HOUR / 2
+  if (alarm.missingEnd && !alarm.ongoing) return [stamp(from), stamp(tick(alarm.start) + HOUR / 2)]
   const to = alarm.end ? tick(alarm.end) + HOUR / 2 : Math.max(end, tick(alarm.start) + 1000)
   return [stamp(from), stamp(to)]
 }

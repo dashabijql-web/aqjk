@@ -1,13 +1,13 @@
 import { h } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { expect, test } from 'vitest'
-import MineOverview from '../src/components/a/MineOverview.vue'
+import DrillFrame from '../src/components/a/DrillFrame.vue'
 
 const mine = { code: 'A', name: '甲矿', fullName: '甲矿全名', status: 'normal', alarmNow: 0, faultNow: 0 }
 const alarm = { id: 'e1', mineCode: 'A', ongoing: true, address: '一采区回风', level: 'alarm', sensorName: '甲烷', typeName: '超限', value: 2, unit: '%' }
 const render = (changes, alarms = [], props = {}) => {
   const current = { ...mine, ...changes }
-  return renderToString(h(MineOverview, {
+  return renderToString(h(DrillFrame, {
     mine: current, data: { mines: [current], alarms, updateTime: '2026-12-12 12:30:00' }, ...props,
   }))
 }

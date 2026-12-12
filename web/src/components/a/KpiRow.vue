@@ -32,7 +32,7 @@
       <svg class="ico" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" class="ring" /><g transform="translate(4 4)"><path d="M12 5 L19.5 18.5 H4.5 Z M12 10 V13.6 M12 15.6 V16" /></g></svg>
       <div class="body">
         <div class="label">当前报警</div>
-        <div class="v"><CountUp :value="kpi.alarmNow" :delay="roll(2)" /><small>条</small></div>
+        <button class="v open-center" title="查看报警中心" @click.stop="$emit('center', 'live')"><CountUp :value="kpi.alarmNow" :delay="roll(2)" /><small>条</small></button>
         <div v-if="kpi.alarmNow == null" class="sub"><span class="dq">报警数据{{ liveLoading ? '载入中' : '连接中断' }}</span></div>
         <div v-else-if="liveOut.length" class="sub" :class="{ link: kpi.faultNow > 0 }" @click.stop="kpi.faultNow > 0 ? $emit('open-alarms', 'fault') : live && $emit('open-alarms', 'all')">故障 <span class="num">{{ kpi.faultNow ?? '—' }}</span> 条<span class="dq" :title="liveOutTitle"> · {{ liveOutText }}</span></div>
         <!-- 有平台判的：副行宽度有限，"另有故障 N 条进行中"缩成"故障 N 条"让位（3.11e） -->
@@ -44,7 +44,7 @@
       <svg class="ico" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" class="ring" /><g transform="translate(4 4)"><circle cx="12" cy="12" r="7" /><path d="M12 8 V12 L14.8 13.8" /></g></svg>
       <div class="body">
         <div class="label">今日报警<i v-if="kpi.alarmTodayPlatform > 0" class="rt-dot" /></div>
-        <div class="v"><CountUp :value="kpi.alarmToday" :delay="roll(3)" /><small>次</small></div>
+        <button class="v open-center" title="查看报警中心" @click.stop="$emit('center', 'today')"><CountUp :value="kpi.alarmToday" :delay="roll(3)" /><small>次</small></button>
         <div v-if="kpi.alarmToday == null" class="sub"><span class="dq">报警数据{{ alLoading ? '载入中' : '连接中断' }}</span></div>
         <div v-else class="sub">
           <!-- 有片区的报警没取到或停住了：较昨日的百分比不准，不写，写"不含××""陕甘停 10:00"（第十三轮 #8） -->
@@ -72,7 +72,7 @@ const props = defineProps({
   platformNow: { type: Number, default: 0 }, // 进行中的报警里，实时读数判出、矿上没有记录的几条
   liveOut: { type: Array, default: () => [] }, // 进行中的报警没算进来 / 停住的片区（当前报警：实时、报警两张表都要有，notIn('live')）
 })
-defineEmits(['open-alarms'])
+defineEmits(['open-alarms', 'center'])
 // 3.11e：平台判出、矿上没有记录的写在副行（当前）、悬停（今日）；短时间反复报的合成一次，悬停写矿上原始报了几条
 const liveTitle = computed(() => (live.value ? `点击列出全部进行中的报警和故障${props.platformNow ? `\n其中 ${props.platformNow} 条由实时读数判出，暂未收到矿上的报警记录` : ''}` : null))
 const todayTitle = computed(() => {
@@ -148,6 +148,8 @@ const diff = computed(() => {
 .ico .ring { stroke: rgba(79, 216, 255, 0.45); stroke-width: 1; }
 .body { min-width: 0; }
 .label { font-size: 14px; letter-spacing: 2px; color: #8fb0d2; }
+.open-center { background:none;border:none;padding:0;cursor:pointer; }
+.open-center:hover { filter:brightness(1.25) }
 .v {
   margin-top: 2px;
   font-size: 46px;

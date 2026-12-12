@@ -83,3 +83,14 @@ export async function fetchHistory(mock, mine, point, from, to, alarm, signal) {
   if (result.mineCode !== mine.code || result.point?.code !== point.code || result.from !== from || result.to !== to) throw new Error('历史查询结果不一致')
   return result
 }
+
+export async function fetchAlarms(mock, data, from, to, raw, signal) {
+  if (mock) {
+    if (Date.now() >= LINKDOWN_AT) throw new Offline('演示：连接中断')
+    return (await import('../mock/screen')).mockCenter(data, from, to, raw)
+  }
+  const result = await getData(`alarms?${new URLSearchParams({ from, to, raw })}`, signal)
+  const codes = new Set(data.mines.map(m => m.code))
+  if (result.from !== from || result.to !== to || result.rows.some(r => !codes.has(r.mineCode))) throw new Error('范围不一致')
+  return result
+}

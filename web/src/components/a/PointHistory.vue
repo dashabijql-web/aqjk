@@ -183,7 +183,7 @@ function remove(i) {
 onMounted(() => pick(hours.value))
 onBeforeUnmount(() => { current?.abort(); refresh?.abort(); current = refresh = null })
 watch(() => props.data, async data => {
-  if (loading.value || !main.value || refresh || props.link || props.mine.dq?.rtFrozen || hours.value < 0 || hours.value > 24 || (!hours.value && props.target.alarm?.end)) return
+  if (loading.value || !main.value || refresh || props.link || props.mine.dq?.rtFrozen || hours.value < 0 || hours.value > 24 || (!hours.value && (props.target.alarm?.end || props.target.alarm?.missingEnd))) return
   const job = new AbortController()
   refresh = job
   const timer = setTimeout(() => job.abort(), 8500)

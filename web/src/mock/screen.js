@@ -684,3 +684,29 @@ export function getMockScreen() {
   first = false
   return Promise.resolve(snapshot())
 }
+
+// 演示只保留最近 48 小时，中心读取同一批事件，不从首页 40 条结束记录反推合计。
+export function mockCenter(data, from, to, raw) {
+  const now = Date.now()
+  const visible = state.events.filter(e => fmt(e.start) < to && (e.visibleFrom || 0) <= now && e.start <= now)
+  const single = e => ({ list: [e] })
+  const runs = raw ? visible.map(single) : [...runsOf(visible, now), ...visible.filter(e => levelOf(e) === 'info').map(single)]
+  const rows = []
+  for (const { list } of runs) {
+    const a = toAlarm(list[0], now)
+    const mine = data.mines.find(m => m.code === a.mineCode)
+    if (!mine) continue
+    const items = list.flatMap(e => {
+      const item = toAlarm(e, now)
+      return [item.type, ...item.companions].map(type => ({ ...item, type, name: typeNameOf(type, item.sensorType),
+        peak: item.value, estimated: item.durationEstimated, ongoing: item.ongoing && mine.status !== 'offline',
+        missingEnd: item.ongoing && mine.status === 'offline' }))
+    })
+    const ongoing = items.some(i => i.ongoing), missingEnd = items.some(i => i.missingEnd)
+    if (a.start < from && !ongoing) continue
+    rows.push({ ...a, level: a.level.toUpperCase(), gasOver: !!a.gas && a.type === '001', switchPoint: /^[14]/.test(a.sensorType),
+      sensorCode: `模拟-${a.mineCode}-${a.sensorType}-${a.address}`, items, ongoing, missingEnd, carried: a.start < from,
+      end: ongoing || missingEnd ? null : items.map(i => i.end).sort().at(-1) })
+  }
+  return { from, to, rows, now: data.updateTime, gapSeconds: raw ? 0 : 180, staleMines: [] }
+}

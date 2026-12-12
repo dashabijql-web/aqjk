@@ -8,6 +8,7 @@
     <!-- bare（登录页用）：只留标题和日期时钟，不显示数据更新时间、声音 -->
     <div class="side left">
       <template v-if="!bare">
+      <button class="center-link" @click.stop="$emit('center')">报警中心<i v-if="unread" aria-label="新报警" /></button>
       <span v-if="mock" class="demo">演示数据</span>
       <!-- 数据新鲜度（A5，第十二轮第 6 题 1）：全部正常时和原来一样（绿点）；刚开机载入时青点慢闪；有库滞后 / 中断、或和后端连不上时，
            点变成靛紫空心脉冲，时间后面挂一个靛紫虚线胶囊（悬停列出各库的实时、报警、曲线），全恢复了就收起 -->
@@ -69,7 +70,7 @@ import { useNow } from '../../composables/useNow'
 import { voiceName } from '../../utils/sound'
 
 const props = defineProps({
-  mock: Boolean, sound: Boolean, bare: Boolean, updateTime: String, refreshSeconds: Number, fx: { type: Object, default: null },
+  unread: Boolean, mock: Boolean, sound: Boolean, bare: Boolean, updateTime: String, refreshSeconds: Number, fx: { type: Object, default: null },
   ringing: { type: Number, default: 0 }, // 在响的超限条数
   snoozeLeft: { type: Number, default: 0 }, // 都静音着时还剩多久（毫秒）
   audioReady: { type: Boolean, default: true },
@@ -81,7 +82,7 @@ const props = defineProps({
   link: { type: Object, default: null }, // 和后端连不上
   zoom: { type: Boolean, default: null }, // 指到哪块哪块放大的开关；null = 这个版式没有，不显示
 })
-defineEmits(['toggle-zoom', 'toggle-sound', 'snooze', 'logout'])
+defineEmits(['center', 'toggle-zoom', 'toggle-sound', 'snooze', 'logout'])
 
 // 账号菜单：点外面、按 Esc 收起
 const menu = ref(false)
@@ -115,6 +116,9 @@ const timeText = computed(() => {
 </script>
 
 <style scoped>
+.center-link {position:relative; background:none; color:#9feaff; font-size:17px; border:none; border-right:1px solid #254a67; padding:0 17px 0 0; cursor:pointer; white-space:nowrap;}
+.center-link:hover {color:white}
+.center-link i {position:absolute;right:7px;top:-3px;width:8px;height:8px;border-radius:50%;background:#ff334e;box-shadow:0 0 10px #ff1739}
 .top {
   position: absolute;
   left: 0;

@@ -1,22 +1,4 @@
 <template>
-  <section class="overview" role="dialog" :aria-label="`${mine.name}单矿概览`">
-    <header v-if="target" class="trail">
-      <button @click="$emit('close')">全国大屏</button> / <button @click="$emit('overview')">{{ mine.fullName }}</button>
-      <template v-if="pointsKind !== null"> / <button @click="$emit('back')">全矿测点</button></template> / <strong>测点历史</strong>
-      <button class="prev" @click="$emit('back')">‹ 返回</button>
-      <button ref="closeBtn" class="close" aria-label="关闭测点历史" @click="$emit('close')">×</button>
-    </header>
-    <header v-else>
-      <button class="back" @click="$emit('close')"><svg viewBox="0 0 24 24"><path d="m11 5-7 7 7 7m-7-7h16" /></svg>全国大屏</button>
-      <nav aria-label="切换矿井">
-        <button v-for="m in data.mines" :key="m.code" :aria-pressed="m.code === mine.code" @click="$emit('change', m.code)">
-          <i class="dot" :class="link || m.dq ? 'unknown' : m.status" />{{ m.name }}
-        </button>
-      </nav>
-      <button ref="closeBtn" class="close" aria-label="关闭单矿概览" @click="$emit('close')"><svg viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5" /></svg></button>
-    </header>
-
-    <PointHistory v-if="target" :key="target.key" :target="target" :mine="mine" :data="data" :link="link" :mock="mock" @lost="$emit('lost',$event)" />
     <MinePoints :paused="!!target" v-show="!target" v-if="pointsKind !== null" :key="mine.code" :mine="mine" :mock="mock" :data="data" :link="link" :initial-kind="pointsKind"
       @history="$emit('history', $event)" @back="$emit('points', null)" @lost="$emit('lost', $event)" />
     <div v-else-if="!target" class="main">
@@ -109,14 +91,12 @@
         <p v-if="!recent.length" class="muted">{{ mine.alarmToday == null ? '报警数据未载入' : '近期列表中暂无该矿记录' }}</p>
       </section>
     </aside>
-  </section>
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { dbSentence } from '../../composables/useDataHealth'
 import { liveOf, what, full, unitText, notRecovered, endedDur, isLost, srcTag, repeatText, limitText, backText } from '../../utils/alarmText'
-import PointHistory from './PointHistory.vue'
 import GasTrend from './GasTrend.vue'
 import MinePoints from './MinePoints.vue'
 import MineReport from './MineReport.vue'
@@ -129,9 +109,7 @@ const props = defineProps({
   mine: { type: Object, required: true }, data: { type: Object, required: true },
   link: { type: Object, default: null }, db: { type: Object, default: null },
 })
-defineEmits(['change', 'close', 'points', 'lost', 'history', 'alarm', 'back', 'overview'])
-const closeBtn = ref(null)
-onMounted(() => closeBtn.value.focus({ preventScroll: true }))
+defineEmits(['points', 'lost', 'history', 'alarm'])
 const states = { normal: '运行正常', alarm: '报警中', fault: '设备故障', offline: '矿井离线', unknown: '数据不全' }
 const offline = computed(() => props.mine.status === 'offline')
 const onlineRate = computed(() => {
@@ -179,23 +157,11 @@ const gas = ref(props.mine.coAt?.value > 0 || props.mine.coAlarm24h > 0 ? 'co' :
 </script>
 
 <style scoped>
-.overview {
-  position: absolute; inset: 78px 48px 34px; z-index: 4;
-  display: grid; grid-template: 58px minmax(0, 1fr) / minmax(0, 1fr) 547px; gap: 24px 50px;
-  color: #daebff; font-size: 18px; background: rgba(6,15,28,.95); box-shadow: 0 0 24px #0268a41a; outline: 1px solid #173856; padding: 0 16px 8px;
-}
-header, nav, button, .region, .coverage, .counts, .event-head, .event-body, .empty { display: flex; align-items: center; }
+button, .region, .coverage, .counts, .event-head, .event-body, .empty { display: flex; align-items: center; }
 button { color: #acc4e1; cursor: pointer; font: inherit; border: 0; background: none; justify-content: center; gap: 11px; }
 button:hover { color: #fff; background: #0d2640; }
 button:focus-visible { outline: 2px solid var(--cyan); outline-offset: -2px; }
 svg:not(.sensor) { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
-header { grid-column: 1/-1; border-bottom: 1px solid #214261; }
-.back { padding: 0 26px 0 4px; color: #c6e7fc; border-right: 1px solid #325374; }
-.back svg { color: var(--cyan); }
-.close { width: 52px; height: 45px; }
-nav { flex: 1; height: 100%; padding: 0 32px; }
-nav button { height: 100%; flex: 1; max-width: 178px; letter-spacing: 1px; font-size: 19px; }
-nav button[aria-pressed=true] { color: #8ceeff; background: linear-gradient(0deg, #1296db38, transparent); box-shadow: inset 0 -3px #45e8ff; font-weight: 600; }
 .dot { display: inline-block; width: 7px; height: 7px; background: currentColor; border-radius: 50%; box-shadow: 0 0 10px currentColor; }
 .normal { color: #46dbde; } .alarm { color: #ff637a; } .fault, .warn { color: #ffb261; }
 .offline, .muted { color: #839ab6; } .unknown { color: var(--data-light); } .dim { opacity: .65; }
@@ -269,8 +235,6 @@ summary:hover { color: white; }
 .history b { color: #c4d9f0; font-weight: 500; font-size: 18px; }
 .history p { margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .history div { min-width: 0; }
-.trail { gap: 13px; color:#6188ad; }
-.trail button,.trail strong { padding: 7px 12px; font-size:19px; }.trail strong {color:#dcf4ff}.trail .prev {margin-left:auto;color:#75eafa}.trail .close {font-size:29px}
 .curve-link { text-align:left;justify-content:start; display:block; padding:0;color:#d9ebff;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis }
 .curve-link span,.curve-link:hover {color:#64e7ff}.event-body .curve-link { white-space:normal;font-size:19px;overflow-wrap:anywhere }
 </style>
