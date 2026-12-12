@@ -215,9 +215,8 @@ function blit(ctx, layer, clip) {
  * @param proj    [lon,lat] → [x,y]（CSS 像素）
  * @param small   南海诸岛小框用：厚度、发光都缩小，不画境外地形和聚光
  * @param flat    3D 版顶面贴图用：只画顶面（不画境外地形、不画厚度），其余和 2D 一样
- * @param dim     融合版（第十六轮）：没矿的省份压暗多少（0～1）；给了就是融合版——整张地图收在中间，不画境外地形，聚光范围跟着缩小
  */
-export function drawBase(canvas, { geo, relief, proj, W, H, dpr, small = false, flat = false, dim = null }) {
+export function drawBase(canvas, { geo, relief, proj, W, H, dpr, small = false, flat = false }) {
   canvas.width = Math.round(W * dpr)
   canvas.height = Math.round(H * dpr)
   const ctx = canvas.getContext('2d')
@@ -225,7 +224,6 @@ export function drawBase(canvas, { geo, relief, proj, W, H, dpr, small = false, 
   ctx.clearRect(0, 0, W, H)
   ctx.lineJoin = 'round'
   const k = small ? 0.35 : 1 // 厚度、发光的缩放
-  const fusion = dim != null
 
   const all = pathOf(geo.provinces.flatMap((p) => p.rings), proj)
   const mine = pathOf(geo.provinces.filter((p) => p.mine).flatMap((p) => p.rings), proj)
@@ -241,12 +239,12 @@ export function drawBase(canvas, { geo, relief, proj, W, H, dpr, small = false, 
   const field = relief ? reliefField(relief, (pt) => proj(pt).map((v) => v * dpr), Wd, Hd) : null
 
   // 0. 境外：只垫一层很淡的地形明暗，让地图"落在地面上"；不画国界以外的任何线
-  if (field && !small && !flat && !fusion) {
+  if (field && !small && !flat) {
     blit(ctx, reliefLayer(field, Wd, Hd, { light: [90, 150, 210], shadow: [0, 0, 0], lightA: 0.1, shadowA: 0.16, gamma: 0.9 }))
   }
 
   // 1. 厚度：整块往下错开叠 10 层，最底下一圈青色亮边 + 外发光
-  const D = flat ? 0 : Math.max(2, Math.round((fusion ? 12 : 10) * k))
+  const D = flat ? 0 : Math.max(2, Math.round(10 * k))
   if (D) {
     ctx.save()
     ctx.translate(0, D + 1.4 * k)
@@ -267,9 +265,9 @@ export function drawBase(canvas, { geo, relief, proj, W, H, dpr, small = false, 
   }
 
   // 2. 顶面：有矿的省份亮一档
-  ctx.fillStyle = vgrad(ctx, top, bottom, fusion ? [[0, '#0f3a70'], [1, '#0a2852']] : [[0, '#0c2e5e'], [1, '#081f45']])
+  ctx.fillStyle = vgrad(ctx, top, bottom, [[0, '#0c2e5e'], [1, '#081f45']])
   ctx.fill(all)
-  ctx.fillStyle = vgrad(ctx, top, bottom, fusion ? [[0, '#1a5c9e'], [1, '#104682']] : [[0, '#17518f'], [1, '#0e3a72']])
+  ctx.fillStyle = vgrad(ctx, top, bottom, [[0, '#17518f'], [1, '#0e3a72']])
   ctx.fill(mine)
 
   // 3. 地形明暗：全国一层，有矿的省份再提亮一层
@@ -279,14 +277,14 @@ export function drawBase(canvas, { geo, relief, proj, W, H, dpr, small = false, 
   }
 
   // 4. 聚光：没矿的省份压暗；有矿的一条带（新疆 → 徐州）上方一团光，用"滤色"叠加，只提亮不盖色
-  ctx.fillStyle = `rgba(2, 8, 22, ${small ? 0.3 : dim ?? 0.62})` // 南海小框里全是没矿的省份，压得轻一点，免得看不清
+  ctx.fillStyle = `rgba(2, 8, 22, ${small ? 0.3 : 0.62})` // 南海小框里全是没矿的省份，压得轻一点，免得看不清
   ctx.fill(others)
   if (!small) {
     ctx.save()
     ctx.clip(mine)
     ctx.globalCompositeOperation = 'screen'
     const [cx, cy] = proj([100, 41])
-    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, fusion ? 560 : 760)
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, 760)
     g.addColorStop(0, 'rgba(40, 110, 190, 0.38)')
     g.addColorStop(1, 'rgba(40, 110, 190, 0)')
     ctx.fillStyle = g

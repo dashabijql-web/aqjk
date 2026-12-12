@@ -6,7 +6,7 @@
     <div ref="el" class="chart" />
     <!-- decor（登录页当背景用）：不要标牌、图例，只留地图、飞线、光圈；南海诸岛小框一定要有（版图完整，第八轮评审），位置由登录页自己挪 -->
     <template v-if="!decor">
-      <MapTags :fusion="fusion" :focus="focus" :mines="mines" :alarms="alarms" :anchors="anchors" :point-hover="pointHover" :fx="fx" waves :ratio="GROUND[1] / GROUND[0]" :suppress-tip="suppressTip"
+      <MapTags :mines="mines" :alarms="alarms" :anchors="anchors" :point-hover="pointHover" :fx="fx" waves :ratio="GROUND[1] / GROUND[0]" :suppress-tip="suppressTip"
         @select="(c) => emit('select', c)" @detail="(c) => emit('detail', c)" @hover="(on) => emit('hover', on)" @open-alarms="(e) => emit('open-alarms', e)" />
       <MapLegend :data-bad="mines.some((m) => m.dq && m.dq.state !== 'loading')" />
     </template>
@@ -35,8 +35,6 @@ const props = defineProps({
   fx: { type: Object, default: null }, // 报警时刻（④）：{ key, code }
   cam: { type: Object, default: null }, // 3D 版报警推近用；2D 不动地图，用不到
   go: Boolean, // 3D 版入场用（开场推近从这一刻算起）；2D 的入场是 LayoutA 里的 CSS 动画，用不到
-  fusion: Boolean, // 融合版（?layout=fusion）：整张地图收在两翼中间，四周不压字；矿点不画光柱，标牌都用引线
-  routes: { type: Boolean, default: true }, // 画不画各矿到调度中心的连线（融合版左上角的开关）
   decor: Boolean, // 登录页当背景用（2026-12-09）：只画地图、飞线、光圈，不要标牌、图例，也不接悬停
   suppressTip: Boolean, // 钉住了报警浮框：地图悬停框不弹（第九轮评审）
   center: { type: Array, default: null }, // 地图中心（ECharts layoutCenter），默认 ['50%', '55%']；登录页左移给登录框让位（第八轮评审）
@@ -53,14 +51,12 @@ let stopFlow = null
 const scale = inject('screenScale', { value: 1 })
 
 // 主图：整个中国（北纬 17.9° 以北），地图铺满全屏，两侧被暗幕压住
-// 融合版：没矿的省份压暗多少（?dim=0.3 试别的档）。现在线上那版 0.62，GPT 那版 0.15，第十六轮定取中间
-const DIM = Number(new URLSearchParams(location.search).get('dim')) || 0.42
 const MAIN = {
   map: 'china-main',
   boundingCoords: [[73.4, 53.7], [135.2, 17.9]],
-  layoutCenter: props.center || (props.fusion ? [947, 554] : ['50%', '55%']),
-  layoutSize: props.fusion ? 1000 : 1360,
-  aspectScale: props.fusion ? 0.91 : ASPECT,
+  layoutCenter: props.center || ['50%', '55%'],
+  layoutSize: 1360,
+  aspectScale: ASPECT,
   roam: false,
 }
 
@@ -82,7 +78,7 @@ const rgba = (hex, a) => {
   return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${a})`
 }
 // 贴地的椭圆：和地图厚度一样是"略微俯视"的感觉
-const GROUND = props.fusion ? [26, 14] : [30, 12]
+const GROUND = [30, 12]
 // 低功耗模式（?lite=1）：光圈都不扩散、飞线上的光点不走——ECharts 只要有一样在动，就每帧（笔记本 120Hz）重画整层；
 // 都停了它就歇着，地图上只剩边界流光（约 15 帧）在动。报警、故障照样按颜色看得出来
 const RIPPLE = LITE ? 'scatter' : 'effectScatter'
@@ -111,8 +107,6 @@ function buildOption() {
     const red = p.m.status === 'alarm'
     if (spotPt && p === spotPt) return { lineStyle: { color: STATUS.alarm.color, width: 2.2, opacity: 0.95 }, effect: { color: '#ffd0d6', period: 2.4, symbolSize: 5 } }
     if (spotPt) return { lineStyle: { color: red ? STATUS.alarm.color : STATUS.normal.color, opacity: 0.15 }, effect: { color: rgba(ICE, 0.25) } }
-    // 融合版：正在巡视的那条线亮一档（标牌、光圈也一起亮），一眼看出此刻在看哪个矿
-    if (props.fusion && p === focusPt) return { lineStyle: { color: red ? STATUS.alarm.color : STATUS.normal.color, opacity: 0.9, width: 1.8 }, effect: { color: red ? '#ffb3bd' : ICE } }
     return { lineStyle: { color: red ? STATUS.alarm.color : STATUS.normal.color, opacity: red ? 0.65 : 0.4 }, effect: { color: red ? '#ffb3bd' : ICE } }
   }
 
@@ -129,7 +123,7 @@ function buildOption() {
         silent: true,
         effect: { show: false },
         lineStyle: { width: 1.1, curveness: 0.2, type: [4, 4], color: DATA.color, opacity: 0.45 },
-        data: !props.routes ? [] : points.filter((p) => p.m.status !== 'offline' && (unknown(p.m) || frozen(p.m))).map((p) => ({ coords: [[p.cfg.lon, p.cfg.lat], [HQ.lon, HQ.lat]] })),
+        data: points.filter((p) => p.m.status !== 'offline' && (unknown(p.m) || frozen(p.m))).map((p) => ({ coords: [[p.cfg.lon, p.cfg.lat], [HQ.lon, HQ.lat]] })),
       },
       // 飞线：各矿 → 集团调度中心（离线的矿、数据有问题的矿不画）；有报警的那条变红
       {
@@ -138,9 +132,9 @@ function buildOption() {
         coordinateSystem: 'geo',
         zlevel: 2,
         silent: true,
-        effect: { show: props.routes && !LITE, period: 5, trailLength: 0.35, symbol: 'circle', symbolSize: 4 },
+        effect: { show: !LITE, period: 5, trailLength: 0.35, symbol: 'circle', symbolSize: 4 },
         lineStyle: { width: 1.2, curveness: 0.2 },
-        data: !props.routes ? [] : points
+        data: points
           .filter((p) => p.m.status !== 'offline' && !unknown(p.m) && !frozen(p.m))
           .map((p) => ({ coords: [[p.cfg.lon, p.cfg.lat], [HQ.lon, HQ.lat]], ...flowLine(p) })),
       },
@@ -181,7 +175,7 @@ function buildOption() {
         zlevel: 3,
         silent: true,
         symbol: 'rect',
-        data: props.fusion ? [] : points.filter((p) => !unknown(p.m)).map((p) => {
+        data: points.filter((p) => !unknown(p.m)).map((p) => {
           const h = 16 + ((p.m.sensors || 0) / maxSensors) * 32
           const c = color(p.m.status)
           const k = dim(p.m)
@@ -286,11 +280,11 @@ onMounted(async () => {
   const H = el.value.clientHeight
   const geo = prepareGeo(mainGeo(full), MINE_PROVINCES)
   const relief = await loadRelief().catch(() => null) // 晕渲图没加载到也照样画，只是没有地形
-  drawBase(baseEl.value, { geo, relief, proj, W, H, dpr, dim: props.fusion ? DIM : null })
+  drawBase(baseEl.value, { geo, relief, proj, W, H, dpr })
   stopFlow = startBorderFlow(flowEl.value, { lines: geo.mineOutline, proj, W, H, dpr, still: STILL, fps: LITE ? 15 : 30 })
   emit('ready')
 })
-watch(() => [props.mines, props.focus, props.routes, spot.value], () => chart && chart.setOption(buildOption()), { deep: true })
+watch(() => [props.mines, props.focus, spot.value], () => chart && chart.setOption(buildOption()), { deep: true })
 onBeforeUnmount(() => { chart && chart.dispose(); stopFlow && stopFlow(); clearTimeout(spotTimer) })
 </script>
 

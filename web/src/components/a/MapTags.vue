@@ -8,7 +8,7 @@
     <svg class="leaders" :viewBox="`0 0 ${w} ${h}`" :width="w" :height="h">
       <line v-for="l in leaders" :key="l.key" :class="{ off: off.has(l.key) }" :x1="l.x1" :y1="l.y1" :x2="l.x2" :y2="l.y2" :stroke="l.stroke" stroke-width="1" />
     </svg>
-    <div v-for="t in tags" :key="t.key + (fx && fx.code === t.key ? '/' + fx.key : '')" class="tag" :class="{ tracked: fusion && t.code && t.code === focus, tipped: popK > 1 && t.key === tipCode, off: off.has(t.key), bump: fx && fx.code === t.key }" :data-k="t.key" :style="{ left: t.x + 'px', top: t.y + 'px' }">
+    <div v-for="t in tags" :key="t.key + (fx && fx.code === t.key ? '/' + fx.key : '')" class="tag" :class="{ tipped: popK > 1 && t.key === tipCode, off: off.has(t.key), bump: fx && fx.code === t.key }" :data-k="t.key" :style="{ left: t.x + 'px', top: t.y + 'px' }">
       <div class="box" :class="[t.cls, { plain: t.plain }]" :style="t.style"
         @click="t.code && $emit('select', t.code)" @dblclick="t.code && $emit('detail', t.code)" @mouseenter="t.code && (tagHover = t.code)" @mouseleave="tagHover = null">
         <span class="nm">{{ t.name }}</span>
@@ -28,8 +28,6 @@ import MapTip from './MapTip.vue'
 import { liveOf, isFaultLevel } from '../../utils/alarmText'
 
 const props = defineProps({
-  fusion: Boolean, // 融合版：标牌都用引线拉开（下面 SPREAD），正在巡视的矿标牌加亮
-  focus: String, // 正在巡视的矿（融合版用）
   mines: { type: Array, required: true },
   anchors: { type: Object, default: null }, // 编码 → [x, y]，地图上点位的像素坐标；'hq' 是调度中心
   w: { type: Number, default: 1920 },
@@ -81,7 +79,7 @@ function pick(hasLive) {
   if (hasLive) emit('open-alarms', { code: c, at: props.anchors ? props.anchors[c] : null })
 }
 // 该矿标牌在点位哪一边：在下方的（夏阔坦、郭家河）提示框再往下让开标牌——往上放会盖住北边挨着的矿（新疆 5 个矿、新安、百贯沟）
-const tipDir = computed(() => (props.fusion && SPREAD[tipCode.value] ? SPREAD[tipCode.value][0] : (MINES.find((m) => m.code === tipCode.value) || {}).label))
+const tipDir = computed(() => MINES.find((m) => m.code === tipCode.value)?.label)
 
 // 每种状态：主色、浅色（徽章里的字）、深底
 const TONE = {
@@ -111,16 +109,7 @@ const derived = computed(() => {
   for (const a of liveOf(props.alarms, props.mines)) if (!isFaultLevel(a)) all[a.mineCode] = (all[a.mineCode] ?? true) && !!a.unreported
   return all
 })
-// 融合版（第十六轮）：11 个矿和调度中心的标牌都拉开、用引线连回矿点。[放在点的哪一边, 再往右挪, 再往下挪]（像素，地图大小改了要重算）。
-// 按最宽的牌子（"报警 12"）算过：牌子不压飞线（至少留 10px）、不互相压、不盖别的矿点；算法和复核脚本见 docs/改版计划.md"首页融合版"第 3 步
-const SPREAD = {
-  '652201028630': ['bottom', 14, 18], '652923021494': ['left', 8, -24], '652923021507': ['bottom', -6, 10],
-  '654226009814': ['top', -34, -12], '654226019550': ['right', 4, -40],
-  '610301006605': ['bottom', -30, 30], '620823009201': ['left', -10, 10], '620823009202': ['left', 4, -28],
-  '620823009203': ['right', 34, -40], '110201801000': ['top', 10, -14], '141026014453': ['bottom', 24, 50],
-  hq: ['right', 30, 28],
-}
-const tipGap = computed(() => 20 + props.pad + (tipDir.value !== 'bottom' ? 0 : props.fusion ? 28 + SPREAD[tipCode.value][2] : popK.value > 1 ? 40 : 26)) // 放大时标牌悬停也变大，多让一点
+const tipGap = computed(() => 20 + props.pad + (tipDir.value !== 'bottom' ? 0 : popK.value > 1 ? 40 : 26)) // 放大时标牌悬停也变大，多让一点
 const tags = computed(() => {
   if (!props.anchors) return []
   const byCode = Object.fromEntries(props.mines.map((m) => [m.code, m]))
@@ -145,8 +134,7 @@ const tags = computed(() => {
   const a = props.anchors.hq
   if (a) out.push({ key: 'hq', code: null, x: a[0], y: a[1], name: HQ.name, dir: 'right', callout: HQ.callout, r: 7, plain: false, cls: 'hq', tone: TONE.hq, badge: null, count: null })
   return out.map((t) => {
-    const at = props.fusion && SPREAD[t.key]
-    const L = at ? layout(at[0], t.r, at.slice(1)) : layout(t.dir, t.r, t.callout)
+    const L = layout(t.dir, t.r, t.callout)
     const style = { left: L.bx + 'px', top: L.by + 'px', transform: L.tf }
     if (t.tone) Object.assign(style, { '--rgb': t.tone.rgb, '--light': t.tone.light, '--dark': t.tone.dark })
     return { ...t, L, style }
