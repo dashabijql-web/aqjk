@@ -116,8 +116,13 @@ final class DerivedAlarmStore {
     List<Derived> history(com.xkjt.aqjk.auth.scope.AuthorizedMines scope, String mine, LocalDateTime from,
             LocalDateTime to, SensorRules rules) {
         if (!scope.contains(mine)) throw new IllegalArgumentException("矿井不在授权范围");
-        return jdbc.query("SELECT * FROM derived_alarm WHERE mine_code = ? AND start_ms < ? AND (end_ms IS NULL OR end_ms >= ?)",
-                (rs, i) -> row(rs, rules), mine, ms(to), ms(from));
+        String db = scope.byDb().entrySet().stream().filter(e -> e.getValue().contains(mine)).findFirst().orElseThrow().getKey();
+        return dailyHistory(db, mine, from, to, rules);
+    }
+
+    List<Derived> dailyHistory(String db, String mine, LocalDateTime from, LocalDateTime to, SensorRules rules) {
+        return jdbc.query("SELECT * FROM derived_alarm WHERE db_key = ? AND mine_code = ? AND start_ms < ? AND (end_ms IS NULL OR end_ms >= ?)",
+                (rs, i) -> row(rs, rules), db, mine, ms(to), ms(from));
     }
 
     /** 这个测点 [from, to] 里有过的平台判出的（实时的、统计的；统计判的看要不要另算） */

@@ -213,8 +213,14 @@ final class LocalSchema {
               PRIMARY KEY(mine_code,sensor_code,rule,day_ms)
             )""", "CREATE INDEX ix_review_mine_time ON anomaly_review(mine_code,observed_ms)");
 
+    private static final List<String> V5 = List.of("""
+            CREATE TABLE brief_mine_day (
+              day TEXT NOT NULL, mine_code TEXT NOT NULL, facts TEXT NOT NULL,
+              PRIMARY KEY(day,mine_code)
+            )""");
+
     /** 现在的版本 */
-    static final int LATEST = 4;
+    static final int LATEST = 5;
 
     /** 每一版在一个事务里建完（SQLite 的建表也能回滚），半途出错不会留下半套表。 */
     static void apply(JdbcTemplate jdbc, TransactionTemplate tx) {
@@ -223,7 +229,7 @@ final class LocalSchema {
 
     /** 升到 target 版为止（测试用它先造一个旧版本的库，再看升级）。 */
     static void apply(JdbcTemplate jdbc, TransactionTemplate tx, int target) {
-        List<List<String>> all = List.of(V1, V2, V3, V4);
+        List<List<String>> all = List.of(V1, V2, V3, V4, V5);
         tx.executeWithoutResult(s -> {
             Integer v = jdbc.queryForObject("PRAGMA user_version", Integer.class);
             int version = v == null ? 0 : v;

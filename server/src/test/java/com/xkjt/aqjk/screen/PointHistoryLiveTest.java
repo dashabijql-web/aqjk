@@ -57,6 +57,30 @@ class PointHistoryLiveTest {
                         true, true, true, true), mine);
                 var points = projector.points(scope).points();
                 var end = rt.now().withSecond(0).withNano(0);
+                if (Boolean.getBoolean("aqjk.brief.live")) {
+                    var day = end.toLocalDate().minusDays(1);
+                    var store = new BriefStore(local, tools.jackson.databind.json.JsonMapper.builder().build());
+                    var collector = new BriefCollector(events, new ReviewStore(local), store, TallyProperties.defaults(), props);
+                    var rows = collector.collect(day, List.of(snap), Instant.now()).stream().filter(m -> key.equals(m.db())).toList();
+                    assertThat(rows).hasSize(mines.size());
+                    var center = new AlarmCenter(projector, events, TallyProperties.defaults(), CollectProperties.defaults());
+                    for (var row : rows) {
+                        var one = guard.require(new AqjkUser(1, "test", "test", Role.VIEWER, false, Set.of(row.code()), 1, 1,
+                                true, true, true, true), row.code());
+                        assertThat(store.scoped(one, day)).containsExactly(row);
+                        var reference = center.query(one, DbTime.fmt(day.minusDays(7).atStartOfDay()), DbTime.fmt(day.plusDays(1).atStartOfDay()), false);
+                        for (int i = 0; i < 8; i++) {
+                            String date = day.minusDays(i).toString();
+                            var subset = reference.rows().stream().filter(r -> !r.carried() && r.start().startsWith(date)).toList();
+                            assertThat(subset.stream().filter(r -> r.level().equals("ALARM")).count()).isEqualTo(row.alarms().get(i).longValue());
+                            assertThat(subset.stream().filter(r -> r.level().equals("FAULT")).count()).isEqualTo(row.faults().get(i).longValue());
+                        }
+                    }
+                    var packet = BriefFacts.combine(rows);
+                    System.out.printf("BRIEF %s %s mines=%d alarms=%d faults=%d gas=%d%n", key, day, rows.size(),
+                            packet.alarms().total(), packet.faults().total(), packet.gas().size());
+                    continue;
+                }
                 if (Boolean.getBoolean("aqjk.alarms.live")) {
                     var center = new AlarmCenter(projector, events, TallyProperties.defaults(), CollectProperties.defaults());
                     var codes = mines.stream().map(AqjkProperties.Mine::code).toList();

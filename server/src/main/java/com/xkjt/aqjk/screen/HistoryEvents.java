@@ -41,6 +41,22 @@ class HistoryEvents {
 
     Result load(AuthorizedMines am, MineFacts mine, LocalDateTime start, LocalDateTime end) {
         String key = am.byDb().entrySet().stream().filter(e -> e.getValue().contains(mine.code())).findFirst().orElseThrow().getKey();
+        if (!am.contains(mine.code())) throw new IllegalArgumentException("矿井不在授权范围");
+        return read(key, mine, start, end, store.history(am, mine.code(), start, end, rules));
+    }
+
+    /** 仅供后台按配置取数。调用方没有用户请求，也不能自由传库名或矿号。 */
+    Result daily(DbSnapshot snapshot, MineFacts mine, java.time.LocalDate day) {
+        String key = snapshot.db();
+        if (snapshot.mines().get(mine.code()) != mine || oracle.mines(key).stream().noneMatch(m -> m.code().equals(mine.code())))
+            throw new IllegalArgumentException("简报矿井和配置不符");
+        var end = day.plusDays(1).atStartOfDay();
+        var start = end.minusDays(30);
+        return read(key, mine, start, end, store.dailyHistory(key, mine.code(), start, end, rules));
+    }
+
+    private Result read(String key, MineFacts mine, LocalDateTime start, LocalDateTime end,
+            List<RealtimeDetector.Derived> derived) {
         var db = oracle.get(key);
         var parts = db.tables().split(Family.SENSOR_ALARM, start, end);
         var rows = db.online("报警历史", s -> {
@@ -62,7 +78,7 @@ class HistoryEvents {
         book.replaceAll(rows);
         Map<String, AlarmEvent> combined = new HashMap<>();
         for (var e : book.events(points::get, rules)) if (mine.code().equals(e.mine())) combined.put(e.key(), e);
-        for (var d : store.history(am, mine.code(), start, end, rules)) {
+        for (var d : derived) {
             if (!d.db.equals(key) || !d.unmatched() || d.active) continue;
             var e = d.toEvent();
             combined.put(e.key(), e);
