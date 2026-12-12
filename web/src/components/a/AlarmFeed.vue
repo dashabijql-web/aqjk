@@ -11,7 +11,7 @@
     <!-- 进行中这一块（第九轮评审）：超过 2 条时，悬停大卡 300ms、"另有…"一行 150ms 弹出全部；点"另有…"钉住。"最近恢复"不算在里面（鼠标往下去名册时别误弹） -->
     <div v-if="live.length" class="live-zone" @mouseleave="$emit('pop-leave')">
     <!-- 点卡片：地图、巡视卡跳到这个矿（第三轮评审第二部分第 3 条） -->
-    <div v-for="a in live.slice(0, MAX_LIVE)" :key="rootId(a)" class="card" :class="[a.level, { sweep: rootId(a) === fresh, derived: a.unreported }]" :title="`${full(a)}\n点击查看${a.mineName}`" @click="$emit('select', a.mineCode)"
+    <div v-for="a in live.slice(0, MAX_LIVE)" :key="rootId(a)" class="card" :class="[a.level, { sweep: rootId(a) === fresh, derived: a.unreported }]" :title="`${full(a)}\n${big ? startText(a) + ' · ' : ''}点击查看${a.mineName}`" @click="$emit('select', a.mineCode)"
       @mouseenter="live.length > MAX_LIVE && $emit('pop-hover', 300)">
       <div class="l1">
         <span class="chip">{{ typeText(a) }}</span>
@@ -19,11 +19,25 @@
         <span class="mine">{{ a.mineName }}</span>
         <span class="dur">已持续 <b class="num">{{ duration(liveSeconds(a)) }}</b></span>
       </div>
-      <div class="l2">
-        <span class="addr">{{ a.address }}</span>
-        <span class="val" v-if="valueText(a)"><span v-if="isLost(a)" class="lost">断线前峰值</span>{{ valueText(a) }}</span>
+      <!-- 大读数（2026-12-12，以 A 为底一样一样加的第 1 样）：数字占右边两行高，卡片大小基本不变 -->
+      <div v-if="big" class="bd">
+        <div class="tx">
+          <div class="addr">{{ a.address }}</div>
+          <div class="l3" v-if="note(a)">{{ note(a) }}</div>
+        </div>
+        <div v-if="valueText(a)" class="bv" :class="{ word: typeof a.value !== 'number', back: a.recoveredSince }">
+          <span v-if="isLost(a)" class="pk">断线前<br />峰值</span>
+          <template v-if="typeof a.value === 'number'"><b class="num">{{ a.value }}</b><i>{{ unitText(a.unit) }}</i></template>
+          <b v-else>{{ a.value }}</b>
+        </div>
       </div>
-      <div class="l3" v-if="note(a)">{{ note(a) }}</div>
+      <template v-else>
+        <div class="l2">
+          <span class="addr">{{ a.address }}</span>
+          <span class="val" v-if="valueText(a)"><span v-if="isLost(a)" class="lost">断线前峰值</span>{{ valueText(a) }}</span>
+        </div>
+        <div class="l3" v-if="note(a)">{{ note(a) }}</div>
+      </template>
     </div>
     <!-- 放不下的：常驻一行写还有几条、哪几个矿（投到大屏没人动鼠标也看得出来不止 2 条） -->
     <div v-if="rest.n" class="more" :class="{ fault: !rest.alarm }" data-pop-trigger title="点击列出全部进行中的报警和故障"
@@ -59,12 +73,13 @@ import { computed } from 'vue'
 import FusionFeed from './FusionFeed.vue'
 import { useNow, serverNow } from '../../composables/useNow'
 import { parseTime, duration, hhmmss } from '../../utils/format'
-import { what, full, valueText, liveOf, isFaultLevel, typeText, srcTag, limitText, startText, repeatText, backText, isLost, endedDur, notRecovered } from '../../utils/alarmText'
+import { what, full, valueText, unitText, liveOf, isFaultLevel, typeText, srcTag, limitText, startText, repeatText, backText, isLost, endedDur, notRecovered } from '../../utils/alarmText'
 import { rootId } from '../../composables/alarmBaseline'
 import { LITE } from '../../config/lite'
 
 const props = defineProps({
   fusion: Boolean, // 融合版（?layout=fusion，第十六轮）：换成 FusionFeed 的排布，数和说法还是这里算
+  big: Boolean, // 大读数（?layout=clear 那版）
   alarms: { type: Array, required: true },
   mines: { type: Array, default: () => [] }, // 离线的矿不算进行中（和 KPI、名册一个口径）
   fresh: { type: String, default: null }, // 报警时刻（④）刚弹出的那条：卡片扫过一道亮光
@@ -82,6 +97,8 @@ const live = computed(() => liveOf(props.alarms, props.mines))
 // 大卡第三行：报警值、几点开始；反复第几次；矿上还报着但读数已经下来了。开关量没有报警值，平常不写这一行
 const note = (a) => {
   const more = [repeatText(a), backText(a)].filter(Boolean)
+  // 大读数时右边让给数字，地方窄：有"反复第几次""读数已经下来了"就不写几点开始（悬停里有）
+  if (props.big && more.length) return [limitText(a), ...more].filter(Boolean).join(' · ')
   return limitText(a) || more.length || a.unreported ? [limitText(a), startText(a), ...more].filter(Boolean).join(' · ') : ''
 }
 // 测点失效的短提示：新的在前，最多 2 条
@@ -171,6 +188,21 @@ const outTitle = computed(() => (props.restricted || !props.alOut.length ? null 
 .val { font-family: var(--num); font-size: 20px; font-weight: 600; color: #ff8091; white-space: nowrap; }
 .fault .val { color: #ffb066; }
 .l3 { margin-top: 2px; font-size: 13px; color: #b79aa0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 大读数：第一张最要紧，数字更大 */
+.bd { display: flex; align-items: flex-end; gap: 12px; margin-top: 4px; }
+.bd .tx { flex: 1; min-width: 0; }
+.bd .addr { line-height: 21px; }
+.bv { flex: none; display: flex; align-items: baseline; gap: 4px; margin-bottom: -2px; white-space: nowrap; color: #ff9aa8; }
+.bv b { font-size: 36px; line-height: 36px; font-weight: 600; color: #fff; text-shadow: 0 0 16px rgba(255, 61, 87, 0.8); }
+.card:first-child .bv b { font-size: 46px; line-height: 40px; }
+.bv i { font-style: normal; font-size: 15px; font-weight: 600; }
+.bv.word b, .card:first-child .bv.word b { font-family: var(--title); font-weight: normal; font-size: 26px; line-height: 28px; }
+.bv .pk { align-self: center; margin-right: 4px; font-size: 12px; line-height: 14px; text-align: right; color: #ffb3bd; }
+.bv.back { color: #b79aa0; }
+.bv.back b, .card:first-child .bv.back b { color: #d6c2c6; text-shadow: none; } /* 读数已经回到报警值以下：数字不发光，免得当成还超着 */
+.fault .bv { color: #ffb066; }
+.fault .bv b { text-shadow: 0 0 16px rgba(255, 154, 46, 0.7); }
 
 /* "另有…"一行（第九轮评审）：剩下的里有报警用红，只剩故障用橙 */
 .more {
