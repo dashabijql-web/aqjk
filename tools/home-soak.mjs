@@ -12,7 +12,7 @@ const web = createRequire(resolve(root, 'package.json'))
 const { createServer } = await import(pathToFileURL(web.resolve('vite')))
 const vue = (await import(pathToFileURL(web.resolve('@vitejs/plugin-vue')))).default
 const [out, seconds = '86400', channel = 'chrome', mode = 'home'] = process.argv.slice(2)
-if (!['home', 'drill'].includes(mode)) throw new Error('模式仅支持 home 或 drill')
+if (!['home', 'drill', 'full'].includes(mode)) throw new Error('模式仅支持 home、drill 或 full')
 if (!['chrome', 'msedge'].includes(channel)) throw new Error('浏览器参数只支持 chrome / msedge')
 const duration = Number(seconds) * 1000
 if (!out || existsSync(out) || !Number.isFinite(duration) || duration < 10000) throw new Error('指定新的输出文件和至少 10 秒的观测时长')
@@ -23,13 +23,13 @@ const { mkdtempSync, symlinkSync, rmSync } = await import('node:fs')
 const { tmpdir } = await import('node:os')
 const dir = mkdtempSync(resolve(tmpdir(), 'aqjk-edge-'))
 execFileSync('tar', ['-xf', '-', '-C', dir], { input: archive })
-symlinkSync(resolve(root, 'node_modules'), resolve(dir, 'web/node_modules'), 'dir')
+symlinkSync(resolve(root, 'node_modules'), resolve(dir, 'web/node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
 const server = await createServer({ root: resolve(dir, 'web'), cacheDir: resolve(dir, 'vite-cache'), resolve: { preserveSymlinks: true }, configFile: false, plugins: [vue()], logLevel: 'error',
   server: { host: '127.0.0.1', port: 0, hmr: false, watch: null, open: false } })
 let browser
 try {
   await server.listen()
-  browser = await chromium.launch({ channel, headless: true, args: ['--mute-audio'] })
+  browser = await chromium.launch({ channel, chromiumSandbox: true, headless: true, args: ['--mute-audio'] })
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } })
   const origin = `http://127.0.0.1:${server.httpServer.address().port}/`
   await page.route('**/*', route => {
@@ -40,7 +40,7 @@ try {
   let errors = 0
   page.on('pageerror', e => { errors++; console.warn(e.name, e.message.slice(0, 120)) })
   page.on('response', r => { if (r.status() >= 400) console.warn(r.status(), new URL(r.url()).pathname.slice(0,100)) })
-  await page.goto(`${origin}?mock=1${mode === 'drill' ? '&lite=1&cases=rt,report' : ''}`)
+  await page.goto(`${origin}?mock=1${mode !== 'home' ? '&lite=1&cases=rt,report' : ''}`)
   await page.mouse.move(5, 5)
   await page.locator('.roster .row').first().waitFor({ state: 'attached', timeout: 20000 })
   const cdp = await page.context().newCDPSession(page)
@@ -59,18 +59,30 @@ try {
     ['返回统计', '.trail .prev', '.analysis canvas'],
     ['首页', '.trail .close', '.center-link'],
   ]
+  if (mode === 'full') tour.push(
+    ['复核入口', '.roster .row:has-text("新安")', '.overview .main'],
+    ['异常复核', 'button:text-is("异常复核")', '.reviews article'],
+    ['局扇曲线', '.reviews article:has-text("局扇矿报后甲烷上升") button', '.history-chart canvas'],
+    ['返回复核', '.trail .prev', '.reviews article'],
+    ['突变试算', 'button:text-is("突变试算")', '.trial article'],
+    ['统计尖峰', '.trial .kinds button:nth-child(2)', '.trial .caution'],
+    ['试算曲线', '.trial article button', '.history-chart canvas'],
+    ['首页', '.trail .close', '.center-link'],
+    ['简报', '.brief-link', '.daily .point'],
+    ['首页', '.daily .exit', '.center-link'],
+  )
   async function visit() {
     const [name, entry, visible] = tour[turns++ % tour.length]
     const link = page.locator(entry).first()
-    if (name === '单矿') await link.dblclick({ timeout: 15000 })
+    if (name === '单矿' || name === '复核入口') await link.dblclick({ timeout: 15000 })
     else await link.click({ timeout: 15000 })
     await page.mouse.move(5, 5)
     await page.locator(visible).first().waitFor({ timeout: 15000 })
-    if (name === '首页' && await page.locator('.overview').count()) throw new Error('浮层未关闭')
+    if (name === '首页' && await page.locator('.overview,.daily').count()) throw new Error('浮层未关闭')
     return name
   }
   for (;;) {
-    const screen = mode === 'drill' ? await visit() : '首页'
+    const screen = mode !== 'home' ? await visit() : '首页'
     const stamp = await page.locator('.upd b').first().innerText({ timeout: 10000 })
     if (!/^\d{2}:\d{2}:\d{2}$/.test(stamp)) throw new Error('未刷出数据时刻')
     const heap = await cdp.send('Runtime.getHeapUsage')
@@ -83,7 +95,7 @@ try {
     previous = stamp
     last = now
     if (elapsed >= duration) break
-    const interval = mode === 'drill' && duration < 180000 ? 1600 : 60000
+    const interval = mode !== 'home' && duration < 180000 ? 1600 : 60000
     await wait(Math.min(interval, duration - elapsed + 100))
   }
   log({ event: 'end', errors, unchanged, maxInterval })

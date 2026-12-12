@@ -9,6 +9,7 @@ import re
 HOUR = 3600000
 DAY = 24 * HOUR
 TOUR = ('单矿', '测点', '历史', '首页', '明细', '统计', '高频曲线', '返回统计', '首页')
+FULL = TOUR + ('复核入口', '异常复核', '局扇曲线', '返回复核', '突变试算', '统计尖峰', '试算曲线', '首页', '简报', '首页')
 JVM = re.compile(r'A9 JVM startMs=(\d+) uptimeMs=(\d+) heapBytes=(\d+) committedBytes=(\d+) maxBytes=(\d+) nonHeapBytes=(\d+)')
 SQL = re.compile(r'A9 SQL db=(\w+) query=(.+?) count=(\d+) errors=(\d+) avgUs=(\d+) maxUs=(\d+)')
 
@@ -45,12 +46,12 @@ def browser(lines):
     wall = [round((datetime.fromisoformat(r['at'].replace('Z', '+00:00')) - origin).total_seconds()*1000) for r in samples]
     wall_stats = span(wall)
     grouped = defaultdict(list)
-    drill = info['mode'] == 'dev-mock-drill'
-    if not drill and info['mode'] != 'dev-mock-home':
+    sequence = {'dev-mock-drill': TOUR, 'dev-mock-full': FULL, 'dev-mock-home': ('首页',)}.get(info['mode'])
+    if not sequence:
         raise ValueError('未知浏览器观测模式')
     for i, row in enumerate(samples):
         name = row.get('screen', '首页')
-        if name != (TOUR[i % len(TOUR)] if drill else '首页'):
+        if name != sequence[i % len(sequence)]:
             raise ValueError('页面轮换次序不符')
         grouped[name].append(row)
     errors = max(r['errors'] for r in rows[1:])

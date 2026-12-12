@@ -1,7 +1,7 @@
 import json
 import unittest
 from datetime import datetime, timedelta, timezone
-from soak_report import DAY, browser, backend
+from soak_report import DAY, FULL, browser, backend
 
 
 class ReportTest(unittest.TestCase):
@@ -22,6 +22,18 @@ class ReportTest(unittest.TestCase):
         full = browser(self.trace(range(1441)))
         self.assertTrue(full['covered24h'])
         self.assertEqual(full['screens']['首页']['nodes']['hourlyLow']['1'], 60)
+
+    def test_full_tour_rejects_skipped_steps(self):
+        rows = list(map(json.loads, self.trace(range(len(FULL) * 2))))
+        rows[0]['mode'] = 'dev-mock-full'
+        for row, screen in zip(rows[1:], FULL * 2):
+            row['screen'] = screen
+        result = browser(map(json.dumps, rows))
+        self.assertEqual(result['screens']['简报']['n'], 2)
+        self.assertFalse(result['covered24h'])
+        del rows[11]
+        with self.assertRaises(ValueError):
+            browser(map(json.dumps, rows))
 
     def batch(self, ms, n=1, avg=1000, start=1):
         yield f'log A9 JVM startMs={start} uptimeMs={ms} heapBytes=1 committedBytes=2 maxBytes=4 nonHeapBytes=1'
