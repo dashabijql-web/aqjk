@@ -65,7 +65,7 @@ const props = defineProps({
   pinned: Boolean, // 钉住：鼠标移开不关
   tab: { type: String, default: 'all' }, // 一打开看哪一页：all / alarm / fault
   at: { type: Array, default: null }, // 地图打开的：矿点像素坐标 [x, y]（1920×1080 里）
-  banner: Boolean, // 报警时刻的横幅在：右上打开的往下让开（横幅 y 194～238）
+  topLimit: { type: Number, default: 194 }, // 避开报警横幅和连接中断提示
   partial: { type: String, default: '' }, // 有片区的进行中没算进来（A5，第十三轮 #11）：empty 有没载入的、stale 只是停住了、'' 都正常
 })
 const emit = defineEmits(['close', 'pin', 'select', 'enter', 'leave'])
@@ -173,8 +173,8 @@ function pick(r) {
 
 // 鼠标在浮框上：横幅来了、走了都先不挪（挪了鼠标底下的行就换了，Edge 里试出来会点错），等鼠标离开再让；这期间横幅暂时压住浮框的标题栏
 const over = ref(false)
-const shift = ref(props.banner)
-watch([() => props.banner, over], ([b, o]) => { if (!o) shift.value = b })
+const topEdge = ref(props.topLimit)
+watch([() => props.topLimit, over], ([top, hovering]) => { if (!hovering) topEdge.value = top })
 function onEnter() {
   over.value = true
   emit('enter')
@@ -194,7 +194,7 @@ const pos = computed(() => (K > 1 ? posBig() : posNormal()))
 // 放大后一般放不进矿点左右两边：左右、上、下挨个试，都放不下才压着矿点。底边可以伸到传感器板块上面
 function posBig() {
   const H = h.value * K
-  const [x0, x1, y0, y1] = [430, 1470, shift.value ? 248 : 194, 1050]
+  const [x0, x1, y0, y1] = [430, 1470, topEdge.value, 1050]
   const at = (left, top, maxH, origin = '0 0') => ({ left: left + 'px', top: top + 'px', maxHeight: Math.floor(maxH / K) + 'px', transform: `scale(${K})`, transformOrigin: origin })
   if (props.src === 'patrol') return { left: '432px', bottom: '184px', maxHeight: Math.floor((1080 - 184 - y0) / K) + 'px', transform: `scale(${K})`, transformOrigin: '0 100%' }
   if (props.src === 'map' && props.at) {
@@ -216,11 +216,11 @@ function posNormal() {
   if (props.src === 'map' && props.at) {
     const [x, y] = props.at
     const left = Math.min(1470 - W, Math.max(430, x < 960 ? x + 24 : x - 24 - W))
-    const top = Math.min(896 - h.value, Math.max(248, y - 60))
+    const top = Math.min(896 - h.value, Math.max(248, topEdge.value, y - 60))
     return { left: left + 'px', top: top + 'px', maxHeight: '540px' }
   }
   // 右上实时报警、顶部"当前报警"：贴右翼左边往左弹（右边 1480），顶边在 KPI 副行下面；横幅在时往下让，底边都是 874
-  return { left: 1480 - W + 'px', top: (shift.value ? 248 : 194) + 'px', maxHeight: (shift.value ? 626 : 680) + 'px' }
+  return { left: 1480 - W + 'px', top: topEdge.value + 'px', maxHeight: (874 - topEdge.value) + 'px' }
 }
 
 // 列表没滚到底：底下加一道渐隐，看得出还能往下滚

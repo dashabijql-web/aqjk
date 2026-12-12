@@ -14,7 +14,7 @@
       :ringing="snd.ringing.value.length" :snooze-left="snd.snoozeLeft.value" :audio-ready="audioReady && !speechBlocked" :voice-ready="voiceReady" :user="user" @toggle-sound="$emit('toggle-sound')" @snooze="snd.snooze" @logout="$emit('logout')" />
 
     <!-- 和后端整个连不上（连续 2 次）：顶栏下面一条靛紫虚线细条（第十二轮第 5 题；原来页面中间的红底条去掉了） -->
-    <div v-if="link && !drilling" class="link-down">
+    <div v-if="link && !drilling" class="link-down" :class="{ stacked: bannerOn }">
       <i />{{ link.kind === 'offline' ? '与平台服务连接中断' : '数据获取失败' }}<template v-if="link.since"> · 数据停留在 {{ link.since.slice(11, 16) }}</template> · 每 {{ refreshSeconds }} 秒重试
     </div>
 
@@ -71,7 +71,7 @@
     <!-- 报警浮框（第九轮评审）：全页只有一个，压在两翼、顶栏上面，报警时刻下面 -->
     <div class="pop-layer">
       <Transition name="apop">
-        <AlarmPopover v-if="pop && data" :key="popKey" :alarms="data.alarms" :mines="data.mines" :partial="popPartial" :src="pop.src" :code="pop.code" :pinned="pop.pinned" :tab="pop.tab" :at="pop.at" :banner="bannerOn"
+        <AlarmPopover v-if="pop && data" :key="popKey" :alarms="data.alarms" :mines="data.mines" :partial="popPartial" :src="pop.src" :code="pop.code" :pinned="pop.pinned" :tab="pop.tab" :at="pop.at" :top-limit="popupTop"
           @enter="popEnter" @leave="popLeave" @close="popClose" @pin="(on) => (pop.pinned = on)" @select="popSelect" />
       </Transition>
     </div>
@@ -444,6 +444,8 @@ const momentOn = computed(() => !!(am.moment.value && am.alarm.value))
 // 统计判出、矿上没传的甲烷 / CO 超限：念一遍 + 8 秒短横幅（3.11f）
 const sn = useStatNotice(data, { seconds: BANNER_S, busy: () => momentOn.value, onNew: (list) => snd.sayOnce(list) })
 const bannerOn = computed(() => momentOn.value || !!sn.notice.value)
+// 横幅放大后底边为 249，断连提示与横幅同时在场时分两行。
+const popupTop = computed(() => bannerOn.value ? (props.link ? 302 : 258) : props.link ? 240 : 194)
 const cam = computed(() => {
   const m = am.moment.value
   return m && m.steal ? { key: m.key, code: m.code } : null
@@ -495,6 +497,7 @@ const cam = computed(() => {
   border-left: 3px solid var(--data);
   pointer-events: none;
 }
+.link-down.stacked { top: 257px; }
 .link-down i { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--data); animation: dpulse 1.6s ease-in-out infinite; }
 @keyframes dpulse { 50% { box-shadow: 0 0 0 4px rgba(149, 158, 255, 0.18); opacity: 0.6; } }
 /* 报警浮框层（第九轮评审）：两翼、KPI、传感器板块是 3，顶栏 4，报警时刻 6 */
