@@ -19,7 +19,6 @@ import org.springframework.stereotype.Component;
 import com.xkjt.aqjk.oracle.DbException;
 import com.xkjt.aqjk.oracle.DbTime;
 import com.xkjt.aqjk.oracle.OracleDbs;
-import com.xkjt.aqjk.oracle.TableCatalog.Family;
 import com.xkjt.aqjk.screen.FanGasProperties.Link;
 import com.xkjt.aqjk.screen.ReviewRules.Finding;
 
@@ -120,7 +119,7 @@ final class FanGasJob {
 
     private FanGasWindow read(Check c) {
         var db = oracle.get(c.db());
-        var parts = db.tables().split(Family.SENSOR_MONITOR,c.at().minusMinutes(20),c.at().plusMinutes(20));
+        var parts = MonitorDays.parts(db.tables(),c.link().mine(),c.at().minusMinutes(20),c.at().plusMinutes(20));
         if (parts.isEmpty() || parts.stream().anyMatch(p -> !p.exists())) return null;
         return db.online("局扇矿报复核", session -> {
             var window = new FanGasWindow(c.at());

@@ -45,10 +45,10 @@ public class PointHistory {
                 .orElseThrow(() -> new MineAccessDeniedException("该矿当前有效测点清单内没有所选测点"));
         var db = oracle.get(am.byDb().keySet().iterator().next());
         boolean stats = point.analog() && Duration.between(start, end).compareTo(Duration.ofDays(1)) > 0;
-        var family = stats ? Family.SENSOR_STATISTIC : Family.SENSOR_MONITOR;
         boolean align = stats && "141026014453".equals(mine.code()) && ("ch4".equals(point.kind()) || "co".equals(point.kind()));
         // 按表中标注的时间查，前移的最后一段可能标在次月。原始值和报警时刻不动。
-        var parts = db.tables().split(family, start, align ? end.plusMinutes(5) : end);
+        var parts = stats ? db.tables().split(Family.SENSOR_STATISTIC, start, align ? end.plusMinutes(5) : end)
+                : MonitorDays.parts(db.tables(), mine.code(), start, end);
         var missing = new ArrayList<String>();
         var samples = new HistorySeries();
         Double recover = db.online("测点历史", session -> {

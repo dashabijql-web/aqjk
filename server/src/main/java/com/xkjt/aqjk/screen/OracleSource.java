@@ -81,7 +81,7 @@ final class OracleSource implements Source {
 
     /** 一个测点一段时间的实时读数（日表按测点索引，三个库看过执行计划；新疆库没统计信息，靠提示走测点索引）。 */
     static final String READINGS_SQL = "select /*+ INDEX(m (SENSOR_CODE)) */ m.UPDATETIME, m.STATUS, m.SENSOR_VALUE from %s m"
-            + " where m.SENSOR_CODE = ? and m.UPDATETIME >= ? and m.UPDATETIME < ? order by m.UPDATETIME";
+            + " where m.MINE_CODE in (?) and m.SENSOR_CODE = ? and m.UPDATETIME >= ? and m.UPDATETIME < ? order by m.UPDATETIME";
 
     /** 一段时间里这个库展示的矿的全部实时读数（停机补算，5 分钟一段；三个库看过执行计划，走 UPDATETIME 索引）。 */
     static final String MONITOR_SQL = "select /*+ INDEX(m (UPDATETIME)) */ m.SENSOR_CODE, m.UPDATETIME, m.STATUS, m.SENSOR_VALUE from %s m"
@@ -191,23 +191,35 @@ final class OracleSource implements Source {
 
     @Override
     public List<Reading> readings(String sensorCode, LocalDateTime from, LocalDateTime to) {
-        List<TableCatalog.Part> parts = db.tables().split(Family.SENSOR_MONITOR, from, to);
+        String mine = mineCodes.stream().filter(sensorCode::startsWith).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("测点不属于当前库的配置矿"));
+        var parts = db.tables().split(Family.SENSOR_MONITOR, from, to);
         String missing = missingCurrent(parts, to.minusSeconds(1));
         if (missing != null)
             throw new DbException(db.key(), DbException.Kind.MISSING_TABLE, db.name() + "看不到实时日表 " + missing);
         return db.read(QueryKind.INCREMENTAL, "实时读数", s -> {
-            List<Reading> out = new ArrayList<>();
-            for (TableCatalog.Part part : parts) {
-                if (!part.exists()) continue;
-                s.each(READINGS_SQL.formatted(part.table().name()), rs -> {
-                    LocalDateTime t = DbTime.parse(rs.getString(1));
-                    if (t == null) return;
-                    int st = rs.getInt(2);
-                    out.add(new Reading(t, rs.wasNull() ? 0 : st, trim(rs.getString(3))));
-                }, sensorCode, part.from(), part.to());
+            List<Monitor> rows = new ArrayList<>(), extra = new ArrayList<>();
+            for (var part : parts) {
+                if (part.exists()) readPoint(s, part, mine, sensorCode, rows);
+                if (MonitorDays.MINE.equals(mine)) {
+                    for (var adjacent : MonitorDays.neighbors(db.tables(), part))
+                        readPoint(s, adjacent, mine, sensorCode, extra);
+                }
             }
-            return out;
+            MonitorDays.supplement(rows, extra);
+            if (!extra.isEmpty()) rows.sort(java.util.Comparator.comparing(Monitor::time));
+            return rows.stream().map(r -> new Reading(r.time(), r.status(), r.value())).toList();
         });
+    }
+
+    private static void readPoint(ReadSession s, TableCatalog.Part part, String mine, String sensor, List<Monitor> rows)
+            throws SQLException {
+        s.each(READINGS_SQL.formatted(part.table().name()), rs -> {
+            LocalDateTime t = DbTime.parse(rs.getString(1));
+            if (t == null) return;
+            int st = rs.getInt(2);
+            rows.add(new Monitor(sensor, t, rs.wasNull() ? 0 : st, trim(rs.getString(3))));
+        }, mine, sensor, part.from(), part.to());
     }
 
     @Override
@@ -218,18 +230,28 @@ final class OracleSource implements Source {
             throw new DbException(db.key(), DbException.Kind.MISSING_TABLE, db.name() + "看不到实时日表 " + missing);
         return db.read(QueryKind.INCREMENTAL, "日表补算", s -> {
             List<Monitor> out = new ArrayList<>();
-            for (TableCatalog.Part part : parts) {
-                if (!part.exists()) continue;
-                s.each(MONITOR_SQL.formatted(part.table().name(), marks), rs -> {
-                    String code = rs.getString(1);
-                    LocalDateTime t = DbTime.parse(rs.getString(2));
-                    if (code == null || t == null) return;
-                    int st = rs.getInt(3);
-                    out.add(new Monitor(code, t, rs.wasNull() ? 0 : st, trim(rs.getString(4))));
-                }, params(part.from(), part.to(), List.of()));
+            List<Monitor> extra = new ArrayList<>();
+            for (var part : parts) {
+                if (part.exists()) readMonitor(s, part, out, marks, params(part.from(), part.to(), List.of()));
+                if (mineCodes.contains(MonitorDays.MINE)) {
+                    for (var adjacent : MonitorDays.neighbors(db.tables(), part))
+                        readMonitor(s, adjacent, extra, "?", adjacent.from(), adjacent.to(), MonitorDays.MINE);
+                }
             }
+            MonitorDays.supplement(out, extra);
             return out;
         });
+    }
+
+    private static void readMonitor(ReadSession s, TableCatalog.Part part, List<Monitor> out, String marks,
+            Object... params) throws SQLException {
+        s.each(MONITOR_SQL.formatted(part.table().name(), marks), rs -> {
+            String code = rs.getString(1);
+            LocalDateTime t = DbTime.parse(rs.getString(2));
+            if (code == null || t == null) return;
+            int st = rs.getInt(3);
+            out.add(new Monitor(code, t, rs.wasNull() ? 0 : st, trim(rs.getString(4))));
+        }, params);
     }
 
     /**

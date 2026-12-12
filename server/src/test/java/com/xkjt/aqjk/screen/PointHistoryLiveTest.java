@@ -165,8 +165,17 @@ class PointHistoryLiveTest {
                     if (mode.equals("RAW")) {
                         var raw = src.readings(point.code(), start, historyEnd);
                         var reference = raw.stream().map(r -> DbTime.fmt(r.time())).distinct().sorted().toList();
-                        assertThat(series.rows().stream().map(HistoryView.Row::time).toList().equals(reference)).isTrue();
-                        assertThat(raw.size()).isEqualTo(series.rows().size() + series.duplicates());
+                        var actual=series.rows().stream().map(HistoryView.Row::time).toList();
+                        if (mine.equals(Fx.GJH)) {
+                            // 明细保留邻表冲突，补判不采用两个邻表互相矛盾的新增读数。
+                            var conflicts=series.rows().stream().filter(HistoryView.Row::conflict).map(HistoryView.Row::time).toList();
+                            assertThat(actual.containsAll(reference)).isTrue();
+                            assertThat(reference.containsAll(actual.stream().filter(t0 -> !conflicts.contains(t0)).toList())).isTrue();
+                            assertThat(raw.size()).isLessThanOrEqualTo(series.rows().size()+series.duplicates());
+                        } else {
+                            assertThat(actual.equals(reference)).isTrue();
+                            assertThat(raw.size()).isEqualTo(series.rows().size() + series.duplicates());
+                        }
                     }
                 }
             }

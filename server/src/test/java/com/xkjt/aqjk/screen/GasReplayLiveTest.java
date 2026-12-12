@@ -173,6 +173,25 @@ class GasReplayLiveTest {
 
     private record Sample(String sensor, String time, String status, String value) {}
 
+    /** 郭家河同一时段会散落在前后日表。单独取相邻表，按原始时刻放入本日的 15 分钟段。 */
+    private static List<Sample> adjacentGas(OracleDb db, com.xkjt.aqjk.oracle.TableCatalog.Part part,
+            Set<String> sensors) {
+        var rows = new ArrayList<Sample>();
+        if (sensors.stream().noneMatch(code -> code.startsWith(MonitorDays.MINE))) return rows;
+        for (var other : MonitorDays.neighbors(db.tables(), part)) {
+            var sql = OracleSource.MONITOR_SQL.formatted(other.table().name(), "?");
+            db.online("F0 郭家河相邻日表", s -> {
+                s.each(sql, rs -> {
+                    String code=rs.getString(1);
+                    if (code!=null && code.startsWith(MonitorDays.MINE) && sensors.contains(code))
+                        rows.add(new Sample(code,rs.getString(2),rs.getString(3),rs.getString(4)));
+                },other.from(),other.to(),MonitorDays.MINE);
+                return null;
+            });
+        }
+        return rows;
+    }
+
     /** 以已落盘的测点清单为准。前后扩展，供首尾小时的台阶比较及 15 分钟遮挡。保留空值和非零状态，离线筛选时必须断开。 */
     @Test
     @EnabledIfSystemProperty(named = "aqjk.gas.raw", matches = "true")
@@ -204,9 +223,16 @@ class GasReplayLiveTest {
                     String date = part.from().substring(0, 10);
                     boolean edge = date.equals(start.minusDays(1).toLocalDate().toString()) || date.equals(end.toLocalDate().toString());
                     if (!edge && Boolean.getBoolean("aqjk.gas.edgesOnly")) continue;
+                    var sensors = Set.copyOf(points.values().stream().flatMap(List::stream).toList());
+                    if (Boolean.getBoolean("aqjk.gas.neighborsOnly")) {
+                        if (points.containsKey(MonitorDays.MINE)) write(dir, key+"-neighbors-"+date, w -> {
+                            for (var r : adjacentGas(db,part,sensors)) row(w,r.sensor(),r.time(),r.status(),r.value());
+                        });
+                        continue;
+                    }
                     write(dir, key + (edge ? "-edge-" : "-raw-") + date, w -> {
                         var types = new SensorRules(props.rules()).gasTypes(List.copyOf(points.keySet()));
-                        var sensors = Set.copyOf(points.values().stream().flatMap(List::stream).toList());
+                        var extra = adjacentGas(db,part,sensors);
                         String sql = RAW.formatted(part.table().name(), String.join(",", Collections.nCopies(points.size(), "?")),
                                 String.join(",", Collections.nCopies(types.size(), "?")));
                         var stop = DbTime.parse(part.to());
@@ -218,6 +244,10 @@ class GasReplayLiveTest {
                             params.add(DbTime.fmt(until));
                             var rows = db.online("F0 原始读数", s -> s.list(sql, rs -> new Sample(rs.getString(1),
                                     rs.getString(2), rs.getString(3), rs.getString(4)), params.toArray()));
+                            if (!extra.isEmpty()) {
+                                String a=DbTime.fmt(t), b=DbTime.fmt(until);
+                                for (var r : extra) if (r.time().compareTo(a)>=0 && r.time().compareTo(b)<0) rows.add(r);
+                            }
                             rows.sort(Comparator.comparing(Sample::sensor).thenComparing(Sample::time));
                             for (var r : rows) if (sensors.contains(r.sensor())) row(w, r.sensor(), r.time(), r.status(), r.value());
                             Thread.sleep(220);
