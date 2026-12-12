@@ -3,7 +3,7 @@
 .layout-a.clear * { backdrop-filter: none !important; }
 
 /* 底栏看着像玻璃主要是那块半透明底板（只关模糊几乎看不出变化）：底板、顶边线都去掉，数字直接浮在地图上；巡视卡的底板同样去掉，只留左边状态色竖条 */
-.layout-a.clear .sband { background: none; border-top-color: transparent; }
+.layout-a.clear .sband, .layout-a.clear .sband.lite { background: none; border-top-color: transparent; }
 .layout-a.clear .wing .patrol { background: none; }
 
 /* 底部暗幕加高，地图往下自然暗下去（和两侧一个道理）。只盖两翼之间，右边到南海诸岛小框（x=1366）之前淡完——小框一定要看得清；

@@ -126,10 +126,11 @@ const note = (a) => {
 const removed = computed(() => props.mines.flatMap((m) => m.gasRemoved || []).sort((a, b) => (a.removedAt < b.removedAt ? 1 : -1)).slice(0, 2))
 // 最近恢复：没有进行中 7 行，1～2 条 4 行，超过 2 条多了"另有…"一行，再让出一行（实时报警这块锁高 392，见 LayoutA）；测点失效的占几行就少几行
 const recent = computed(() => shown.value.filter((a) => !a.ongoing))
-// 有细条时：3 条 4 行、4 条 3 行、更多（有"另有…"）2 行
+// 大读数那版这块高 404，按剩下的地方放满：没有进行中 9 行，1 条 7、2 条 5、3 条 4、4 条 3、更多（有"另有…"）2 行
+const BIG_ROWS = [9, 7, 5, 4, 3]
 const ended = computed(() => {
   const n = live.value.length
-  const rows = !n ? 7 : n <= MAX_LIVE ? 4 : !props.big ? 3 : n === 3 ? 4 : n === 4 ? 3 : 2
+  const rows = props.big ? BIG_ROWS[n] ?? 2 : !n ? 7 : n <= MAX_LIVE ? 4 : 3
   return recent.value.slice(0, Math.max(0, rows - removed.value.length))
 })
 // 没放进大卡的：报警几条、故障几条、哪几个矿（按排法先出现的矿在前，最多写 2 个）

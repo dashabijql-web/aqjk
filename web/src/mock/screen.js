@@ -223,6 +223,10 @@ for (const item of (new URLSearchParams(location.search).get('fire') || '').spli
   Object.assign(f, { address: '1411安装工作面煤机1140V馈电', dur: 420 })
   state.events.push(f)
 }
+// cases=calm（说明在下面 CASES 那里）：开页时还没结束的都算 5 秒前刚结束。放在 states 前面，这样 ?cases=calm&states=玉华:fault 就是只有一条故障
+if ((new URLSearchParams(location.search).get('cases') || '').split(',').includes('calm')) {
+  for (const e of state.events) if (e.start < now0 - 6000 && e.start + e.dur * 1000 > now0 - 5000) e.dur = Math.round((now0 - 5000 - e.start) / 1000)
+}
 // 截图用：?states=张双楼:fault,赛尔六矿:alarm,森泰:offline 让这几个矿一打开就处于指定状态
 // （报警、故障是从该矿真实的报警来源里挑一条，持续 1 小时；离线是最后上传时间往前推 15 分钟）
 const FORCE_OFFLINE = new Set()
@@ -248,6 +252,7 @@ for (const pair of (new URLSearchParams(location.search).get('states') || '').sp
 //   feed      CO 测点的馈电异常挂了 2 小时，开页 10 秒后真超限、矿上没报超限：换成平台那条（超限·馈电异常，该弹该响），2 分钟后恢复、退回馈电异常（不该再弹）
 //   calib     平台判的 CO 超限，读数没恢复、进了标校才结束（"最近恢复"里要写明）
 //   removed   报着 CO 超限、测点被删了（mines[].gasRemoved）
+//   calm      开页时没有一条进行中（看"当前没有进行中的报警和故障"的样子；要配 fire=600000，不然开页就有新安 CO 超限）
 const CASES = new Set((new URLSearchParams(location.search).get('cases') || '').split(',').filter(Boolean))
 const REMOVED = [] // 报着气体报警被删的测点：{ e, at }
 {
