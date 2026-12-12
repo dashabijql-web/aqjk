@@ -72,7 +72,7 @@ export function stopTone() {
   try {
     if (toneBus && ctx) toneBus.gain.setValueAtTime(0, ctx.currentTime)
     for (const o of toneOscs) o.stop()
-  } catch (e) { /* 已经停了的再停会报错，不管 */ }
+  } catch { /* 已经停了的再停会报错，不管 */ }
   toneOscs = []
 }
 
@@ -210,7 +210,7 @@ async function playPack(list, demo, g) {
       done = true
       clearTimeout(cap)
       if (!ok) {
-        try { bus.gain.setValueAtTime(0, c.currentTime); for (const s of srcs) s.stop() } catch (e) { /* 已经停了 */ }
+        try { bus.gain.setValueAtTime(0, c.currentTime); for (const s of srcs) s.stop() } catch { /* 已经停了 */ }
       }
       if (active && active.finish === finish) active = null
       resolve({ voice: '语音包', ok, why, ms: Math.round(performance.now() - t0) })

@@ -2,7 +2,7 @@
   <!-- 首页（登录后才加载：打包在 assets/app/ 里，后端要登录才给；演示数据也在这一包里）。
        12-10 A1a 从 App.vue 搬出来：App 只管登录、缩放，这里管取数、声音 -->
   <!-- 方案甲（2026-12-07 用户选定）；?v=3d 换 3D 地图。12-07 的第一版旧布局（?layout=old）12-10 删了 -->
-  <LayoutA :data="data" :mock="MOCK" :sound="sound" :refresh-seconds="REFRESH / 1000" :from-login="fromLogin"
+  <LayoutA :snapshot="data" :mock="MOCK" :sound="sound" :refresh-seconds="REFRESH / 1000" :from-login="fromLogin"
     :user="user" :link="link" @toggle-sound="sound = !sound" @logout="$emit('logout')" />
 </template>
 

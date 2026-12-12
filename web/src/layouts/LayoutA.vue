@@ -118,7 +118,7 @@ import { useDataHealth } from '../composables/useDataHealth'
 const Q = new URLSearchParams(location.search)
 const POP_Q = Q.get('popover')
 const props = defineProps({
-  data: { type: Object, default: null },
+  snapshot: { type: Object, default: null },
   link: { type: Object, default: null }, // 和后端连不上（Home 连续失败 2 次才给）：{ kind: offline / error, since: 数据停在哪一刻 }
   mock: Boolean,
   sound: Boolean,
@@ -141,7 +141,7 @@ const routes = ref(true)
 
 // ---- 数据新鲜度（A5）：按库判滞后 / 中断，给每个矿、片区挂上 dq；页面各处都用 data（加了 dq 的那份） ----
 const restricted = () => !!props.user && props.user.scope !== 'ALL' // 受限账号：不直接写库名（第十二轮 #3）
-const H = useDataHealth(computed(() => props.data), restricted)
+const H = useDataHealth(computed(() => props.snapshot), restricted)
 const data = H.view
 
 const liveSub = computed(() => {
@@ -273,7 +273,7 @@ const focusMine = computed(() => data.value?.mines.find((m) => m.code === focus.
 
 // 截图用：?focus=矿名或编码 指定先看哪个矿；?still=1 不自动轮换；?popover=all 一打开就钉住全集团的报警浮框，?popover=矿名 钉住这个矿的（从巡视卡打开的位置）
 const STILL = Q.has('still')
-watch(() => props.data, (d) => {
+watch(() => props.snapshot, (d) => {
   if (!d || focus.value) return
   const want = Q.get('focus')
   const pm = POP_Q && POP_Q !== 'all' && d.mines.find((m) => m.name === POP_Q || m.code === POP_Q)
@@ -294,7 +294,7 @@ function schedule() {
   timer = setTimeout(next, wait.value)
 }
 function next() {
-  const ms = props.data?.mines
+  const ms = props.snapshot?.mines
   if (!ms) return
   const i = ms.findIndex((m) => m.code === focus.value)
   focus.value = ms[(i + 1) % ms.length].code
@@ -316,7 +316,7 @@ const { intro, go } = provideIntro({
   // 巡视卡滑进来的那一刻才开始计时，进度条从头走（不然露面时已经走了一截）
   onGo: () => { introTimer = setTimeout(schedule, (T.wing + 2 * T.wingStep) * 1000) },
 })
-watch(() => mapReady.value && !!props.data, (ok) => ok && go(), { immediate: true })
+watch(() => mapReady.value && !!props.snapshot, (ok) => ok && go(), { immediate: true })
 
 // ---- 报警时刻（④）：只给甲烷、CO 超限。规则在 useAlarmMoment 里；三种做法录屏对比后定了「顶光红晕 + 细边横幅」（2026-12-09） ----
 const BANNER_S = 8 // 横幅停几秒（地图聚焦、3D 镜头推近都停到横幅退场）
