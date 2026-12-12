@@ -36,3 +36,20 @@ test('只有数据正常、可信时才能显示无报警', async () => {
   expect(await render({ dq: { alFrozen: true } })).not.toContain('当前无进行中')
   expect(await render({}, [], { link: { kind: 'offline' } })).not.toContain('当前无进行中')
 })
+
+test('在线率只按所选矿计算，缺数和零测点不显示 0% 或 NaN', async () => {
+  expect(await render({ sensors: 12, sensorsOnline: 11 })).toContain('91.7')
+  for (const sensors of [0, null]) {
+    const html = await render({ sensors, sensorsOnline: 0 })
+    expect(html).not.toMatch(/NaN|Infinity|0\.0/)
+  }
+})
+
+test('最近结束只列本矿、排除标校，未恢复的记录标明结束原因', async () => {
+  const ended = { ...alarm, ongoing: false, end: '2026-12-12 12:20:00', closeReason: 'MINE_OFFLINE' }
+  const html = await render({}, [ended, { ...ended, mineCode: 'B', address: '别的矿' }, { ...ended, level: 'info', address: '例行标校' }])
+  expect(html).toContain('一采区回风')
+  expect(html).toContain('矿离线')
+  expect(html).not.toMatch(/别的矿|例行标校/)
+  expect(html).toContain('当前无进行中')
+})

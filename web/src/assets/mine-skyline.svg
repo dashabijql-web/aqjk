@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 340" fill="none">
+  <defs>
+    <radialGradient id="sky"><stop stop-color="#1463a4"/><stop offset=".45" stop-color="#0c3867"/><stop offset="1" stop-color="#031023" stop-opacity="0"/></radialGradient>
+    <linearGradient id="ridge" x2="0" y2="1"><stop stop-color="#1b5186"/><stop offset="1" stop-color="#06162f"/></linearGradient>
+    <linearGradient id="steel"><stop stop-color="#74d3ff"/><stop offset=".12" stop-color="#2c7ab6"/><stop offset=".4" stop-color="#15457c"/><stop offset=".85" stop-color="#071932"/><stop offset="1" stop-color="#16578d"/></linearGradient>
+    <linearGradient id="wall" x2=".25" y2="1"><stop stop-color="#245b94"/><stop offset="1" stop-color="#061429"/></linearGradient>
+    <linearGradient id="ground" x2="0" y2="1"><stop stop-color="#040d1c" stop-opacity="0"/><stop offset="1" stop-color="#020918"/></linearGradient>
+    <radialGradient id="flare"><stop stop-color="#fff"/><stop offset=".09" stop-color="#9bf8ff"/><stop offset=".22" stop-color="#26dfff" stop-opacity=".62"/><stop offset="1" stop-color="#098aff" stop-opacity="0"/></radialGradient>
+    <pattern id="lights" width="17" height="14" patternUnits="userSpaceOnUse"><path stroke="#358eda" stroke-width="4" d="M0 5h14"/><path stroke="#89dcff" stroke-width="2" d="M1 4h5m2 0h4"/></pattern>
+    <pattern id="slats" width="6" height="6" patternUnits="userSpaceOnUse"><path stroke="#8eccff" stroke-opacity=".32" d="M2 0v6"/></pattern>
+    <pattern id="cross" width="25" height="14" patternUnits="userSpaceOnUse"><path d="M0 0l25 14V0L0 14Z" stroke="#4b9bd5" stroke-width="1.2"/></pattern>
+    <pattern id="rail" width="7" height="8" patternUnits="userSpaceOnUse"><path stroke="#87d9ff" stroke-width=".8" d="M0 1h7M2 0v8"/></pattern>
+    <pattern id="dust" width="251" height="93" patternUnits="userSpaceOnUse" fill="#91dbff"><circle cx="49" cy="22" r=".65"/><circle cx="97" cy="63" r=".9"/><circle cx="9" cy="90" r=".4"/><circle cx="184" cy="13" r=".4"/><circle cx="137" cy="70" r=".5"/><circle cx="230" cy="5" r="1.1"/><circle cx="173" cy="33" r=".8"/></pattern>
+    <linearGradient id="trail"><stop stop-color="#1349cd" stop-opacity="0"/><stop offset=".57" stop-color="#26bcff"/><stop offset=".72" stop-color="#d6ffff"/><stop offset="1" stop-color="#00a4ff" stop-opacity="0"/></linearGradient>
+    <g id="light"><circle r="16" fill="url(#flare)"/><ellipse rx="27" ry="2" fill="url(#flare)"/></g>
+    <g id="silo">
+      <path d="M0 8Q34 19 68 8v123H0Z" fill="url(#steel)" stroke="#3c87b7"/>
+      <path d="M0 8Q34 19 68 8v123H0Z" fill="url(#slats)"/>
+      <path d="M0 8q34 11 68 0M0 13q34 11 68 0M0 51q34 11 68 0M0 108q34 11 68 0" stroke="#5697c4"/>
+      <path d="M0 8L29 0h10l29 8Q34 19 0 8Z" fill="#27699d" stroke="#80d4ff"/>
+      <path d="M0 10V2q34 11 68 0v7M8 5v7m11-6v7m10-6v7m11-7v7m11-8v7m11-9v7" stroke="#7cc1e7" stroke-width=".8"/>
+      <path d="M48 14v108m5-109v109" stroke="#6da6d7"/><path d="M50 15v105" stroke="#90cbec" stroke-dasharray="1 4" stroke-width="5"/>
+      <use href="#light" x="9" y="11"/>
+    </g>
+    <g id="shed">
+      <path d="M0 4L75 0l33 12v55L32 73 0 63Z" fill="#071a34" stroke="#255689"/>
+      <path d="M0 4l32 11 76-3L75 0Z" fill="#377bb4" stroke="#79c3f2"/>
+      <path d="M0 4l32 11v58L0 63Z" fill="url(#wall)"/><path fill="url(#slats)" d="M0 4l32 11v58L0 63Z"/>
+      <path d="M35 20h70v40H35z" fill="url(#lights)" opacity=".8"/>
+      <path d="M0 4l32 11 76-3M0 14l32 10" stroke="#66cfff"/><use href="#light" x="32" y="15"/>
+    </g>
+    <g id="wheel" stroke="#78c7fa"><circle r="21" stroke-width="3" fill="#071d38"/><circle r="17"/><path d="M0-19v38M-19 0h38M-13-13l26 26M13-13l-26 26M-18-7l36 14M-18 7l36-14M-7-18l14 36M-7 18L7-18"/><circle r="5" fill="#448ec8" stroke-width="2"/></g>
+    <g id="truss"><path d="M0 0h68v34H0Z" fill="#0a2140" fill-opacity=".65"/><path d="M0 0l68 34M0 34L68 0M0 0h68" stroke="#32699c" stroke-width="4"/><path d="M0 0l68 34M0 34L68 0M0 0h68" stroke="#7bc4ee" stroke-width="1"/></g>
+    <g id="belt"><path fill="#0a2645" d="M0 0h300v17H0z"/><path fill="url(#cross)" d="M0 0h300v14H0z"/><path d="M0 0h300M0 15h300" stroke="#65b3e4" stroke-width="2"/><path stroke="#a8f7ff" stroke-dasharray="7 4" d="M0 2h300"/><path d="M0 18h300" stroke="#040d22" stroke-width="4"/></g>
+    <g id="lamp"><path d="M0 0v42" stroke="#6293be"/><use href="#light"/></g>
+  </defs>
+  <!-- 矿区剪影是装饰，不对应具体矿井、分站或井下位置。 -->
+  <ellipse cx="576" cy="177" rx="499" ry="212" fill="url(#sky)"/>
+  <path fill="url(#dust)" opacity=".65" d="M95 0h865v240H95z"/>
+  <path d="M0 187l96-23 32 9 58-32 44 13 58-31 12 4 31-14 54 23 18-9 66 42 103-26 35 13 67-39 28 1 52-23 24 9 14-5 18 9 45-19 29 12 30-22 47 24v159H0Z" fill="url(#ridge)" opacity=".55"/>
+  <g opacity=".6" fill="#18538a">
+    <path d="M234 168l54-45-15 23 26-14-33 43Zm71-14 26-41 21 19-20-10-19 41Zm75 6 23-33 16 14-16-5Zm279-8 43-34 52-23-43 35Zm90-8 61-36 45-19-39 33Zm123-11 42-54 47 24-32-7-31 34Z"/>
+  </g>
+  <path d="M0 172l65 12 81-29 36 14 31-9 82 31 55-35 38 9 28-5 72 31 105-16 20 12 109-11 60-40 32-4 54-28 40 6 52-19v181H0Z" fill="#0a2342" stroke="#236298"/>
+  <path d="M349 191l39-26 28-5-17 7-15 19Zm444-20 75-67-27 33 28-9-41 32Zm-78 29 67-64 32-4-20 9-30 49Z" fill="#1a4271" opacity=".64"/>
+  <path d="M0 239l178-59 88 26 43-13 83 33 117-24 146 19 129-39 55 1 85-46 36 12v148H0Z" fill="#07182e"/>
+  <g opacity=".54"><use href="#shed" x="200" y="225"/><use href="#shed" x="298" y="203"/><use href="#shed" x="607" y="175"/><use href="#shed" x="874" y="172"/><use href="#belt" transform="translate(626 142) rotate(9)"/></g>
+  <!-- 井架、天轮及斜撑 -->
+  <path stroke="#67ace0" d="M274 238L498 40M296 242L522 40M284 236L501 44M291 240L518 44"/>
+  <path d="M558 76l80 189m-116-185l78 190" stroke="#143860" stroke-width="13"/>
+  <path d="M558 76l80 189m-116-185l78 190" stroke="#548bb5" stroke-width="2"/>
+  <g transform="translate(479 78)"><use href="#truss"/><use href="#truss" y="34"/><use href="#truss" y="68"/><use href="#truss" y="102"/><use href="#truss" y="136"/></g>
+  <path d="M481 254V64h68v190M568 250V69M508 70v170" stroke="#112f54" stroke-width="10"/>
+  <path d="M476 254V64h68v190M565 250V69M503 70v170M485 77v174M553 77v174" stroke="#68b8e6" stroke-width="2"/>
+  <path d="M549 77l19 25-19 9 19 25-19 9 19 25-19 9 19 25-19 10 19 22" stroke="#377cb2" stroke-width="3"/>
+  <path d="M481 80L363 266M544 80L429 266" stroke="#0a203b" stroke-width="15"/>
+  <path d="M476 79L358 264M539 79L424 264M491 79L373 264M554 79L439 264" stroke="#60b6ee" stroke-width="3"/>
+  <path d="M478 99h56l-78 34h56l-78 34h56l-78 34h56l-78 34h56" stroke="#437ca8" stroke-width="3"/>
+  <path d="M470 70h91l20-6v16l-24 8h-87Z" fill="url(#wall)" stroke="#88cdff"/><path d="M470 70h88v13h-88z" fill="url(#cross)"/>
+  <use href="#wheel" x="543" y="55"/><use href="#wheel" x="510" y="58"/>
+  <path d="M467 79V24l75-6 40 6v49M473 79V30h85v50M556 28l20-4M466 22l89 4 29-4M470 60h90M490 27v49m47-47v49" stroke="#53a2d6" stroke-width="2"/>
+  <path d="M464 23l31-8 60 1 30 7-29 7Z" fill="#296595" stroke="#98e6ff"/>
+  <path d="M465 66h95v10h-95zM454 116h104v8H454zM433 150h128v8H433z" fill="url(#rail)"/>
+  <path stroke="#8ad7ff" stroke-width="2" d="M465 76h95l24-7M454 124h104l16-5M433 158h128l16-6"/>
+  <use href="#light" x="468" y="23"/><use href="#light" x="559" y="76"/><use href="#light" x="456" y="123"/><use href="#light" x="558" y="158"/>
+  <g transform="translate(685 124)"><use href="#silo"/><use href="#silo" x="68"/><use href="#silo" x="136"/>
+    <path d="M20-18h162v18H20Z" fill="url(#wall)" stroke="#5ca4d3"/><path d="M22-14h158v8H22Z" fill="url(#lights)"/>
+    <path d="M20-26h163v8H20Z" fill="url(#rail)"/><path d="M89-18v-20h41v20" fill="#134273" stroke="#75b7e3"/><use href="#light" x="130" y="-38"/>
+  </g>
+  <use href="#shed" transform="translate(453 194) scale(1.57 1.29)"/>
+  <path d="M250 222v46m24-43v35m64-66v52m16-57v46m289-67v88m19-92v101" stroke="#4889bc" stroke-width="4"/>
+  <use href="#belt" transform="translate(186 230) rotate(-16) scale(.95 1)"/>
+  <use href="#belt" transform="translate(569 197) rotate(-23) scale(.74 1.1)"/>
+  <use href="#shed" transform="translate(275 230) scale(1.38 .9)"/><use href="#shed" x="181" y="248"/>
+  <use href="#shed" transform="translate(568 225) scale(.94 .86)"/><use href="#shed" transform="translate(740 222) scale(1.55 1)"/>
+  <use href="#lamp" x="415" y="235"/><use href="#lamp" x="680" y="220"/><use href="#lamp" x="733" y="226"/><use href="#lamp" x="904" y="235"/>
+  <path d="M0 292H960V340H0z" fill="#061933"/><path d="M0 295L960 272M0 311L960 277M0 320L960 296M300 340L960 288" stroke="#197ac3" stroke-width="2"/><path d="M56 306L960 277M213 322L960 286" stroke="#77ddff"/>
+  <path fill="url(#ground)" d="M0 237h960v103H0z"/>
+  <path d="M181 316Q279 296 690 292T826 265" stroke="url(#trail)" stroke-width="2"/><path d="M328 333C413 304 1043 292 797 268" stroke="url(#trail)" stroke-width="2"/>
+  <path d="M268 329C325 300 939 299 847 271" stroke="url(#trail)" stroke-width="4" opacity=".42"/>
+  <use href="#light" x="616" y="300"/><use href="#light" x="680" y="291"/>
+</svg>

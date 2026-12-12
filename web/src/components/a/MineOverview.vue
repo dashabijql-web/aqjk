@@ -1,72 +1,109 @@
 <template>
   <section class="overview" role="dialog" :aria-label="`${mine.name}单矿概览`">
     <header>
-      <button class="back" @click="$emit('close')">‹&emsp;全国大屏</button><span class="slash">/</span>
-      <h2>{{ mine.fullName }}</h2>
-      <span v-if="link" class="issue">{{ link.kind === 'offline' ? '与平台连接中断' : '数据获取失败' }} · 以下为上次快照</span>
-      <span v-else-if="mine.dq" class="issue">{{ db && db.state !== 'ok' ? dbSentence(db, true) : mine.dq.label }}</span>
-      <span v-else class="status" :class="mine.status">{{ states[mine.status] }}</span>
-      <span class="stamp">最后上传&emsp;{{ mine.lastTime ?? '—' }}</span>
-      <button ref="closeBtn" class="close" aria-label="关闭单矿概览" @click="$emit('close')">×</button>
+      <button class="back" @click="$emit('close')"><svg viewBox="0 0 24 24"><path d="m11 5-7 7 7 7m-7-7h16" /></svg>全国大屏</button>
+      <nav aria-label="切换矿井">
+        <button v-for="m in data.mines" :key="m.code" :aria-pressed="m.code === mine.code" @click="$emit('change', m.code)">
+          <i class="dot" :class="link || m.dq ? 'unknown' : m.status" />{{ m.name }}
+        </button>
+      </nav>
+      <button ref="closeBtn" class="close" aria-label="关闭单矿概览" @click="$emit('close')"><svg viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5" /></svg></button>
     </header>
-    <nav aria-label="切换矿井">
-      <button v-for="m in data.mines" :key="m.code" :aria-pressed="m.code === mine.code" @click="$emit('change', m.code)">
-        <i :class="m.dq ? 'unknown' : m.status" />{{ m.name }}
-      </button>
-    </nav>
-    <div class="summary" :class="{ dim: link }">
-      <div :class="{ dim: mine.dq?.rtFrozen }"><span>有数据测点 / 总数</span><strong>{{ mine.sensorsOnline ?? '—' }}<small> / {{ mine.sensors ?? '—' }}</small></strong></div>
-      <div :class="{ dim: mine.dq?.rtFrozen }"><span>关联分站</span><strong>{{ mine.stations ?? '—' }}</strong></div>
-      <div v-for="g in gases" :key="g.key" :class="{ dim: mine.dq?.rtFrozen }">
-        <span>{{ g.name }}最高值 <small v-if="g.at?.value > 0 && g.at.alarm > 0"> · 报警值 {{ g.at.alarm }} {{ g.unit }}</small></span>
-        <strong :class="{ alarm: g.at?.alarm > 0 && g.at.value >= g.at.alarm }">{{ g.at?.value ?? '—' }} <small>{{ g.unit }}</small></strong>
-        <p :title="g.at?.address">{{ g.at?.address }}</p>
-      </div>
-      <div :class="{ dim: mine.dq?.alFrozen }"><span>今日报警</span><strong>{{ mine.alarmToday ?? '—' }} <small>次</small></strong></div>
-      <div :class="{ dim: mine.dq?.alFrozen }"><span>今日故障</span><strong>{{ mine.faultToday ?? '—' }} <small>次</small></strong></div>
-    </div>
-    <div class="middle">
-      <section>
-        <h3>近 24 小时最高值 <small v-if="db && db.stats !== 'ok'" class="issue">统计{{ db.statsText }}</small>
-          <button v-for="g in gases" :key="g.key" :aria-pressed="gas === g.key" @click="gas = g.key">{{ g.name }} · {{ g.unit }}</button>
+
+    <div class="main">
+      <section class="identity">
+        <div class="region"><svg viewBox="0 0 24 24"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>{{ REGIONS[mine.region]?.name }}<span />最后上传 {{ mine.lastTime ?? '—' }}</div>
+        <h2 :class="{ long: mine.fullName.length > 10 }">{{ mine.fullName }}</h2>
+        <div class="condition">
+          <span v-if="link" class="unknown">{{ link.kind === 'offline' ? '与平台连接中断' : '数据获取失败' }} · 以下为上次快照</span>
+          <span v-else-if="mine.dq" class="unknown">{{ db && db.state !== 'ok' ? dbSentence(db, true) : mine.dq.label }}</span>
+          <span v-else :class="mine.status"><i class="dot" />{{ states[mine.status] }}</span>
+        </div>
+        <div class="coverage" :class="{ dim: link || mine.dq?.rtFrozen }">
+          <div><span class="metric">测点在线率</span><strong>{{ onlineRate }}<small v-if="onlineRate !== '—'"> %</small></strong></div>
+          <div><span class="metric">有数据测点 / 总数</span><strong>{{ mine.sensorsOnline ?? '—' }}<small> / {{ mine.sensors ?? '—' }}</small></strong></div>
+          <div><span class="metric">关联分站</span><strong>{{ mine.stations ?? '—' }}<small> 个</small></strong></div>
+        </div>
+      </section>
+
+      <section class="trend">
+        <WingTitle title="井下气体监测">
+          <template #sub><span v-if="db && db.stats !== 'ok'" class="unknown">统计{{ db.statsText }}</span><span v-else>近 24 小时 · 每小时最高值</span></template>
+        </WingTitle>
+        <h3>
+          <button v-for="g in gases" :key="g.key" :aria-pressed="gas === g.key" :class="{ dim: link || mine.dq?.rtFrozen }" @click="gas = g.key">
+            <SensorIcon class="sensor" :kind="g.key" />
+            <span class="gas-info">{{ g.name }}最高值<span v-if="g.at?.value > 0 && g.at.alarm > 0"> · 报警值 {{ g.at.alarm }} {{ g.unit }}</span>
+              <strong :class="{ alarm: g.at?.alarm > 0 && g.at.value >= g.at.alarm }">{{ g.at?.value ?? '—' }} <small>{{ g.unit }}</small></strong>
+            </span>
+            <span class="where" :title="g.at?.address">{{ g.at?.address }}</span>
+          </button>
         </h3>
         <div ref="chart" class="chart" :class="{ dim: link || db?.stats === 'stale' }" />
       </section>
-      <section>
-        <h3>重点传感器 <small>在线 / 总数</small></h3>
+
+      <section class="sensors">
+        <WingTitle title="重点传感器在线" sub="在线 / 总数" />
         <div class="kinds" :class="{ dim: link || mine.dq?.rtFrozen }">
           <div v-for="k in kinds" :key="k.key" class="kind" :class="{ fault: k.online != null && k.online < k.total }">
-            <SensorIcon :kind="k.key" />{{ k.name }}
-            <div class="track"><i v-if="k.total && k.online != null" :style="{ width: `${100 * k.online / k.total}%` }" /></div>
-            <span v-if="k.total == null" class="issue">未载入</span><span v-else-if="k.total === 0">未接入</span>
-            <span v-else class="num">{{ k.online ?? '—' }} <small>/ {{ k.total }}</small></span>
+            <SensorIcon class="sensor" :kind="k.key" /><span>{{ k.name }}</span>
+            <span v-if="k.total == null" class="unknown">未载入</span><span v-else-if="k.total === 0" class="muted">未接入</span>
+            <strong v-else>{{ k.online ?? '—' }}<small> / {{ k.total }}</small></strong>
           </div>
         </div>
       </section>
     </div>
-    <section class="events">
-      <h3>{{ offline ? '离线前未恢复的气体报警' : '进行中的报警与故障' }}
-        <small v-if="eventNote" class="issue">{{ eventNote }}</small>
-        <small v-else>报警 {{ mine.alarmNow }} 条&emsp;故障 {{ mine.faultNow }} 条</small>
-      </h3>
-      <div class="rows" tabindex="0" :key="mine.code" :class="{ dim: link || mine.dq?.alFrozen || mine.dq?.rtFrozen }">
-        <div v-for="{ a, removed } in events" :key="a.id" class="event" :title="full(a)">
-          <b :class="a.level">{{ what(a) }}</b><span>{{ a.address || '位置未提供' }}</span>
-          <span>{{ removed ? '测点失效 · 未收结束 · 峰值' : offline ? '离线前' : isLost(a) ? '断线前峰值' : backText(a) }} {{ valueText(a) }}</span>
-          <span>{{ limitText(a) }}</span><span>{{ srcTag(a)?.text }} {{ repeatText(a) }}</span>
-          <time>{{ a.start?.slice(5) }} {{ a.unreported ? '检出' : '开始' }}</time>
+
+    <aside class="events">
+      <WingTitle :title="offline ? '离线前未恢复的气体报警' : '实时报警与故障'" />
+      <div class="counts" :class="{ dim: link || mine.dq?.alFrozen }">
+        <div v-for="c in counts" :key="c.label"><span class="metric">{{ c.label }}</span>
+          <strong :class="c.value ? c.level : null">{{ c.value ?? '—' }}<small> {{ c.unit }}</small></strong>
         </div>
-        <p v-if="!events.length" class="empty">{{ eventNote || '当前无进行中的报警或故障' }}</p>
       </div>
-    </section>
+      <div v-if="eventNote" class="note unknown">{{ eventNote }}</div>
+      <div class="rows" tabindex="0" aria-label="当前报警和故障列表" :key="mine.code" :class="{ dim: link || mine.dq?.alFrozen || mine.dq?.rtFrozen }">
+        <article v-for="{ a, removed } in events" :key="a.id" :class="a.level" :title="full(a)">
+          <div class="event-head">
+            <svg viewBox="0 0 24 24"><path d="M10.3 4a2 2 0 0 1 3.4 0l8.1 14a2 2 0 0 1-1.7 3H3.9a2 2 0 0 1-1.7-3Z M12 9v5m0 2v2"/></svg>
+            {{ what(a) }}<span v-if="srcTag(a)" class="src-tag">{{ srcTag(a).text }}</span>
+            <time>{{ a.start?.slice(5) }} {{ a.unreported ? '检出' : '开始' }}</time>
+          </div>
+          <div class="event-body">
+            <div><p>{{ a.address || '位置未提供' }}</p>
+              <div class="meta">{{ [limitText(a), repeatText(a), backText(a)].filter(Boolean).join(' · ') }}</div>
+            </div>
+            <div class="reading">
+              <span v-if="removed">测点失效 · 未收结束 · 峰值</span><span v-else-if="offline">离线前</span><span v-else-if="isLost(a)">断线前峰值</span>
+              <strong v-if="typeof a.value === 'number'">{{ a.value }} <small>{{ unitText(a.unit) }}</small></strong>
+              <span v-else-if="a.value && !what(a).includes(a.value)">{{ a.value }}</span>
+            </div>
+          </div>
+        </article>
+        <div v-if="!events.length && !eventNote" class="empty">
+          <svg viewBox="0 0 56 56"><path d="m28 4 20 8v14q0 16-20 26Q8 42 8 26V12Z M18 27l7 7 14-15"/></svg>当前无进行中的报警或故障
+        </div>
+      </div>
+      <section class="recent" :class="{ dim: link || mine.dq?.alFrozen }">
+        <WingTitle title="最近结束" />
+        <div v-for="a in recent" :key="a.id" class="history" :title="full(a)">
+          <time>{{ a.end?.slice(5, 16) }}</time>
+          <div><b>{{ what(a) }}</b><span v-if="srcTag(a)"> · {{ srcTag(a).text }}</span><p>{{ a.address || '位置未提供' }}</p></div>
+          <span>{{ notRecovered(a)?.text || endedDur(a) }}</span>
+        </div>
+        <p v-if="!recent.length" class="muted">{{ mine.alarmToday == null ? '报警数据未载入' : '近期列表中暂无该矿记录' }}</p>
+      </section>
+    </aside>
   </section>
 </template>
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { dbSentence } from '../../composables/useDataHealth'
-import { liveOf, what, full, valueText, isLost, srcTag, repeatText, limitText, backText } from '../../utils/alarmText'
+import { liveOf, what, full, unitText, notRecovered, endedDur, isLost, srcTag, repeatText, limitText, backText } from '../../utils/alarmText'
 import { useChart, tooltipStyle } from '../../utils/echarts'
+import WingTitle from './WingTitle.vue'
+import { REGIONS } from '../../config/mines'
 import SensorIcon from './SensorIcon.vue'
 
 const props = defineProps({
@@ -76,8 +113,21 @@ const props = defineProps({
 defineEmits(['change', 'close'])
 const closeBtn = ref(null)
 onMounted(() => closeBtn.value.focus({ preventScroll: true }))
-const states = { normal: '正常', alarm: '报警', fault: '故障', offline: '矿井离线', unknown: '数据不全' }
+const states = { normal: '运行正常', alarm: '报警中', fault: '设备故障', offline: '矿井离线', unknown: '数据不全' }
 const offline = computed(() => props.mine.status === 'offline')
+const onlineRate = computed(() => {
+  const { sensors, sensorsOnline } = props.mine
+  return sensors && sensorsOnline != null ? (100 * sensorsOnline / sensors).toFixed(1) : '—'
+})
+const counts = computed(() => {
+  const m = props.mine
+  return [
+    { label: '当前报警', value: offline.value ? null : m.alarmNow, level: 'alarm', unit: '条' },
+    { label: '当前故障', value: offline.value ? null : m.faultNow, level: 'fault', unit: '条' },
+    { label: '今日报警', value: m.alarmToday, unit: '次' },
+    { label: '今日故障', value: m.faultToday, unit: '次' },
+  ]
+})
 const kinds = computed(() => (props.data.sensorKinds || []).map(k => {
   const m = k.mines.find(m => m.code === props.mine.code)
   return { key: k.key, name: k.name, online: m?.online, total: m?.total }
@@ -96,6 +146,11 @@ const events = computed(() => {
   return [...list.map(a => ({ a })), ...(m.gasRemoved || []).map(r => ({ a: r.alarm, removed: true }))]
 })
 
+// 当前报警多时给它留出更多空间；结束记录只从首页快照中筛选。
+const recent = computed(() => props.data.alarms
+  .filter(a => !a.ongoing && a.level !== 'info' && a.mineCode === props.mine.code)
+  .slice(0, Math.max(2, 5 - events.value.length)))
+
 const gases = computed(() => [
   { key: 'ch4', name: '甲烷', unit: '%', at: props.mine.ch4At, trend: props.mine.ch4Trend },
   { key: 'co', name: '一氧化碳', unit: 'ppm', at: props.mine.coAt, trend: props.mine.coTrend },
@@ -112,63 +167,110 @@ useChart(chart, () => {
     const h = hour - (trend.length - 1 - i)
     return `${h < 0 ? '昨日 ' : ''}${String((h + 24) % 24).padStart(2, '0')}:00`
   })
+  const vals = trend.filter(v => v != null)
+  const peak = vals.length ? Math.max(...vals) : null
+  const at = trend.lastIndexOf(peak)
+  // 一段只有一个小时有值时也保留该点，不跨过缺失时段连线。
+  const points = trend.map((v, i) => v != null && trend[i - 1] == null && trend[i + 1] == null
+    ? { value: v, symbolSize: 7 } : v)
+  const color = '#54deff'
   return {
-    animation: false, grid: { left: 58, right: 32, top: 25, bottom: 39 },
-    title: { text: trend.some(v => v != null) ? '' : '暂无统计数据', left: 'center', top: 'center', textStyle: { color: '#93aaca', fontWeight: 'normal' } },
+    animation: false, grid: { left: 57, right: 38, top: 45, bottom: 42 },
+    title: { text: vals.length ? '' : '暂无统计数据', left: 'center', top: 'center', textStyle: { color: '#93aaca', fontWeight: 'normal' } },
     tooltip: { ...tooltipStyle, trigger: 'axis', confine: true, valueFormatter: v => v == null ? '—' : `${v} ${unit}` },
-    xAxis: { type: 'category', data: hours, boundaryGap: false, axisLabel: { color: '#94afce', fontSize: 14, interval: 2 }, axisTick: { show: false } },
-    yAxis: { type: 'value', splitNumber: 4, axisLabel: { color: '#94afce', fontSize: 15 }, splitLine: { lineStyle: { color: '#19324b', type: 'dashed' } } },
-    series: [{ type: 'line', name, data: trend, connectNulls: false, symbol: 'circle', symbolSize: 6,
-      color: '#42ddff', lineStyle: { width: 3 }, areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
-        colorStops: [{ offset: 0, color: '#188fed88' }, { offset: 1, color: '#188fed00' }] } } }],
+    xAxis: { type: 'category', data: hours, boundaryGap: false, axisLabel: { color: '#89a9ce', fontSize: 16, interval: 2 }, axisTick: { show: false }, axisLine: { lineStyle: { color: '#244267' } } },
+    yAxis: { type: 'value', splitNumber: 4, axisLabel: { color: '#89a9ce', fontSize: 16 }, splitLine: { lineStyle: { color: '#162944', type: 'dashed' } } },
+    series: [{ type: 'line', name, data: points, connectNulls: false, symbol: 'circle', symbolSize: 0, showAllSymbol: true,
+      color, lineStyle: { width: 3, shadowBlur: 12, shadowColor: '#27c5ff99' },
+      markPoint: { symbol: 'circle', symbolSize: 10, itemStyle: { color: '#eefeff', shadowColor: '#12cfff', shadowBlur: 14 },
+        label: { position: 'top', distance: 9, color: '#baf1ff', fontSize: 17, align: at < 3 ? 'left' : at > 20 ? 'right' : 'center', formatter: `峰值 ${peak} ${unit}` },
+        data: peak > 0 ? [{ coord: [at, peak] }] : [] },
+      areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+        colorStops: [{ offset: 0, color: '#16b9ff96' }, { offset: 1, color: '#005fb508' }] } } }],
   }
 }, () => [series.value, props.data.updateTime])
 </script>
 
 <style scoped>
-.overview { position: absolute; inset: 80px 48px 32px; z-index: 4; padding: 0 36px 26px; background: radial-gradient(ellipse at 18% 0, #0b2844, transparent 55%), rgba(6, 15, 28, .97); border: 1px solid #225278; box-shadow: inset 0 1px 0 #32bade66, 0 0 36px #007ccd29; display: grid; grid-template-rows: 78px 58px 152px 390px minmax(0, 1fr); font-size: 18px; }
-header, nav, h3, .kind { display: flex; align-items: center; }
-button { color: #a3c1dc; cursor: pointer; font: inherit; border: none; background: transparent; }
-button:hover, .normal, button[aria-pressed=true] { color: var(--cyan); }
+.overview {
+  position: absolute; inset: 78px 44px 34px; z-index: 4;
+  display: grid; grid-template: 58px minmax(0, 1fr) / minmax(0, 1fr) 547px; gap: 24px 50px;
+  color: #daebff; font-size: 18px; background: #030a18;
+}
+header, nav, button, .region, .coverage, .counts, .event-head, .event-body, .empty { display: flex; align-items: center; }
+button { color: #acc4e1; cursor: pointer; font: inherit; border: 0; background: none; justify-content: center; gap: 11px; }
+button:hover { color: #fff; background: #0d2640; }
 button:focus-visible { outline: 2px solid var(--cyan); outline-offset: -2px; }
-h2, h3 { font-family: var(--title); font-weight: 400; color: #eff9ff; }
-h2 { font-size: 28px; letter-spacing: 2px; }
-.slash { color: #51799c; margin: 0 24px; }
-.stamp { margin-left: auto; color: #98b5d2; font-size: 16px; }
-.close { font-size: 34px; width: 46px; margin-left: 28px; }
-header .issue, .status { margin-left: 24px; font-size: 16px; }
-.issue, .unknown { color: var(--data-light); }
-.alarm { color: #ff6477; } .fault, .warn { color: #ffb060; } .offline { color: #8a9bb3; } .dim { opacity: .65; }
-nav { background: #0b2138; border-bottom: 1px solid #254660; }
-nav button { height: 100%; flex: 1; max-width: 220px; letter-spacing: 1px; }
-nav button[aria-pressed=true] { background: linear-gradient(0deg, #1296db38, transparent); box-shadow: inset 0 -3px var(--cyan); font-weight: 600; }
-nav i { display: inline-block; width: 7px; height: 7px; margin: 0 10px 3px 0; background: currentColor; border-radius: 50%; }
-nav i.normal { color: #4dc7a4; }
-.summary { display: grid; grid-template-columns: 1fr .8fr 1.45fr 1.45fr .8fr .7fr; padding: 0 16px; }
-.summary div { height: 105px; min-width: 0; padding-left: 36px; border-left: 1px solid #25435c; }
-.summary div:first-child { border: none; padding: 0; }
-.summary span, small, .summary p { color: #94afce; }
-.summary strong { display: block; font: 600 46px/1.32 var(--num); }
-.summary strong small { font-size: 25px; }
-.summary p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 16px; }
-.middle { display: grid; grid-template-columns: 1.65fr 1fr; gap: 44px; }
-section > h3 { height: 65px; border-top: 1px solid #26445f; font-size: 22px; letter-spacing: 1px; }
-h3::before { content: ''; width: 4px; height: 19px; margin-right: 14px; background: var(--cyan); box-shadow: 0 0 12px #16dbff80; }
-h3 small, h3 button { font: 16px var(--cn); letter-spacing: 0; margin-left: 20px; }
-h3 button { padding: 6px 16px; margin-left: 0; border: 1px solid #274762; }
-h3 button:first-of-type, .middle section:last-child small { margin-left: auto; }
-h3 button[aria-pressed=true] { border-color: #2588aa; background: #0d3852; }
-.chart { height: 295px; }
-.kind { display: grid; grid-template-columns: 46px 144px 1fr 116px; height: 42px; }
-.kind svg { width: 30px; color: #87dffe; }
-.track { height: 5px; background: #142b44; }
-.track i { display: block; height: 100%; background: #288eb7; }
-.fault .track i { background: currentColor; }
-.kind span { text-align: right; } .kind .num { font-size: 24px; }
-.events { display: flex; flex-direction: column; min-height: 0; }
-.rows { overflow: auto; scrollbar-color: #285173 transparent; }
-.event { display: grid; grid-template-columns: 245px 1fr 300px 210px 200px 224px; align-items: center; gap: 16px; min-height: 58px; padding: 9px 16px; background: #10253b88; border-bottom: 1px solid #203850; }
-.event > * { overflow-wrap: anywhere; }
-.event time { color: #9eb9d2; text-align: right; }
-.empty { color: #91abca; text-align: center; padding: 55px 0; }
+svg:not(.sensor) { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+header { grid-column: 1/-1; border-bottom: 1px solid #214261; }
+.back { padding: 0 26px 0 4px; color: #c6e7fc; border-right: 1px solid #325374; }
+.back svg { color: var(--cyan); }
+.close { width: 52px; height: 45px; }
+nav { flex: 1; height: 100%; padding: 0 32px; }
+nav button { height: 100%; flex: 1; max-width: 178px; letter-spacing: 1px; font-size: 19px; }
+nav button[aria-pressed=true] { color: #8ceeff; background: linear-gradient(0deg, #1296db38, transparent); box-shadow: inset 0 -3px #45e8ff; font-weight: 600; }
+.dot { display: inline-block; width: 7px; height: 7px; background: currentColor; border-radius: 50%; box-shadow: 0 0 10px currentColor; }
+.normal { color: #46dbde; } .alarm { color: #ff637a; } .fault, .warn { color: #ffb261; }
+.offline, .muted { color: #839ab6; } .unknown { color: var(--data-light); } .dim { opacity: .65; }
+.main { min-width: 0; display: grid; grid-template-rows: 310px 1fr 154px; }
+.identity { position: relative; padding: 24px 0 0 14px; isolation: isolate; }
+.identity::before {
+  content: ''; position: absolute; z-index: -1; inset: -9px -25px 0 302px;
+  background: url('../../assets/mine-skyline.svg') right center / 100% 100% no-repeat;
+  mask-image: linear-gradient(90deg, transparent 8%, #000 39%, #000 85%, transparent);
+}
+.region { gap: 9px; color: #91b6dc; font-size: 17px; }
+.region span { height: 15px; border-left: 1px solid #355576; margin: 0 9px; }
+.region svg { color: #58d9ff; width: 20px; }
+h2 { margin: 14px 0 5px; font: 400 53px/1.35 var(--title); color: #f0faff; letter-spacing: 4px; text-shadow: 0 0 26px #2880c97a; }
+h2.long { font-size: 36px; line-height: 72px; letter-spacing: 1px; }
+.condition { font-size: 19px; min-height: 28px; }
+.condition .dot { margin: 0 12px 3px 4px; width: 9px; height: 9px; }
+.coverage { margin-top: 28px; }
+.coverage div { width: 183px; }
+.coverage div:nth-child(2) { width: 208px; }
+.metric { color: #a9c4e1; }
+strong { display: block; font: 600 46px/1.25 var(--num); color: #eff7ff; }
+strong small { color: #94b4d3; font-size: 24px; }
+.coverage div:first-child strong { color: #6deaff; }
+.overview :deep(.wt) { height: 46px; padding-left: 10px; gap: 14px; margin-bottom: 10px; }
+.overview :deep(.wt .t) { font-size: 23px; }
+.overview :deep(.wt .s) { font-size: 16px; color: #8baaca; }
+h3 { display: flex; gap: 26px; font: 18px var(--cn); }
+h3 button { flex: 1; min-width: 0; justify-content: flex-start; gap: 16px; text-align: left; padding: 10px 18px; border-bottom: 1px solid #18304b; }
+h3 button[aria-pressed=true] { background: linear-gradient(100deg, #0a2846b3, #091c3644); border-color: #2bbde0; color: #c3f5ff; }
+h3 button svg { width: 46px; height: 46px; flex: none; color: #77dfff; }
+.gas-info { flex: none; }
+.gas-info > span { color: #8cabc9; font-size: 16px; }
+.gas-info strong { font-size: 40px; }
+.where { margin-left: auto; max-width: 246px; font-size: 16px; line-height: 1.6; color: #98b2d0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.chart { height: 257px; }
+.kinds { display: grid; grid-template-columns: repeat(7, 1fr); margin-top: 20px; }
+.kind { display: grid; grid-template-columns: 50px 1fr; align-items: center; gap: 2px 10px; padding-left: 10px; font-size: 17px; }
+.kind svg { grid-row: span 2; width: 40px; height: 40px; color: #86dfff; }
+.kind strong { font-size: 31px; } .kind small { font-size: 21px; } .kind.fault strong { color: inherit; }
+aside { display: flex; flex-direction: column; min-height: 0; }
+.counts { justify-content: space-between; margin: 8px 0 26px; padding: 0 12px; }
+.counts small { margin-left: 5px; font: 18px var(--cn); }
+.note { padding: 4px 10px 16px; }
+.rows { overflow-y: auto; min-height: 0; scrollbar-color: #285173 transparent; }
+article { position: relative; padding: 20px 22px 22px; border-left: 3px solid currentColor; margin-bottom: 16px; background: linear-gradient(100deg, #54142877, #370d1d40); }
+article.fault, article.warn { background: linear-gradient(100deg, #60331666, #371d0d33); }
+.event-head { gap: 10px; font-weight: 600; font-size: 21px; }
+.event-head time { margin-left: auto; white-space: nowrap; font-size: 16px; font-weight: 400; color: #abbbd1; }
+.event-body { justify-content: space-between; gap: 12px; margin-top: 10px; }
+.event-body p { font-size: 20px; line-height: 1.5; color: #e7f0fa; overflow-wrap: anywhere; }
+.meta { color: #a9b6cc; line-height: 1.6; font-size: 16px; }
+.reading { text-align: right; flex: none; max-width: 194px; font-size: 16px; }
+.reading strong, .reading small { color: inherit; }
+.reading strong { font-size: 49px; line-height: 1; }
+.reading small { font-size: 22px; }
+.empty { flex-direction: column; gap: 20px; padding: 48px 0 62px; color: #92b5d6; }
+.empty svg { color: #53d9e5; width: 60px; height: 60px; stroke-width: 2px; }
+.recent { margin-top: 24px; flex: none; }
+.recent > p { padding: 20px 8px; }
+.history { display: grid; grid-template-columns: 110px 1fr auto; gap: 10px; align-items: baseline; padding: 10px 8px; border-bottom: 1px solid #12253b; color: #99b1cd; font-size: 16px; }
+.history b { color: #c4d9f0; font-weight: 500; font-size: 18px; }
+.history p { margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.history div { min-width: 0; }
 </style>
