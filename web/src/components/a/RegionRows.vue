@@ -17,13 +17,15 @@
       <span v-else class="num">{{ rate(r) }}<i>%</i></span>
       <!-- 数字槽定宽、"故障 N"槽定宽（没有故障也占着），三行的数字上下对齐（第三轮评审第四部分） -->
       <span class="now"><b v-if="r.alarmNow == null" class="num na">—</b><b v-else class="num" :class="{ red: r.alarmNow > 0, zero: !r.alarmNow }">{{ r.alarmNow }}</b><em class="f" :class="{ none: !r.faultNow }" title="进行中的设备故障（断线、基站断电等），不算在报警里">故障 {{ r.faultNow }}</em></span>
-      <span class="num" :class="{ na: r.alarmToday == null }">{{ r.alarmToday ?? '—' }}</span>
+      <span class="num" :class="{ na: r.alarmToday == null }"><i v-if="fusion && r.alarmToday != null" class="ratio" :style="{ '--share': share(r) }" />{{ r.alarmToday ?? '—' }}</span>
     </div>
   </div>
 </template>
 
 <script setup>
-defineProps({ regions: { type: Array, required: true } })
+const props = defineProps({ fusion: Boolean, regions: { type: Array, required: true } })
+// 融合版：今日报警下面一道比例条，最多的片区是满格
+const share = (r) => Math.round((100 * r.alarmToday) / Math.max(1, ...props.regions.map((x) => x.alarmToday ?? 0))) + '%'
 const rate = (r) => (r.sensors ? ((r.sensorsOnline / r.sensors) * 100).toFixed(1) : '—')
 // 名字下面那行（第十三轮 #10）：只有实时坏了写"实时…"，只有报警坏了写"报警…"，两类都坏了写重的那个
 // （一样重、都没载入过写"连接中断"）。rtP / alP 是这个库实时、报警各自的状态（useDataHealth）

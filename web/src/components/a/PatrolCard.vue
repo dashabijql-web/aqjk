@@ -1,5 +1,7 @@
 <template>
   <div class="card" v-if="mine" :class="[mine.status, { dim: rtFrozen }]">
+    <!-- 融合版：标题行写"第几座"，底下就不再写"自动巡视 1/11"；停着时在这里写 -->
+    <WingTitle v-if="fusion" title="矿井巡视"><template v-if="total > 1" #sub><template v-if="paused">已暂停 · </template><span class="nth num">{{ String(index + 1).padStart(2, '0') }} / {{ total }}</span></template></WingTitle>
     <div class="hd">
       <div class="name">{{ mine.name }}<span class="full">{{ mine.fullName }}</span></div>
       <span class="st">{{ stText }}<em v-if="badge" class="dqt" :title="badge.title">{{ badge.text }}</em></span>
@@ -20,14 +22,14 @@
         <div class="v num two"><span :class="{ red: mine.alarmNow }"><small>报警</small>{{ mine.alarmNow ?? '—' }}</span><span :class="{ org: mine.faultNow }"><small>故障</small>{{ mine.faultNow ?? '—' }}</span></div>
       </div>
       <div>
-        <div class="k">甲烷最高</div>
+        <div class="k">甲烷最高<span v-if="limit(mine.ch4At)" class="lm"> · 报警值 {{ limit(mine.ch4At) }}%</span></div>
         <div class="v num" :class="{ over: over(mine.ch4At) }">{{ mine.ch4At ? mine.ch4At.value.toFixed(2) : '—' }}<small v-if="mine.ch4At">%</small></div>
-        <div class="w" :title="where(mine.ch4At, '%')">{{ where(mine.ch4At, '%') }}</div>
+        <div class="w" :title="where(mine.ch4At)">{{ where(mine.ch4At) }}</div>
       </div>
       <div>
-        <div class="k">CO 最高</div>
+        <div class="k">CO 最高<span v-if="limit(mine.coAt)" class="lm"> · 报警值 {{ limit(mine.coAt) }}ppm</span></div>
         <div class="v num" :class="{ over: over(mine.coAt) }">{{ mine.coAt ? mine.coAt.value : '—' }}<small v-if="mine.coAt">ppm</small></div>
-        <div class="w" :title="where(mine.coAt, 'ppm')">{{ where(mine.coAt, 'ppm') }}</div>
+        <div class="w" :title="where(mine.coAt)">{{ where(mine.coAt) }}</div>
       </div>
     </div>
     <!-- 摘要行（第九轮评审）：所有矿都有、一样高，巡视换矿时下面的曲线不跳。
@@ -77,7 +79,7 @@
     <div class="ft">
       <span v-if="rtFrozen" class="dqs">数据停于 {{ dq.rtP.stop }}（{{ lagText(dq.rtP.lag) }}）</span>
       <span v-else>最后上传 {{ ago(mine.lastTime, dbNow) }}</span>
-      <span v-if="total > 1">{{ paused ? '巡视已暂停' : `自动巡视 ${index + 1}/${total}` }}</span>
+      <span v-if="total > 1 && !fusion">{{ paused ? '巡视已暂停' : `自动巡视 ${index + 1}/${total}` }}</span>
     </div>
     <!-- 进度条：走满就换下一个矿（每次重新计时 cycle 加一，进度条从头走）；只看一个矿时不巡视，不画 -->
     <div v-if="total > 1" class="bar"><i :key="cycle" :class="{ run: !paused }" :style="{ animationDuration: period + 'ms' }" /></div>
@@ -92,8 +94,10 @@ import { lagText } from '../../composables/useDataHealth'
 import { ago, parseTime, hhmmss } from '../../utils/format'
 import { what, full, valueText, liveOf, isFaultLevel, srcTag, isLost } from '../../utils/alarmText'
 import { T, onIntroAt } from '../../composables/useIntro'
+import WingTitle from './WingTitle.vue'
 
 const props = defineProps({
+  fusion: Boolean,
   mine: { type: Object, default: null },
   alarms: { type: Array, default: () => [] }, // 摘要行、单矿报警浮框要用（第九轮评审）
   mines: { type: Array, default: () => [] },
@@ -146,7 +150,9 @@ const statsNote = computed(() => {
 // 读数是 0 时不写位置（全矿都是 0，说不上哪个最高）
 // 超过这个测点自己的报警值才变红
 const over = (g) => g && g.alarm > 0 && g.value >= g.alarm // 报警值是 0 或空的不判（库里个别测点 ALARM_MAX 填 0）
-const where = (g, unit) => (!g || !g.value || !g.address ? '' : g.alarm > 0 ? `${g.address} · 报警值 ${g.alarm}${unit}` : g.address)
+const where = (g) => (g && g.value ? g.address || '' : '')
+// 报警值写在小标题后面（2026-12-12：原来跟在位置后面，位置一长就成了"报警值…"，看不到数）
+const limit = (g) => (g && g.value && g.alarm > 0 ? g.alarm : null)
 
 // 小曲线画甲烷还是 CO：此刻 CO 有读数、或近 24 小时有过 CO 超限，就画 CO（真实情况甲烷平时很低、
 // 新安和百贯沟的 CO 几乎每天超限，这时 CO 曲线更有用）；否则画甲烷
@@ -256,7 +262,8 @@ onIntroAt(T.wing + 2 * T.wingStep, replay)
 .st .dqt { margin-left: 6px; font-style: normal; font-size: 12px; color: var(--data-light); padding: 0 5px; border: 1px dashed var(--data-border); border-radius: 2px; }
 .dqs { color: var(--data-light); }
 .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px 16px; margin-top: 10px; }
-.k { font-size: 13px; color: #7f9cbd; }
+.k { font-size: 13px; color: #7f9cbd; white-space: nowrap; }
+.k .lm { color: #6f8aa8; }
 .v { margin-top: 1px; font-family: var(--num); font-size: 24px; font-weight: 600; color: #f4faff; white-space: nowrap; }
 .v small { font-size: 14px; font-weight: 500; color: #7f9cbd; margin-left: 3px; }
 .v.two { display: flex; gap: 18px; }

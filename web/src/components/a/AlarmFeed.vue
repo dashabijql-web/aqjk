@@ -1,9 +1,12 @@
 <template>
-  <div class="feed" :class="{ lite: LITE }">
+  <FusionFeed v-if="fusion" :live="live" :recent="recent" :removed="removed" :fresh="fresh" :seconds="liveSeconds"
+    :out-text="outText" :out-title="outTitle" :all-unknown="allUnknown" :all-loading="allLoading"
+    @select="$emit('select', $event)" @pop-hover="$emit('pop-hover', $event)" @pop-pin="$emit('pop-pin')" @pop-leave="$emit('pop-leave')" />
+  <div v-else class="feed" :class="{ lite: LITE }">
     <!-- 进行中：报警红、故障橙，置顶 -->
     <!-- 没有已知的进行中报警，但有库的报警没取到 / 停住了：不能写"没有报警"，用靛紫虚线写清楚（A5，第十二轮第 6 题 7） -->
     <div v-if="!live.length && allUnknown" class="calm dq"><i />{{ allLoading ? '报警数据载入中…' : '报警数据未载入' }}</div>
-    <div v-else-if="!live.length && alOut.length" class="calm dq" :title="restricted ? null : alOut.map((x) => x.short + (x.empty ? (x.state === 'loading' ? '：报警数据载入中' : '：报警数据没取到') : '：' + x.label)).join('\n')"><i />已知矿井无报警 · {{ outText }}</div>
+    <div v-else-if="!live.length && alOut.length" class="calm dq" :title="outTitle"><i />已知矿井无报警 · {{ outText }}</div>
     <div v-else-if="!live.length" class="calm"><i />当前没有进行中的报警和故障</div>
     <!-- 进行中这一块（第九轮评审）：超过 2 条时，悬停大卡 300ms、"另有…"一行 150ms 弹出全部；点"另有…"钉住。"最近恢复"不算在里面（鼠标往下去名册时别误弹） -->
     <div v-if="live.length" class="live-zone" @mouseleave="$emit('pop-leave')">
@@ -53,6 +56,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import FusionFeed from './FusionFeed.vue'
 import { useNow, serverNow } from '../../composables/useNow'
 import { parseTime, duration, hhmmss } from '../../utils/format'
 import { what, full, valueText, liveOf, isFaultLevel, typeText, srcTag, limitText, startText, repeatText, backText, isLost, endedDur, notRecovered } from '../../utils/alarmText'
@@ -60,6 +64,7 @@ import { rootId } from '../../composables/alarmBaseline'
 import { LITE } from '../../config/lite'
 
 const props = defineProps({
+  fusion: Boolean, // 融合版（?layout=fusion，第十六轮）：换成 FusionFeed 的排布，数和说法还是这里算
   alarms: { type: Array, required: true },
   mines: { type: Array, default: () => [] }, // 离线的矿不算进行中（和 KPI、名册一个口径）
   fresh: { type: String, default: null }, // 报警时刻（④）刚弹出的那条：卡片扫过一道亮光
@@ -82,7 +87,8 @@ const note = (a) => {
 // 测点失效的短提示：新的在前，最多 2 条
 const removed = computed(() => props.mines.flatMap((m) => m.gasRemoved || []).sort((a, b) => (a.removedAt < b.removedAt ? 1 : -1)).slice(0, 2))
 // 最近恢复：没有进行中 7 行，1～2 条 4 行，超过 2 条多了"另有…"一行，再让出一行（实时报警这块锁高 392，见 LayoutA）；测点失效的占几行就少几行
-const ended = computed(() => shown.value.filter((a) => !a.ongoing).slice(0, (!live.value.length ? 7 : live.value.length <= MAX_LIVE ? 4 : 3) - removed.value.length))
+const recent = computed(() => shown.value.filter((a) => !a.ongoing))
+const ended = computed(() => recent.value.slice(0, (!live.value.length ? 7 : live.value.length <= MAX_LIVE ? 4 : 3) - removed.value.length))
 // 没放进大卡的：报警几条、故障几条、哪几个矿（按排法先出现的矿在前，最多写 2 个）
 const rest = computed(() => {
   const r = live.value.slice(MAX_LIVE)
@@ -102,12 +108,14 @@ const allLoading = computed(() => props.alOut.length > 0 && props.alOut.every((x
 // 受限账号不写片区名，按状态写（第十三轮 #11：原来写死"中断"，只滞后 3 分、载入中时也写中断）
 const SEV = { loading: 1, stale: 2, down: 3 }
 const outText = computed(() => {
+  if (!props.alOut.length) return ''
   if (props.restricted) {
     const st = props.alOut.reduce((a, x) => (SEV[x.state] > SEV[a] ? x.state : a), 'loading')
     return st === 'loading' ? '报警数据载入中' : st === 'stale' ? '报警数据滞后' : '报警数据中断'
   }
   return props.alOut.map((x) => (x.empty ? `${x.short}报警${x.state === 'loading' ? '载入中' : '未取到'}` : `${x.short}${x.label}`)).join(' · ')
 })
+const outTitle = computed(() => (props.restricted || !props.alOut.length ? null : props.alOut.map((x) => x.short + (x.empty ? (x.state === 'loading' ? '：报警数据载入中' : '：报警数据没取到') : '：' + x.label)).join('\n')))
 // "最近恢复"一行用简短说法（局扇停、风筒无风、CO超限，见 utils/alarmText.js），鼠标放上去看完整说法
 </script>
 
