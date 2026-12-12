@@ -25,3 +25,14 @@
 .layout-a.clear .sband .v { padding-left: 39px; }
 .layout-a.clear .sband .lb svg { position: absolute; left: 6px; top: 11px; width: 32px; color: #8fe9ff; filter: drop-shadow(0 0 4px rgba(34, 228, 255, 0.55)); }
 .layout-a.clear .sband .warn .lb svg { color: #ffc47e; filter: drop-shadow(0 0 4px rgba(255, 154, 46, 0.6)); }
+
+/* 地图的线到字底下自己淡掉（第 4 样，不用毛玻璃）：在原来的暗幕上，只给有字的地方再加几片渐变暗影，边上都化开，看不出框。
+   没有压到 0，版图还隐约看得见；让开张双楼、调度中心标牌（右边到 x=1403）和南海诸岛小框（x=1366～1462、y≥872） */
+.layout-a.clear > .curtain.l::before, .layout-a.clear > .curtain.r::before, .layout-a.clear > .curtain.r::after, .layout-a.clear > .curtain.t::before { content: ''; position: absolute; }
+/* 左翼：x=392 以内压住，到 452 化开 */
+.layout-a.clear > .curtain.l::before { left: 0; top: 0; bottom: 0; width: 452px; background: linear-gradient(90deg, rgba(3, 9, 22, 0.78) 0%, rgba(3, 9, 22, 0.78) 84%, rgba(3, 9, 22, 0) 100%); }
+/* 右翼上段（到名册中部）：x=1484 以右压住，到 1404 化开；下段贴着小框右边 */
+.layout-a.clear > .curtain.r::before { right: 0; top: 0; width: 516px; height: 880px; background: linear-gradient(270deg, rgba(3, 9, 22, 0.86) 0%, rgba(3, 9, 22, 0.86) 84%, rgba(3, 9, 22, 0) 100%); -webkit-mask-image: linear-gradient(#000 92%, transparent); mask-image: linear-gradient(#000 92%, transparent); }
+.layout-a.clear > .curtain.r::after { right: 0; top: 800px; bottom: 0; width: 452px; background: linear-gradient(270deg, rgba(3, 9, 22, 0.8) 0%, rgba(3, 9, 22, 0.8) 94%, rgba(3, 9, 22, 0) 100%); -webkit-mask-image: linear-gradient(transparent, #000 80px); mask-image: linear-gradient(transparent, #000 80px); }
+/* "今日报警"那一格：一团椭圆的暗影 */
+.layout-a.clear > .curtain.t::before { left: 1080px; top: 40px; width: 430px; height: 220px; background: radial-gradient(ellipse 50% 50% at 50% 50%, rgba(3, 9, 22, 0.9) 0%, rgba(3, 9, 22, 0.86) 48%, rgba(3, 9, 22, 0) 100%); }
