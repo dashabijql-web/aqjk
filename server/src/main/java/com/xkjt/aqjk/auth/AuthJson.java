@@ -174,15 +174,14 @@ public class AuthJson {
     }
 
     /**
-     * 同一账号登录处数超了，这个会话被挤掉（ConcurrentSessionFilter 已经走过退出处理：会话作废、本机记住我删掉、
-     * CSRF 令牌删掉）。补发新的 CSRF 令牌（不然登录页上第一次提交会 403），再按请求种类回。
+     * 旧会话被替换或名额已释放。请求到来时框架已作废旧会话，按请求类型返回。
      */
     public void kicked(SessionInformationExpiredEvent e) throws IOException, ServletException {
         HttpServletRequest req = e.getRequest();
         HttpServletResponse res = e.getResponse();
         Object p = e.getSessionInformation().getPrincipal();
         String user = p instanceof AqjkUser u ? u.username() : String.valueOf(p);
-        audit.web("KICKED_OUT", Level.INFO, user, req.getRemoteAddr(), req.getRequestURI(), "同一账号在别处登录，已达到同时登录处数上限");
+        audit.web("KICKED_OUT", Level.INFO, user, req.getRemoteAddr(), req.getRequestURI(), "登录名额已释放或本机已重新登录");
         switch (replyFor(req)) {
             case NAVIGATE -> {
                 csrfRepo.saveToken(csrfRepo.generateToken(req), req, res);

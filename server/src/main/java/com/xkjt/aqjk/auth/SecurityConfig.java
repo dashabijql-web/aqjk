@@ -11,7 +11,7 @@ import org.springframework.security.authentication.RememberMeAuthenticationProvi
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
-import org.springframework.security.core.session.SessionRegistry;
+import org.springframework.security.web.session.ConcurrentSessionFilter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.rememberme.RememberMeAuthenticationFilter;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
@@ -92,13 +92,13 @@ public class SecurityConfig {
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, UserRepo users, LoginGuard guard, AuditLog audit,
                                             RememberMeTokens tokens, AqjkUserDetailsService uds, AuthJson json,
-                                            SessionRegistry registry, AccountStatusCache statusCache, AuthProperties p,
+                                            LoginPlaces registry, AccountStatusCache statusCache, AuthProperties p,
                                             CookieCsrfTokenRepository csrfRepo) {
         // 记住我的 key 只用来给"记住我登录"的凭据签名（令牌本身在 SQLite），每次启动随机即可，不进配置
         byte[] k = new byte[24];
         new SecureRandom().nextBytes(k);
         String key = Base64.getEncoder().encodeToString(k);
-        AqjkRememberMeServices rememberMe = new AqjkRememberMeServices(key, uds, tokens, audit, p);
+        AqjkRememberMeServices rememberMe = new AqjkRememberMeServices(key, uds, tokens, audit, p, registry);
 
         // 认证只走这两个，不挂全局的上级（否则上级会用自己的"账号或密码错误"盖掉我们的原因码）
         ProviderManager manager = new ProviderManager(new LoginAuthenticator(users, guard, audit, p), new RememberMeAuthenticationProvider(key));
@@ -125,13 +125,9 @@ public class SecurityConfig {
                 .deleteCookies("JSESSIONID"))
             // spa()：令牌放 Cookie、请求头带明文或 Xor 编码的都认（7.0 起官方提供）；仓库换成上面那个（同一种），退出时要用
             .csrf(c -> c.spa().csrfTokenRepository(csrfRepo))
-            .sessionManagement(s -> s
-                .sessionFixation(f -> f.changeSessionId())
-                .sessionConcurrency(c -> c
-                    // 继续使用框架的会话登记与过期处理。实际名额由 LoginPlaces 在登记时原子检查。
-                    .maximumSessions(-1)
-                    .sessionRegistry(registry)
-                    .expiredSessionStrategy(json::kicked)))
+            .sessionManagement(s -> s.sessionAuthenticationStrategy(registry.strategy(tokens)))
+            // 旧标签页的迟到请求只作废旧会话，不能清掉新标签页刚续上的设备登录。
+            .addFilter(new ConcurrentSessionFilter(registry,json::kicked))
             .exceptionHandling(e -> e
                 .authenticationEntryPoint(json::unauthorized)
                 .accessDeniedHandler(json::denied))

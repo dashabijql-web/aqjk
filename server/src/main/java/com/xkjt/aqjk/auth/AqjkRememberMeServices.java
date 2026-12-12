@@ -41,6 +41,8 @@ public class AqjkRememberMeServices extends AbstractRememberMeServices {
 
     private record Fresh(String token, long at) {}
 
+    static final String VERIFIED = AqjkRememberMeServices.class.getName() + ".verified";
+    private final LoginPlaces places;
     private final RememberMeTokens tokens;
     private final AuditLog audit;
     private final long graceMs;
@@ -50,8 +52,9 @@ public class AqjkRememberMeServices extends AbstractRememberMeServices {
     /** 刚换出去的新令牌（series → 令牌明文），只留宽限期那么久，给宽限期里的请求再发一遍用。 */
     private final ConcurrentHashMap<String, Fresh> fresh = new ConcurrentHashMap<>();
 
-    public AqjkRememberMeServices(String key, AqjkUserDetailsService uds, RememberMeTokens tokens, AuditLog audit, AuthProperties p) {
+    public AqjkRememberMeServices(String key, AqjkUserDetailsService uds, RememberMeTokens tokens, AuditLog audit, AuthProperties p, LoginPlaces places) {
         super(key, uds);
+        this.places = places;
         this.tokens = tokens;
         this.audit = audit;
         this.graceMs = p.rememberMeGraceSeconds() * 1000L;
@@ -118,6 +121,11 @@ public class AqjkRememberMeServices extends AbstractRememberMeServices {
         }
         String series = randomData(), token = randomData();
         tokens.create(series, u.username(), token, request.getRemoteAddr(), System.currentTimeMillis());
+        if (!places.remember(request.getSession().getId(),series,u)) {
+            forget(series);
+            cancelCookie(request,response);
+            return;
+        }
         setCookie(new String[] { series, token }, getTokenValiditySeconds(), request, response);
     }
 
@@ -164,6 +172,7 @@ public class AqjkRememberMeServices extends AbstractRememberMeServices {
                 if (f != null && RememberMeTokens.matches(f.token(), t.tokenHash()))
                     setCookie(new String[] { series, f.token() }, getTokenValiditySeconds(), request, response);
             }
+            request.setAttribute(VERIFIED,series);
             return user;
         }
     }
@@ -185,7 +194,7 @@ public class AqjkRememberMeServices extends AbstractRememberMeServices {
         return user;
     }
 
-    /** 退出（含被挤下线）：只删这台电脑的令牌。 */
+    /** 主动退出：只删这台电脑的令牌。 */
     @Override
     public void logout(HttpServletRequest request, HttpServletResponse response, Authentication authentication) {
         String series = seriesOf(request);

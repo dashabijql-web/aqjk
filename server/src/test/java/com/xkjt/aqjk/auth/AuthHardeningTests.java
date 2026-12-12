@@ -141,6 +141,22 @@ class AuthHardeningTests extends AuthTestBase {
         assertThat(stored).isNotEqualTo(token).isEqualTo(RememberMeTokens.hash(token));
     }
 
+    @Test void 同浏览器并行续登录仅占一处_旧页退出不影响另一处或新页() throws Exception {
+        var other = session(login("zhang"));
+        var first = login("zhang",PASS,true,"10.3.0.2");
+        var user = registry.getSessionInformation(other.getId()).getPrincipal();
+        var tabs = together(2, () -> mvc.perform(get("/api/auth/state").cookie(remember(first))).andReturn());
+        for (var tab:tabs) assertThat(tab.getResponse().getStatus()).isEqualTo(200);
+        assertThat(registry.getAllSessions(user,false)).hasSize(2);
+        mvc.perform(get("/api/auth/state").session(other)).andExpect(status().isOk());
+        var current = tabs.stream().filter(r -> !registry.getSessionInformation(session(r).getId()).isExpired()).toList();
+        assertThat(current).hasSize(1);
+        var latest = current.get(0);
+        mvc.perform(get("/api/auth/state").session(session(first)).cookie(remember(latest))).andExpect(status().isUnauthorized());
+        assertThat(tokens.countUser("zhang")).isOne();
+        mvc.perform(get("/api/auth/state").session(session(latest))).andExpect(status().isOk());
+    }
+
     // ---------- 3 会话 ----------
 
     @Test
