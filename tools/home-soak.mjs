@@ -11,7 +11,8 @@ const { chromium } = createRequire(import.meta.url)('playwright')
 const web = createRequire(resolve(root, 'package.json'))
 const { createServer } = await import(pathToFileURL(web.resolve('vite')))
 const vue = (await import(pathToFileURL(web.resolve('@vitejs/plugin-vue')))).default
-const [out, seconds = '86400', channel = 'chrome'] = process.argv.slice(2)
+const [out, seconds = '86400', channel = 'chrome', mode = 'home'] = process.argv.slice(2)
+if (!['home', 'drill'].includes(mode)) throw new Error('模式仅支持 home 或 drill')
 if (!['chrome', 'msedge'].includes(channel)) throw new Error('浏览器参数只支持 chrome / msedge')
 const duration = Number(seconds) * 1000
 if (!out || existsSync(out) || !Number.isFinite(duration) || duration < 10000) throw new Error('指定新的输出文件和至少 10 秒的观测时长')
@@ -39,14 +40,37 @@ try {
   let errors = 0
   page.on('pageerror', e => { errors++; console.warn(e.name, e.message.slice(0, 120)) })
   page.on('response', r => { if (r.status() >= 400) console.warn(r.status(), new URL(r.url()).pathname.slice(0,100)) })
-  await page.goto(`${origin}?mock=1`)
+  await page.goto(`${origin}?mock=1${mode === 'drill' ? '&lite=1&cases=rt,report' : ''}`)
   await page.mouse.move(5, 5)
   await page.locator('.roster .row').first().waitFor({ state: 'attached', timeout: 20000 })
   const cdp = await page.context().newCDPSession(page)
   const start = performance.now()
-  log({ event: 'start', revision, mode: 'dev-mock-home', channel, version: browser.version(), duration })
+  log({ event: 'start', revision, mode: `dev-mock-${mode}`, channel, version: browser.version(), duration })
   let previous, unchanged = 0, maxInterval = 0, last = start
+  let turns = 0
+  const tour = [
+    ['单矿', '.roster .row', '.overview .main'],
+    ['测点', '.overview .view-all', '.points .point'],
+    ['历史', '.points .point', '.history-chart canvas'],
+    ['首页', '.trail .close', '.center-link'],
+    ['明细', '.center-link', '.alarm-center .line button'],
+    ['统计', '.alarm-center nav button:last-child', '.analysis canvas'],
+    ['高频曲线', 'button.rank', '.history-chart canvas'],
+    ['返回统计', '.trail .prev', '.analysis canvas'],
+    ['首页', '.trail .close', '.center-link'],
+  ]
+  async function visit() {
+    const [name, entry, visible] = tour[turns++ % tour.length]
+    const link = page.locator(entry).first()
+    if (name === '单矿') await link.dblclick({ timeout: 15000 })
+    else await link.click({ timeout: 15000 })
+    await page.mouse.move(5, 5)
+    await page.locator(visible).first().waitFor({ timeout: 15000 })
+    if (name === '首页' && await page.locator('.overview').count()) throw new Error('浮层未关闭')
+    return name
+  }
   for (;;) {
+    const screen = mode === 'drill' ? await visit() : '首页'
     const stamp = await page.locator('.upd b').first().innerText({ timeout: 10000 })
     if (!/^\d{2}:\d{2}:\d{2}$/.test(stamp)) throw new Error('未刷出数据时刻')
     const heap = await cdp.send('Runtime.getHeapUsage')
@@ -55,11 +79,12 @@ try {
     const elapsed = Math.floor(now - start)
     if (previous === stamp) unchanged++
     maxInterval = Math.max(maxInterval, Math.round(now - last))
-    log({ event: 'sample', elapsed, stamp, ...heap, ...dom, errors, unchanged, maxInterval })
+    log({ event: 'sample', screen, elapsed, stamp, ...heap, ...dom, errors, unchanged, maxInterval })
     previous = stamp
     last = now
     if (elapsed >= duration) break
-    await wait(duration - elapsed <= 70000 ? duration - elapsed + 100 : 60000)
+    const interval = mode === 'drill' && duration < 180000 ? 1600 : 60000
+    await wait(Math.min(interval, duration - elapsed + 100))
   }
   log({ event: 'end', errors, unchanged, maxInterval })
 } catch (e) {

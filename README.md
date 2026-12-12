@@ -83,3 +83,5 @@ npm run build      # 产物在 web/dist（入口是登录页，首页和演示�
 从仓库根目录运行 `node tools/home-soak.mjs /tmp/aqjk-home.jsonl 86400 chrome`。使用 Node、已安装的 `web/node_modules`、Git、tar、Playwright 和本机 Chrome（或把最后一个参数换成 `msedge`）。Playwright 若单独安装，可用 `NODE_PATH` 指向它所在的 node_modules。输出文件必须是新路径。脚本从当前提交抽取独立前端副本，用本机回环地址运行演示首页，禁用热更新，每分钟记录 JS 堆、DOM 节点、监听器、页面错误和数据时刻。结束时核对版本、实际跨度、采样间断、时刻是否前进及分时内存低点，不能只看末次值。没有 `end` 或有长间断需查原因。此脚本只验演示首页，不覆盖生产服务及下钻页。
 
 后端开启 Oracle 时启动约 1 分钟后，随后每 5 分钟写 `A9 JVM` 和 `A9 SQL` 日志。`startMs` 用于区分进程重启，`uptimeMs` 为进程运行时长。SQL 按库及业务名汇总单条执行、读取和映射耗时（微秒），包含失败查询，另计错误次数，不含连接池等待。原有慢查询日志仍覆盖整个只读事务。日志无 SQL 本文和查询参数。持续验收要覆盖完整 24 小时，区分本地联库和线上环境。
+
+整套页面观测用 `node tools/home-soak.mjs /tmp/aqjk-drill.jsonl 86400 chrome drill`。在单矿、测点、历史、首页、报警明细、统计、高频曲线和返回统计之间循环，每分钟操作一次，按 `screen` 比较同一页面分时低点。小于三分钟的试跑会加速切页，`unchanged` 包含正常的刷新间隔，不作长测验收。
