@@ -1,5 +1,6 @@
 package com.xkjt.aqjk.web;
 
+import java.util.List;
 import java.util.Map;
 
 import org.springframework.http.ResponseEntity;
@@ -13,6 +14,7 @@ import com.xkjt.aqjk.auth.AqjkUser;
 import com.xkjt.aqjk.auth.scope.MineAccessGuard;
 import com.xkjt.aqjk.auth.scope.RequireMineScope;
 import com.xkjt.aqjk.oracle.DbException;
+import com.xkjt.aqjk.screen.AlarmCenter;
 import com.xkjt.aqjk.screen.HistoryView;
 import com.xkjt.aqjk.screen.PointHistory;
 
@@ -21,7 +23,10 @@ public class HistoryController {
     private final MineAccessGuard guard;
     private final PointHistory history;
 
-    public HistoryController(MineAccessGuard guard, PointHistory history) {
+    private final AlarmCenter alarms;
+
+    public HistoryController(MineAccessGuard guard, PointHistory history, AlarmCenter alarms) {
+        this.alarms = alarms;
         this.guard = guard;
         this.history = history;
     }
@@ -31,6 +36,13 @@ public class HistoryController {
     public HistoryView history(@AuthenticationPrincipal AqjkUser user, @RequestParam String mineCode,
             @RequestParam String sensorCode, @RequestParam String from, @RequestParam String to) {
         return history.query(guard.require(user, mineCode), sensorCode, from, to);
+    }
+
+    @RequireMineScope
+    @GetMapping("/api/alarms")
+    public AlarmCenter.View alarms(@AuthenticationPrincipal AqjkUser user, @RequestParam(required = false) List<String> mineCode,
+            @RequestParam String from, @RequestParam String to, @RequestParam(defaultValue = "false") boolean raw) {
+        return alarms.query(guard.resolve(user, mineCode), from, to, raw);
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

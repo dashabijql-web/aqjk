@@ -122,30 +122,39 @@ public class ScreenProjector {
         return cached(Set.copyOf(am.codes())).withServerTime(clockNow(clock));
     }
 
-    MineFacts facts(AuthorizedMines am) {
-        if (am.codes().size() != 1 || am.byDb().size() != 1) throw new IllegalArgumentException("只允许单矿查询");
-        String code = am.codes().iterator().next();
+    record ScopedMine(DbSnapshot snapshot, MineFacts facts) {}
+
+    /** 只在同一轮快照内按库、矿双重匹配。 */
+    List<ScopedMine> authorizedFacts(AuthorizedMines am) {
+        List<ScopedMine> result = new ArrayList<>();
         for (DbSnapshot db : source.snapshots()) {
-            if (db == null || !am.byDb().containsKey(db.db())) continue;
-            MineFacts m = db.mines().get(code);
-            if (m != null && code.equals(m.code())) return m;
+            if (db == null) continue;
+            for (String code : am.byDb().getOrDefault(db.db(), List.of())) {
+                MineFacts mine = db.mines().get(code);
+                if (mine != null && code.equals(mine.code())) result.add(new ScopedMine(db, mine));
+            }
         }
-        return null;
+        return result;
+    }
+
+    private ScopedMine single(AuthorizedMines am) {
+        if (am.codes().size() != 1 || am.byDb().size() != 1) throw new IllegalArgumentException("只允许单矿查询");
+        return authorizedFacts(am).stream().findFirst().orElse(null);
+    }
+
+    MineFacts facts(AuthorizedMines am) {
+        var scope = single(am);
+        return scope == null ? null : scope.facts();
     }
 
     /** 只投影指定矿；不因同库而带出别的矿，也不触发数据库查询。 */
     public MinePoints points(AuthorizedMines am) {
-        if (am.codes().size() != 1) throw new IllegalArgumentException("只允许单矿查询");
-        String code = am.codes().iterator().next();
-        for (DbSnapshot db : source.snapshots()) {
-            if (db == null || !am.byDb().containsKey(db.db())) continue;
-            MineFacts m = db.mines().get(code);
-            if (m != null && code.equals(m.code())) {
-                return new MinePoints(code, m.realtimeLoaded() ? DbTime.fmt(db.now()) : null,
-                        m.realtimeLoaded() ? m.offline() : null, part(db.realtime()), part(db.alarms()), m.points(), m.stationStatus());
-            }
-        }
-        return new MinePoints(code, null, null, part(Part.NEVER), part(Part.NEVER), null, null);
+        var scope = single(am);
+        if (scope == null) return new MinePoints(am.codes().iterator().next(), null, null, part(Part.NEVER), part(Part.NEVER), null, null);
+        var db = scope.snapshot();
+        var m = scope.facts();
+        return new MinePoints(m.code(), m.realtimeLoaded() ? DbTime.fmt(db.now()) : null,
+                m.realtimeLoaded() ? m.offline() : null, part(db.realtime()), part(db.alarms()), m.points(), m.stationStatus());
     }
 
     /** 缓存里的那份（serverTime 是 null）。 */

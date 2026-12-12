@@ -57,6 +57,21 @@ class PointHistoryLiveTest {
                         true, true, true, true), mine);
                 var points = projector.points(scope).points();
                 var end = rt.now().withSecond(0).withNano(0);
+                if (Boolean.getBoolean("aqjk.alarms.live")) {
+                    var center = new AlarmCenter(projector, events, TallyProperties.defaults(), CollectProperties.defaults());
+                    var codes = mines.stream().map(AqjkProperties.Mine::code).toList();
+                    var all = guard.resolve(new AqjkUser(1, "test", "test", Role.VIEWER, false, Set.copyOf(codes), 1, 1,
+                            true, true, true, true), codes);
+                    long t = System.nanoTime();
+                    var view = center.query(all, DbTime.fmt(end.minusDays(90)), DbTime.fmt(end), false);
+                    assertThat(view.rows()).isNotEmpty().allMatch(row -> codes.contains(row.mineCode()));
+                    assertThat(view.rows()).allMatch(row -> !row.missingEnd() || row.end() == null);
+                    System.out.printf("CENTER %s %d ms mines=%d rows=%d missing=%d reports=%d%n", key,
+                            (System.nanoTime() - t) / 1_000_000, codes.size(), view.rows().size(),
+                            view.rows().stream().filter(AlarmCenter.Row::missingEnd).count(),
+                            view.rows().stream().flatMap(r -> r.items().stream()).filter(i -> i.report() != null).count());
+                    continue;
+                }
                 for (String mode : List.of("RAW", "STATS", "SWITCH")) {
                     var point = points.stream().filter(p -> p.valueTime() != null && DbTime.parse(p.valueTime()).isAfter(end.minusHours(1))
                             && (mode.equals("SWITCH") ? !p.analog() : "ch4".equals(p.kind()))).findFirst().orElseThrow();

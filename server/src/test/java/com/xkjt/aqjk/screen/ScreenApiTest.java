@@ -144,6 +144,24 @@ class ScreenApiTest {
     }
 
     @Test
+    void 报警中心_同库隔离_不允许混入未授权矿_限制九十天() throws Exception {
+        var session = login("xinan");
+        String from = "2026-12-10 01:00:10", to = "2026-12-11 01:00:10";
+        var json = mvc.perform(get("/api/alarms").session(session).param("from", from).param("to", to))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.rows.length()").value(2))
+                .andExpect(jsonPath("$.gapSeconds").value(180)).andReturn().getResponse()
+                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        for (Mine mine : props.mines()) if (!XINAN.equals(mine.code())) assertNoMine(json, mine);
+        mvc.perform(get("/api/alarms").session(session).param("mineCode", XINAN, ZHANG).param("from", from).param("to", to))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/alarms").session(session).param("from", "2026-09-12 01:00:09").param("to", to))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/alarms").session(login("gx")).param("mineCode", XINAN).param("raw", "true")
+                .param("from", from).param("to", to)).andExpect(status().isOk()).andExpect(jsonPath("$.rows.length()").value(2))
+                .andExpect(jsonPath("$.gapSeconds").value(0));
+    }
+
+    @Test
     void 历史_按矿与真实测点归属双重校验_限制时段() throws Exception {
         var session = login("xinan");
         String from = "2026-11-01 00:00:00", to = "2026-11-02 00:00:00";
