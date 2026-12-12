@@ -79,6 +79,7 @@
     <div class="ft">
       <span v-if="rtFrozen" class="dqs">数据停于 {{ dq.rtP.stop }}（{{ lagText(dq.rtP.lag) }}）</span>
       <span v-else>最后上传 {{ ago(mine.lastTime, dbNow) }}</span>
+      <button class="detail" @click="$emit('detail', mine.code)">单矿概览 →</button>
       <span v-if="total > 1 && !fusion">{{ paused ? '巡视已暂停' : `自动巡视 ${index + 1}/${total}` }}</span>
     </div>
     <!-- 进度条：走满就换下一个矿（每次重新计时 cycle 加一，进度条从头走）；只看一个矿时不巡视，不画 -->
@@ -109,7 +110,7 @@ const props = defineProps({
   updateTime: { type: String, default: '' }, // 数据更新时间：曲线最后一个点是这一刻所在的整点（不用浏览器自己的钟，跨整点时差 1 分钟会错 1 小时）
   db: { type: Object, default: null }, // 这个矿所在库的状态（useDataHealth 的 dbHealth）：曲线载入了没有
 })
-defineEmits(['pop-hover', 'pop-pin', 'pop-leave'])
+defineEmits(['pop-hover', 'pop-pin', 'pop-leave', 'detail'])
 const el = ref(null)
 const now = useNow()
 // 这个矿进行中的报警、故障（和右上、浮框一个取法）
@@ -313,6 +314,7 @@ onIntroAt(T.wing + 2 * T.wingStep, replay)
 .pk b { font-family: var(--num); font-size: 15px; font-weight: 600; color: #cfe6ff; }
 .pk b.over { color: #ff6b7f; }
 .pk.dqs { color: var(--data-light); }
+.detail { font: inherit; color: var(--cyan); cursor: pointer; border: 0; background: none; }
 .ft { display: flex; justify-content: space-between; margin-top: 6px; font-size: 13px; color: #6f8aa8; }
 .bar { height: 2px; margin-top: 6px; background: rgba(120, 170, 230, 0.12); overflow: hidden; }
 .bar i { display: block; height: 100%; width: 100%; background: var(--st); transform-origin: left; transform: scaleX(0); }

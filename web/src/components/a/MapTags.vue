@@ -10,7 +10,7 @@
     </svg>
     <div v-for="t in tags" :key="t.key + (fx && fx.code === t.key ? '/' + fx.key : '')" class="tag" :class="{ tracked: fusion && t.code && t.code === focus, tipped: popK > 1 && t.key === tipCode, off: off.has(t.key), bump: fx && fx.code === t.key }" :data-k="t.key" :style="{ left: t.x + 'px', top: t.y + 'px' }">
       <div class="box" :class="[t.cls, { plain: t.plain }]" :style="t.style"
-        @click="t.code && $emit('select', t.code)" @mouseenter="t.code && (tagHover = t.code)" @mouseleave="tagHover = null">
+        @click="t.code && $emit('select', t.code)" @dblclick="t.code && $emit('detail', t.code)" @mouseenter="t.code && (tagHover = t.code)" @mouseleave="tagHover = null">
         <span class="nm">{{ t.name }}</span>
         <span v-if="t.badge" class="bd">{{ t.badge }}<b v-if="t.count != null">{{ t.count }}</b></span>
       </div>
@@ -46,7 +46,7 @@ const props = defineProps({
 const popK = inject('popK', ref(1))
 const fxAt = computed(() => (props.fx && props.anchors ? props.anchors[props.fx.code] : null))
 const off = computed(() => new Set(props.hidden))
-const emit = defineEmits(['select', 'hover', 'open-alarms'])
+const emit = defineEmits(['select', 'detail', 'hover', 'open-alarms'])
 
 // ---- 悬停：标牌、矿点、提示框本身三个来源合起来算（鼠标从点移到标牌、再移进提示框，进出事件先后不定，分开记就不会错） ----
 // 截图用 ?tip=矿名：一直弹着这个矿的提示

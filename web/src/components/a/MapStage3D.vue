@@ -3,7 +3,7 @@
        标牌、南海诸岛小框、图例和 2D 版共用同一套网页元素：3D 坐标投影成屏幕像素传给 MapTags -->
   <div class="stage">
     <div ref="el" class="gl" />
-    <MapTags class="in3d" :mines="mines" :alarms="alarms" :anchors="anchors" :hidden="hiddenTags" :point-hover="pointHover" :pad="8" :fx="fx" @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" />
+    <MapTags class="in3d" :mines="mines" :alarms="alarms" :anchors="anchors" :hidden="hiddenTags" :point-hover="pointHover" :pad="8" :fx="fx" @select="(c) => emit('select', c)" @detail="(c) => emit('detail', c)" @hover="(on) => emit('hover', on)" />
     <ScsInset />
     <MapLegend />
   </div>
@@ -36,13 +36,14 @@ const props = defineProps({
   mines: { type: Array, required: true },
   alarms: { type: Array, default: () => [] }, // 悬停提示用
   focus: { type: String, default: null },
+  suspended: Boolean, // 下钻时停渲染；返回时从上一次的镜头时间继续
   paused: Boolean, // 鼠标停在标牌、名册、巡视卡上（巡视已暂停）：镜头慢漂也停下
   fx: { type: Object, default: null }, // 报警时刻（④）：{ key, code }——雷达波、红色双环、飞线提亮
   cam: { type: Object, default: null }, // 报警时刻要推近的矿：{ key, code }；横幅退了变回 null，镜头跟着退回
   go: Boolean, // 入场动画（⑥）开始了：开场推近从这一刻算起，和外围的错开出场对上
 })
 // ready：场景建好了（入场动画以"地图和数据都到了"为第 0 秒，LayoutA 收到后把 go 设成 true）
-const emit = defineEmits(['select', 'hover', 'ready'])
+const emit = defineEmits(['select', 'detail', 'hover', 'ready'])
 const el = ref(null)
 const anchors = ref(null)
 const hiddenTags = ref([])
@@ -761,7 +762,8 @@ function wave(pos, { r1, dur, delay = 0, k = 2.6 }) {
   })
 }
 function startFx(fx) {
-  if (!scene || !view) return
+  // 详情里只有横幅和声音，别在暂停的场景里积攒特效，返回时误播旧报警。
+  if (props.suspended || !scene || !view) return
   const m = MINES.find((x) => x.code === fx.code)
   if (!m) return
   const pos = toWorld(m.lon, m.lat, H_MINE + 0.06)
@@ -842,7 +844,7 @@ function onPointerLeave() {
 }
 function onClick(e) {
   onPointerMove(e)
-  if (pointHover.value) emit('select', pointHover.value)
+  if (pointHover.value) emit(e.detail === 2 ? 'detail' : 'select', pointHover.value)
 }
 
 function render(t) {
@@ -923,9 +925,9 @@ let built = false
 let started = false
 let liteTimer
 function start() {
-  if (STILL || !built || started) return
+  if (STILL || !built || started || props.suspended) return
   started = true
-  const t0 = performance.now()
+  const t0 = performance.now() - clock * 1000
   // 低功耗模式：约 30 帧/秒（笔记本屏幕 120Hz 时平时每秒画 120 帧）。下一帧用定时器约，不能每帧都要 requestAnimationFrame
   // 再跳过——只要每帧都约了，浏览器每帧都要走一遍样式、布局、合成（12-09 实测：这样限帧后显卡轻了，CPU 一点没少）
   const loop = (now) => {
@@ -935,7 +937,12 @@ function start() {
   }
   raf = requestAnimationFrame(loop)
 }
-watch(() => props.go, (g) => g && start())
+function stop() {
+  cancelAnimationFrame(raf)
+  clearTimeout(liteTimer)
+  started = false
+}
+watch(() => props.go && !props.suspended, (run) => run ? start() : stop())
 
 watch(() => props.focus, patrolTo)
 // 有矿的状态变了，标牌宽窄跟着变：等标牌重画完，按新宽度再核一次巡视位置（没变就不动）
@@ -953,8 +960,7 @@ watch(() => props.cam && `${props.cam.key}:${props.cam.code}`, (k) => {
 })
 
 onBeforeUnmount(() => {
-  cancelAnimationFrame(raf)
-  clearTimeout(liteTimer)
+  stop()
   pickers.forEach((m) => m.geometry.dispose())
   composer && composer.dispose && composer.dispose()
   renderer && renderer.dispose()

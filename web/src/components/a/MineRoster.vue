@@ -9,7 +9,8 @@
     </div>
     <template v-for="g in groups" :key="g.key">
       <div class="group">{{ g.name }}</div>
-      <div v-for="m in g.mines" :key="m.code" class="row" :class="[m.status, { focus: m.code === focus, frozen: m.dq?.rtFrozen }]" :title="dqTitle(m)" @click="$emit('select', m.code)">
+      <div v-for="m in g.mines" :key="m.code" class="row" :class="[m.status, { focus: m.code === focus, frozen: m.dq?.rtFrozen }]" :title="dqTitle(m)" @click="$emit('select', m.code)" @dblclick="$emit('detail', m.code)">
+        <button class="detail" :aria-label="`查看${m.name}详情`" @click.stop="$emit('detail', m.code)">详情 ›</button>
         <i v-if="fx && fx.code === m.code" :key="fx.key" class="flash" />
         <!-- 状态变坏（正常→报警/故障/离线，或报警、故障条数增加）时整行泛一下；恢复不闪（每天两三百条开关量恢复，闪起来右翼会花）。报警时刻那一行已经在闪，不重复 -->
         <i v-else-if="worse[m.code]" :key="'w' + worse[m.code].key" class="worse" :class="worse[m.code].st" />
@@ -29,7 +30,7 @@ import { REGIONS } from '../../config/mines'
 import { platformLive } from '../../utils/alarmText'
 
 const props = defineProps({ mines: { type: Array, required: true }, alarms: { type: Array, default: () => [] }, focus: String, fx: { type: Object, default: null } })
-defineEmits(['select'])
+defineEmits(['select', 'detail'])
 const GAS_TIP = '井下环境测点此刻的最高值（不含抽采管道、正在标校和故障的测点）；超过该测点自己的报警值才变红'
 
 // 各矿有几条是实时读数判出、矿上没有记录的：状态后面一个"实"（3.11e）。故障、滞后、实三样一起时放不下，"实"让位（悬停、浮框里有）
@@ -111,6 +112,8 @@ function stText(m) {
   border-bottom: 1px solid rgba(120, 170, 230, 0.07);
   transition: background 0.4s;
 }
+.detail { position: absolute; left: -56px; width: 60px; height: 100%; border: none; color: var(--cyan); background: #0b2541; font: inherit; font-size: 14px; opacity: 0; pointer-events: none; cursor: pointer; }
+.row:hover .detail, .detail:focus-visible { opacity: 1; pointer-events: auto; }
 .row:hover { background: rgba(80, 160, 240, 0.08); }
 .row.focus { background: linear-gradient(90deg, rgba(34, 228, 255, 0.16), rgba(34, 228, 255, 0.02)); }
 .row.focus::before { content: ''; position: absolute; left: 0; top: 5px; bottom: 5px; width: 2px; background: #22e4ff; box-shadow: 0 0 6px #22e4ff; }

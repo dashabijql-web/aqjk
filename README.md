@@ -66,6 +66,7 @@ npm run dev        # 打开 http://localhost:5180
                    # 截图用：再加 &still=1（数字不滚动、不自动巡视、边界流光停在固定位置）、&focus=新安（巡视卡先看哪个矿）、
                    #   &tip=新安（地图悬停提示一直弹着这个矿）、&popover=all（一打开就钉住全集团报警浮框）/ &popover=郭家河（钉住这个矿的，开在巡视卡旁）
                    # 演示数据还是真接口（A6）：?mock=1 演示数据、?mock=0 真接口；都没写时后端开着用真接口，只开 vite 用演示数据
+                   # 单矿概览：双击名册行或地图矿名，或点巡视卡「单矿概览」；Esc 返回。演示直达 ?mock=1&lite=1&overview=1&focus=新安
                    # 看平台判的、反复报的、断线、删点这些少见情况（3.10，只在演示数据里）：&cases=rt,handover,stat,repeat,again,lost,back,removed（清单在 web/src/mock/screen.js）
                    # 看数据滞后 / 中断（A5，只在演示数据里）：&health=xj:down,sg:stale:180,tg:alarms（down 没载入过、loading 刚开机、
                    #   stale:秒 停在几秒前、alarms 只有报警没载入、alarms:秒 报警停住、stats 曲线没载入；判定规则见 docs/首页接口字段.md）；

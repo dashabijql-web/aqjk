@@ -19,7 +19,7 @@
           另有 {{ others.length }} 矿报警
         </button>
         <button v-if="muteable" class="mute" title="当前在响的气体报警静音 10 分钟，期间新来的照常响；到时还没恢复就接着响" @click="$emit('snooze')">静音 10 分钟</button>
-        <button v-if="!moment.steal" class="loc" @click="$emit('locate')">定位查看</button>
+        <button v-if="inDetail || !moment.steal" class="loc" @click="$emit('locate')">{{ inDetail ? '回大屏定位' : '定位查看' }}</button>
         <button class="x" title="关闭" @click="$emit('close')">×</button>
       </div>
     </Transition>
@@ -49,6 +49,7 @@ const props = defineProps({
   moment: { type: Object, default: null }, // 横幅在不在、抢没抢镜头
   alarm: { type: Object, default: null }, // 横幅上那条报警（每次刷新带最新读数）
   others: { type: Array, default: () => [] },
+  inDetail: Boolean,
   muteable: Boolean, // 这条在响：给"静音 10 分钟"
   notice: { type: Object, default: null }, // 统计补检的短横幅 { key, list }（useStatNotice）
 })

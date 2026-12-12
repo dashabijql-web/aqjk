@@ -7,7 +7,7 @@
     <!-- decor（登录页当背景用）：不要标牌、图例，只留地图、飞线、光圈；南海诸岛小框一定要有（版图完整，第八轮评审），位置由登录页自己挪 -->
     <template v-if="!decor">
       <MapTags :fusion="fusion" :focus="focus" :mines="mines" :alarms="alarms" :anchors="anchors" :point-hover="pointHover" :fx="fx" waves :ratio="GROUND[1] / GROUND[0]" :suppress-tip="suppressTip"
-        @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" @open-alarms="(e) => emit('open-alarms', e)" />
+        @select="(c) => emit('select', c)" @detail="(c) => emit('detail', c)" @hover="(on) => emit('hover', on)" @open-alarms="(e) => emit('open-alarms', e)" />
       <MapLegend :data-bad="mines.some((m) => m.dq && m.dq.state !== 'loading')" />
     </template>
     <ScsInset />
@@ -42,7 +42,7 @@ const props = defineProps({
   center: { type: Array, default: null }, // 地图中心（ECharts layoutCenter），默认 ['50%', '55%']；登录页左移给登录框让位（第八轮评审）
 })
 // ready：底图画完了（入场动画 ⑥ 以它为第 0 秒）
-const emit = defineEmits(['select', 'hover', 'ready', 'open-alarms'])
+const emit = defineEmits(['select', 'detail', 'hover', 'ready', 'open-alarms'])
 const el = ref(null)
 const baseEl = ref(null)
 const flowEl = ref(null)
@@ -270,6 +270,7 @@ onMounted(async () => {
   const dpr = LITE ? 1 : Math.min(3, (window.devicePixelRatio || 1) * Math.max(1, scale.value || 1))
   chart = echarts.init(el.value, null, { devicePixelRatio: dpr })
   chart.setOption(buildOption(), true)
+  chart.on('dblclick', (p) => p.seriesName === 'mines' && emit('detail', p.data.code))
   chart.on('click', (p) => p.seriesName === 'mines' && emit('select', p.data.code))
   chart.on('mouseover', (p) => p.seriesName === 'mines' && (pointHover.value = p.data.code))
   chart.on('mouseout', (p) => p.seriesName === 'mines' && (pointHover.value = null))

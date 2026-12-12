@@ -1,21 +1,21 @@
 <template>
   <!-- 入场动画（⑥）：intro = 入场中（各块的 CSS 动画在下面"入场编排"一节），wait = 还在等地图和数据（动画停在第一帧，都看不见） -->
-  <div ref="rootEl" class="layout-a" :class="{ fusion, clear, zoomable, 'is-3d': V3D, intro: intro.phase !== 'done', wait: intro.phase === 'wait', 'keep-top': fromLogin }" :style="introVars">
+  <div ref="rootEl" class="layout-a" :class="{ drilling: detailMine, fusion, clear, zoomable, 'is-3d': V3D, intro: intro.phase !== 'done', wait: intro.phase === 'wait', 'keep-top': fromLogin }" :style="introVars">
     <MapTools v-if="fusion" v-model:routes="routes" />
     <!-- 底层：全屏地图（默认 2D；?v=3d 是 B 版 3D 地图，外围共用） -->
-    <component :is="V3D ? MapStage3D : MapStage" class="map" v-bind="fusion ? { fusion, routes } : {}" :mines="data ? data.mines : []" :alarms="data ? data.alarms : []" :focus="focus" :paused="hovering"
-      :fx="fx" :cam="cam" :go="intro.phase !== 'wait'" :suppress-tip="!!pop && pop.pinned" @select="select" @hover="(on) => (hoverMap = on)" @ready="mapReady = true" @open-alarms="openFromMap" />
+    <component :is="V3D ? MapStage3D : MapStage" class="map" v-bind="V3D ? { suspended: !!detailMine } : fusion ? { fusion, routes } : {}" :mines="data ? data.mines : []" :alarms="data ? data.alarms : []" :focus="focus" :paused="hovering"
+      :fx="fx" :cam="cam" :go="intro.phase !== 'wait'" :suppress-tip="!!pop && pop.pinned" @select="select" @detail="openMine" @hover="(on) => (hoverMap = on)" @ready="mapReady = true" @open-alarms="openFromMap" />
     <!-- 暗幕：两侧和顶部压暗，保证文字清楚；地图在下面自然隐去 -->
     <div class="curtain l" /><div class="curtain r" /><div class="curtain t" /><div class="curtain b" />
     <!-- 地图矿点悬停提示挂在这里（MapTip 用 Teleport 送过来）：压在暗幕上面、两翼下面 -->
     <div id="map-tip-layer" class="tip-layer" />
 
-    <TopBar :fusion="fusion" :zoom="clear ? zoomSwitch.on.value : null" @toggle-zoom="zoomSwitch.toggle" :mock="mock" :sound="sound" :fx="fx" :update-time="data?.updateTime" :refresh-seconds="refreshSeconds"
+    <TopBar @click="topClick" :fusion="fusion" :zoom="clear ? zoomSwitch.on.value : null" @toggle-zoom="zoomSwitch.toggle" :mock="mock" :sound="sound" :fx="fx" :update-time="data?.updateTime" :refresh-seconds="refreshSeconds"
       :health="H.top.value" :dbs="H.dbs.value" :restricted="restricted()" :link="link"
       :ringing="snd.ringing.value.length" :snooze-left="snd.snoozeLeft.value" :audio-ready="audioReady && !speechBlocked" :voice-ready="voiceReady" :user="user" @toggle-sound="$emit('toggle-sound')" @snooze="snd.snooze" @logout="$emit('logout')" />
 
     <!-- 和后端整个连不上（连续 2 次）：顶栏下面一条靛紫虚线细条（第十二轮第 5 题；原来页面中间的红底条去掉了） -->
-    <div v-if="link" class="link-down">
+    <div v-if="link && !detailMine" class="link-down">
       <i />{{ link.kind === 'offline' ? '与平台服务连接中断' : '数据获取失败' }}<template v-if="link.since"> · 数据停留在 {{ link.since.slice(11, 16) }}</template> · 每 {{ refreshSeconds }} 秒重试
     </div>
 
@@ -32,7 +32,7 @@
           <WingTitle title="近 24 小时报警" :sub="trendSub.text" :sub-class="trendSub.cls" :sub-title="trendSub.title" />
           <component :is="fusion ? FusionTrend : TrendChart" :trend="data.trend24h" />
         </section>
-        <PatrolCard :fusion="fusion" class="patrol" style="--i: 2" :mine="focusMine" :alarms="data.alarms" :mines="data.mines" :index="focusIndex" :total="data.mines.length" :paused="paused" :period="wait" :cycle="cycle" :update-time="data.updateTime" :db="focusMine && H.byDb.value[focusMine.db]"
+        <PatrolCard @detail="openMine" :fusion="fusion" class="patrol" style="--i: 2" :mine="focusMine" :alarms="data.alarms" :mines="data.mines" :index="focusIndex" :total="data.mines.length" :paused="paused" :period="wait" :cycle="cycle" :update-time="data.updateTime" :db="focusMine && H.byDb.value[focusMine.db]"
           @mouseenter="hoverCard = true" @mouseleave="hoverCard = false"
           @pop-hover="(ms) => popHover('patrol', focus, ms)" @pop-pin="popPin('patrol', focus)" @pop-leave="popLeave" />
       </aside>
@@ -63,7 +63,7 @@
               </button>
             </template>
           </WingTitle>
-          <MineRoster :mines="data.mines" :alarms="data.alarms" :focus="focus" :fx="fx" @select="select" />
+          <MineRoster @detail="openMine" :mines="data.mines" :alarms="data.alarms" :focus="focus" :fx="fx" @select="select" />
         </section>
       </aside>
     </template>
@@ -76,9 +76,12 @@
       </Transition>
     </div>
 
+    <MineOverview v-if="detailMine" :mine="detailMine" :data="data" :link="link" :db="H.byDb.value[detailMine.db]"
+      @change="openMine" @close="closeMine" />
+
     <!-- 报警时刻（④）：四边红晕 + 横幅（只给甲烷、CO 超限） -->
-    <AlarmMoment :fx="fx" :moment="am.moment.value" :alarm="am.alarm.value" :others="am.others.value"
-      :notice="sn.notice.value" @notice-close="sn.close" @notice-pick="(code) => { sn.close(); select(code) }"
+    <AlarmMoment :in-detail="!!detailMine" :fx="fx" :moment="am.moment.value" :alarm="am.alarm.value" :others="am.others.value"
+      :notice="sn.notice.value" @notice-close="sn.close" @notice-pick="(code) => { sn.close(); closeMine(); select(code) }"
       :muteable="sound && audioReady && !!am.alarm.value && snd.isRinging(am.alarm.value.id)"
       @close="am.close" @locate="locate" @switch="am.switchTo" @hover="am.hover" @snooze="snd.snooze" />
   </div>
@@ -86,6 +89,7 @@
 
 <script setup>
 import { ref, computed, watch, provide, onBeforeUnmount, defineAsyncComponent } from 'vue'
+import MineOverview from '../components/a/MineOverview.vue'
 import MapTools from '../components/a/MapTools.vue'
 import FusionTrend from '../components/a/FusionTrend.vue'
 import '../styles/fusion.css'
@@ -228,7 +232,9 @@ let lastAct = Date.now()
 const onAct = () => (lastAct = Date.now())
 const onKey = (e) => {
   onAct()
-  if (e.key === 'Escape' && pop.value) popClose()
+  if (e.key !== 'Escape') return
+  if (detailMine.value) closeMine()
+  else if (pop.value) popClose()
 }
 const onDown = (e) => {
   onAct()
@@ -266,7 +272,27 @@ const hoverRoster = ref(false)
 const userPaused = ref(false) // 点了名册右上的"自动巡视"：一直停着，再点才走
 const holdUntil = ref(0) // 手动点了某个矿：停 30 秒
 const lockUntil = ref(0) // 报警时刻：巡视停在报警的矿上
-const hovering = computed(() => hoverMap.value || hoverCard.value || hoverRoster.value || !!pop.value)
+// 单矿概览只保存编码，每次刷新都从当前账号的快照重新取矿，不能把过期数据留在浮层。
+const detailCode = ref(null)
+const detailMine = computed(() => detailCode.value && data.value?.mines.find(m => m.code === detailCode.value))
+watch(detailMine, m => { if (!m) detailCode.value = null })
+function openMine(code) {
+  if (!data.value?.mines.some(m => m.code === code)) return
+  popClose()
+  zoom.close()
+  hoverRoster.value = hoverMap.value = hoverCard.value = false
+  detailCode.value = code
+}
+function closeMine() {
+  if (!detailMine.value) return
+  const code = detailCode.value
+  detailCode.value = null
+  select(code)
+}
+function topClick(e) {
+  if (!e.target.closest('.side')) closeMine()
+}
+const hovering = computed(() => !!detailMine.value || hoverMap.value || hoverCard.value || hoverRoster.value || !!pop.value)
 const paused = computed(() => hovering.value || userPaused.value)
 const focusIndex = computed(() => Math.max(0, data.value?.mines.findIndex((m) => m.code === focus.value) ?? 0))
 const focusMine = computed(() => data.value?.mines.find((m) => m.code === focus.value) || null)
@@ -278,7 +304,8 @@ watch(() => props.snapshot, (d) => {
   const want = Q.get('focus')
   const pm = POP_Q && POP_Q !== 'all' && d.mines.find((m) => m.name === POP_Q || m.code === POP_Q)
   focus.value = (pm && pm.code) || (want && d.mines.find((m) => m.name === want || m.code === want)?.code) || d.mines[0]?.code || null
-  if (POP_Q) pop.value = { src: pm ? 'patrol' : 'feed', code: pm ? pm.code : null, pinned: true, tab: 'all', at: null }
+  if (props.mock && Q.has('overview') && focus.value) detailCode.value = focus.value
+  else if (POP_Q) pop.value = { src: pm ? 'patrol' : 'feed', code: pm ? pm.code : null, pinned: true, tab: 'all', at: null }
 }, { immediate: true })
 
 const wait = ref(PATROL_MS.other) // 这一轮要停多久（毫秒），巡视卡进度条用
@@ -347,6 +374,7 @@ function lockOn(code) {
 function locate() {
   const m = am.moment.value
   if (!m) return
+  closeMine()
   am.locate()
   select(m.code)
 }
@@ -410,6 +438,9 @@ const cam = computed(() => {
 .link-down i { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--data); animation: dpulse 1.6s ease-in-out infinite; }
 @keyframes dpulse { 50% { box-shadow: 0 0 0 4px rgba(149, 158, 255, 0.18); opacity: 0.6; } }
 /* 报警浮框层（第九轮评审）：两翼、KPI、传感器板块是 3，顶栏 4，报警时刻 6 */
+.drilling > .top { z-index: 5; cursor: pointer; }
+.drilling > .map, .drilling > .wing, .drilling > .kpi, .drilling > .sband { visibility: hidden; }
+.layout-a.drilling .am :deep(.banner), .layout-a.drilling .am :deep(.notice) { top: 80px; }
 .pop-layer { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
 .apop-enter-active, .apop-leave-active { transition: opacity 0.15s ease-out; }
 .apop-enter-from, .apop-leave-to { opacity: 0; }
