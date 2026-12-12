@@ -147,7 +147,7 @@ async function load(keep = false) {
     failure.value = rangeError(from.value, to.value)
     if (failure.value) return
     const loaded = await Promise.all(chosen.value.map((p,i) => cached.find(v => v.point.code === p.code) ||
-      fetchHistory(props.mock, props.mine, p, from.value, to.value, !i && props.target.alarm, job.signal)))
+      fetchHistory(props.mock, props.mine, p, from.value, to.value, !i && props.target.alarm, job.signal, !i && props.target.review)))
     if (current === job) { views.value = loaded; stale.value = false }
   } catch (e) {
     if (current !== job) return

@@ -73,10 +73,10 @@ export async function mockFireAt(mock) {
   return mockMod.MOCK_FIRE_AT
 }
 
-export async function fetchHistory(mock, mine, point, from, to, alarm, signal) {
+export async function fetchHistory(mock, mine, point, from, to, alarm, signal, review) {
   if (mock) {
     if (Date.now() >= LINKDOWN_AT) throw new Offline('演示：连接中断')
-    return (await import('../mock/history')).mockHistory(mine, point, from, to, alarm)
+    return (await import('../mock/history')).mockHistory(mine, point, from, to, alarm, review)
   }
   const params = new URLSearchParams({ mineCode: mine.code, sensorCode: point.code, from, to })
   const result = await getData(`mine/history?${params}`, signal)
@@ -101,10 +101,10 @@ export async function fetchReviews(mock, mine, data, signal) {
     const { mockPoints } = await import('../mock/points')
     const { tick, stamp, HOUR } = await import('../utils/history')
     const time = tick(data.updateTime)
-    return (mockPoints(mine,data).points || []).filter(p=>p.analog).slice(0,3).map((p,i)=>({
-      mineCode:mine.code, sensorCode:p.code, address:p.address, rule:['BREAKS','POINT_GAP','OVERS'][i],
-      start:stamp(time-(i*25+2)*HOUR), observed:stamp(time-(i*25+1.25)*HOUR),
-      evidence:['1 小时内矿报断线 6 次，按开始时间去重','测点时间未更新 45 分钟','1 小时内矿报模拟量超限 5 次，按开始时间去重'][i],
+    return (mockPoints(mine,data).points || []).filter(p=>p.analog).slice(0,4).map((p,i)=>({
+      mineCode:mine.code, sensorCode:p.code, address:p.address, stableValue:i===3 ? p.value || 0.1 : null, rule:['BREAKS','POINT_GAP','OVERS','STABLE'][i],
+      start:stamp(time-(i*25+(i===3?25.25:2))*HOUR), observed:stamp(time-(i*25+1.25)*HOUR),
+      evidence:['1 小时内矿报断线 6 次，按开始时间去重','测点时间未更新 45 分钟','1 小时内矿报模拟量超限 5 次，按开始时间去重',`连续采样 1440 分钟均为 ${p.value || 0.1}${p.unit}，请核对原始读数`][i],
     }))
   }
   const rows=await getData(`reviews?mineCode=${encodeURIComponent(mine.code)}`,signal)

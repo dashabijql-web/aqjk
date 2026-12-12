@@ -15,7 +15,7 @@ import { onBeforeUnmount, onMounted, shallowRef, ref, watch } from 'vue'
 import { AuthLost, fetchReviews } from '../../api'
 const props=defineProps({mine:Object,data:Object,link:Object,mock:Boolean})
 const emit=defineEmits(['history','lost'])
-const labels={BREAKS:'频繁断线',OVERS:'反复超限',POINT_GAP:'测点未更新',MINE_GAP:'矿井未更新'}
+const labels={STABLE:'读数恒定',BREAKS:'频繁断线',OVERS:'反复超限',POINT_GAP:'测点未更新',MINE_GAP:'矿井未更新'}
 const rows=shallowRef([]),failure=ref(''),loaded=ref(false)
 let task, last=0
 async function refresh() {

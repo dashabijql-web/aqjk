@@ -78,3 +78,11 @@ test('复核结果混入其他矿拒绝显示',async()=>{
   vi.stubGlobal('fetch',async()=>({status:200,ok:true,json:async()=>[{mineCode:'B'}]}))
   await expect(fetchReviews(false,mine,{})).rejects.toThrow('复核矿井不一致')
 })
+test('演示恒值复核对应曲线从同一组读数生成', async () => {
+  const { mockHistory } = await import('../src/mock/history')
+  const r = {rule:'STABLE', start, observed:end, sensorCode:point.code, stableValue:.13}
+  const view = mockHistory(mine, {...point, analog:true}, ...reviewPeriod(r), null, r)
+  expect(view.events).toHaveLength(0)
+  expect(view.series.rows.filter(p=>p.time<=end).every(p=>p.value===.13 && !p.calibration)).toBe(true)
+  expect(view.series.rows.at(-1).value).not.toBe(.13)
+})
