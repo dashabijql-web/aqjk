@@ -251,15 +251,19 @@ final class DbCollector {
         if (detector == null || !alarms.loaded() || sensors == null) return;
         try {
             if (!restored && store != null) {
-                List<Derived> back = store.loadOpen(db, rules);
-                detector.restore(back);
-                if (!back.isEmpty()) log.info("{} 接回本机库里没结束的平台判出报警 {} 条", name, back.size());
-                loadDerived(now);
-                covered = store.watermark(db);
-                if (covered == null) {
-                    covered = now.truncatedTo(ChronoUnit.DAYS);
+                LocalDateTime mark = store.watermark(db);
+                if (mark == null) {
+                    mark = now.truncatedTo(ChronoUnit.DAYS);
                     log.info("{} 本机库里没记过平台判定做到了哪（第一次上线）：从今天 0 点补", name);
                 }
+                // 没结束的、还在等矿上记录的，和停之前刚结束的（3 分钟内又越限接着它；矿上的钟可能慢几分钟，多接回来的马上就清掉）
+                List<Derived> back = store.loadOpen(db, mark.minus(detectProps.mergeGap()).minusMinutes(5), rules);
+                detector.restore(back);
+                if (!back.isEmpty()) log.info("{} 接回本机库里平台判出的报警 {} 条，其中没结束的 {} 条", name, back.size(),
+                        back.stream().filter(d -> d.active).count());
+                loadDerived(now);
+                statDetector.restore(recentDerived.values(), now);
+                covered = mark;
             }
             restored = true;
             if (gap != null) return; // 正在补停机那段：实时判定停着
@@ -273,6 +277,7 @@ final class DbCollector {
             for (Sensor s : sensors) byCode.put(s.code(), s);
             List<AlarmEvent> events = forDetectors(alarms.events(byCode::get, rules), now);
             List<Derived> dirty = detector.cycle(now, sensors, offlineMines(now), events, this::calibrationSince);
+            covered = now; // 判过了；写不写得成另说（没写成的下一轮接着写），别因为本机库写不进去就当判定停了、去补算（3.12a）
             calSince.keySet().removeIf(this::calibrationOff);
             calMiss.keySet().removeIf(this::calibrationOff);
             if (!dirty.isEmpty()) {
@@ -282,8 +287,7 @@ final class DbCollector {
                 remember(dirty);
                 for (Derived d : fresh) log.info("{} 平台判出：{}", name, d);
             }
-            covered = now;
-            watermark(null, false);
+            watermark(null, false); // 上面没写成就走不到这：记的"判到哪了"不能跑到没写成的前面
         } catch (RuntimeException e) {
             log.warn("{} 实时值判报警出错（采集照常，下一轮再写）：{}", name, e.toString());
         }
@@ -344,7 +348,8 @@ final class DbCollector {
             return;
         }
         // 日表补完：再把这段的 5 分钟统计判一遍（两次读数之间的尖峰；统计判定自己按极值时刻去重，本机库里有了的不另算）
-        gapStatsAt = g.from.minusMinutes(10);
+        // 从缺口前一个回看（60 分钟）开始：停机前那会儿的统计可能停机以后才到（郭家河晚 10～18 分钟），停得久了平时的回看够不着（3.12a）
+        gapStatsAt = g.from.minus(p.statsLookback());
         gapStats();
     }
 
@@ -447,7 +452,12 @@ final class DbCollector {
                     Set<String> uids = new HashSet<>();
                     for (Derived d : detector.current())
                         if (d.sensor.equals(sensor) && d.overlaps(from, to, now) && uids.add(d.uid)) out.add(d);
-                    if (store != null) for (Derived d : store.overlapping(sensor, from, to, rules)) if (uids.add(d.uid)) out.add(d);
+                    try {
+                        if (store != null) for (Derived d : store.overlapping(sensor, from, to, rules)) if (uids.add(d.uid)) out.add(d);
+                    } catch (RuntimeException e) {
+                        log.warn("{} 统计判报警查本机库出错（{} 下一轮再判）：{}", name, sensor, e.toString());
+                        throw e;
+                    }
                     return out;
                 }
             });

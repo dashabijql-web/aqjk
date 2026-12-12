@@ -157,7 +157,7 @@ class DerivedAlarmStoreTest {
         List<Derived> back = store.loadSince("sg", t("2026-12-11 00:00:00"), Fx.rules());
         assertThat(back).hasSize(1);
         assertThat(back.get(0)).usingRecursiveComparison()
-                .ignoringFields("detectedAt", "matchedAt", "writtenAt", "dirty", "knownEnded", "missing")
+                .ignoringFields("detectedAt", "writtenAt", "dirty", "knownEnded", "missing")
                 .isEqualTo(d);
     }
 }

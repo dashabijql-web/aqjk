@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -11,7 +12,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import com.xkjt.aqjk.oracle.DbException;
 import com.xkjt.aqjk.oracle.DbTime;
 import com.xkjt.aqjk.screen.Codes.Level;
 import com.xkjt.aqjk.screen.RealtimeDetector.Derived;
@@ -65,6 +65,8 @@ final class StatDetector {
     private final Map<String, LocalDateTime> decided = new HashMap<>();
     /** 自己判出来的（近 3 小时）：同一测点 3 分钟内的统计点算同一次 */
     private final List<Derived> recent = new ArrayList<>();
+    /** 变了、交出去了还没写成的（写成了 dirty 就没了）：下一轮接着交出去。极值时刻判过一次就不重判，不留着就再也写不进去了（3.12a） */
+    private final List<Derived> unsaved = new ArrayList<>();
     /** 这一轮矿上的标校记录（007），测点 → 记录 */
     private Map<String, List<AlarmEvent>> calOf = Map.of();
 
@@ -72,6 +74,17 @@ final class StatDetector {
         this.db = db;
         this.rules = rules;
         this.p = p;
+    }
+
+    /** 后端重启：把本机库里近 3 小时统计判出的接回来（接着等矿上记录、3 分钟内又来一个接在后面）；别的来源、更早的不要。 */
+    void restore(Collection<Derived> rows, LocalDateTime now) {
+        recent.clear();
+        for (Derived d : rows) {
+            if (!"STAT_EXTREME".equals(d.source) || d.end == null || d.end.isBefore(now.minus(REMEMBER))) continue;
+            d.dirty = false;
+            recent.add(d);
+        }
+        recent.sort(Comparator.comparing(d -> d.start));
     }
 
     /** 近 3 小时自己判出来的（测试看）。 */
@@ -82,8 +95,8 @@ final class StatDetector {
     /**
      * 跑一轮（每次取到统计以后）。
      *
-     * @return 要写本机库的：新判出的、自己判的又并进新点的（结束、次数、峰值变了），和被补了峰值的本机库里的老记录
-     *         （内存里实时那条被补的，等实时那边下一轮写）
+     * @return 要写本机库的：新判出的、自己判的又并进新点的（结束、次数、峰值变了），被补了峰值的本机库里的老记录
+     *         （内存里实时那条被补的，等实时那边下一轮写），和上一轮没写成的
      */
     List<Derived> cycle(LocalDateTime now, List<Stat> rows, Map<String, Sensor> sensors, List<AlarmEvent> ycbj, Lookup lookup) {
         Map<String, List<AlarmEvent>> alarmsOf = new HashMap<>(), faultsOf = new HashMap<>(), calOf = new HashMap<>();
@@ -93,7 +106,8 @@ final class StatDetector {
             else if (Codes.T_CALIBRATE.equals(e.type())) calOf.computeIfAbsent(e.sensor(), k -> new ArrayList<>(2)).add(e);
         }
         this.calOf = calOf;
-        List<Derived> out = new ArrayList<>();
+        unsaved.removeIf(d -> !d.dirty);
+        List<Derived> out = new ArrayList<>(unsaved);
         List<Stat> sorted = new ArrayList<>(rows);
         sorted.sort(Comparator.comparing(Stat::start));
         for (Stat r : sorted) {
@@ -105,15 +119,23 @@ final class StatDetector {
             if (RealtimeDetector.lowEnabled(rules, s) && r.min() != null && r.min() <= s.alarmMin())
                 judge(now, r, s, Dir.LOW, r.min(), r.minTime(), alarmsOf, faultsOf, lookup, out);
         }
-        for (Derived d : recent) // 判的时候还在等矿上记录的（极少：统计晚到的少于 90 秒）
-            if (d.ycbj == Ycbj.PENDING && !now.isBefore(d.start.plus(p.ycbjGrace()))) {
-                if (!matched(d, alarmsOf.getOrDefault(d.sensor, List.of()), now)) d.ycbj = Ycbj.UNREPORTED;
-                d.dirty = true;
-                if (!out.contains(d)) out.add(d);
+        // 还没对上矿上记录的：每轮再对一次（判出来以后矿上才报、或才补了结束时间的，3.12a；不然要等 3 小时后出了内存、对账时才改）；
+        // 还在等的（极少：统计晚到的少于 90 秒）等够了记"矿上没传"
+        for (Derived d : recent) {
+            if (d.ycbj.matched()) continue;
+            boolean waiting = d.ycbj == Ycbj.PENDING;
+            if (!matched(d, alarmsOf.getOrDefault(d.sensor, List.of()), now)) {
+                if (!waiting || now.isBefore(d.start.plus(p.ycbjGrace()))) continue;
+                d.ycbj = Ycbj.UNREPORTED;
             }
+            d.dirty = true;
+            if (!out.contains(d)) out.add(d);
+        }
         LocalDateTime cut = now.minus(REMEMBER);
         decided.values().removeIf(t -> t.isBefore(cut));
         for (Iterator<Derived> it = recent.iterator(); it.hasNext();) if (it.next().end.isBefore(cut)) it.remove();
+        unsaved.clear();
+        unsaved.addAll(out);
         return out;
     }
 
@@ -158,19 +180,18 @@ final class StatDetector {
         // 极值时刻落在矿上的标校记录（007）开始～结束之间：算标校（用户 12-11 22:1x 定，只对统计；不留余量）。
         // 哈密能源的实时比它的统计、标校记录晚 2～3 分钟，标校刚开始那几分钟实时读数上还没有标校位（12-09、12-10 回放 14 条全是这种）
         if (ycbjAround(calOf.get(s.code()), ext, ext, now)) return;
-        // 那 5 分钟里标校、故障：查日表（候选很少；查不了下一轮再判）
-        List<Reading> rd;
+        // 那 5 分钟里标校、故障：查日表；平台已经判出的：内存里没有就查本机库（候选很少）。哪个查不了都下一轮再判
+        List<Derived> near = new ArrayList<>();
         try {
-            rd = lookup.readings(s.code(), slotStart.minus(p.calibrateStuck()).minusMinutes(5), slotEnd);
-        } catch (DbException e) {
+            List<Reading> rd = lookup.readings(s.code(), slotStart.minus(p.calibrateStuck()).minusMinutes(5), slotEnd);
+            if (excluded(rd, slotStart, slotEnd, p.calibrateStuck())) return;
+            for (Derived d : recent) if (d.sensor.equals(s.code()) && d.overlaps(ext.minus(p.mergeGap()), ext.plus(p.mergeGap()), now)) near.add(d);
+            if (near.isEmpty()) near.addAll(lookup.nearby(s.code(), ext.minus(p.mergeGap()), ext.plus(p.mergeGap())));
+        } catch (RuntimeException e) { // 取数、查库的那边自己记日志
             decided.remove(key);
             return;
         }
-        if (excluded(rd, slotStart, slotEnd, p.calibrateStuck())) return;
         // 平台已经判出的（实时的、统计的）前后 3 分钟有：不另算，峰值更极端就补上
-        List<Derived> near = new ArrayList<>();
-        for (Derived d : recent) if (d.sensor.equals(s.code()) && d.overlaps(ext.minus(p.mergeGap()), ext.plus(p.mergeGap()), now)) near.add(d);
-        if (near.isEmpty()) near.addAll(lookup.nearby(s.code(), ext.minus(p.mergeGap()), ext.plus(p.mergeGap())));
         if (!near.isEmpty()) {
             for (Derived d : near) {
                 if (d.dir != dir) continue;
@@ -225,7 +246,7 @@ final class StatDetector {
     private boolean matched(Derived d, List<AlarmEvent> es, LocalDateTime now) {
         for (AlarmEvent e : es) {
             if (e.start().isAfter(d.end.plus(p.matchSlack())) || e.until(now).isBefore(d.start.minus(p.matchSlack()))) continue;
-            d.ycbj = Ycbj.MERGED;
+            d.ycbj = d.ycbj == Ycbj.UNREPORTED ? Ycbj.LATE_MERGED : Ycbj.MERGED;
             d.matchedKey = e.key();
             d.matchedAt = now;
             return true;

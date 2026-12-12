@@ -2,6 +2,7 @@ package com.xkjt.aqjk.screen;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZonedDateTime;
 import java.util.List;
@@ -71,10 +72,10 @@ final class DerivedAlarmStore {
                 (rs, i) -> row(rs, rules), sensor, ms(to), ms(from));
     }
 
-    /** 重启时接回来：这个库的实时判出的、还没结束的，和结束了但还在等矿上报警记录的。 */
-    List<Derived> loadOpen(String dbKey, SensorRules rules) {
+    /** 重启时接回来：这个库的实时判出的、还没结束的，结束了但还在等矿上报警记录的，和 endedSince 以后才结束的。 */
+    List<Derived> loadOpen(String dbKey, LocalDateTime endedSince, SensorRules rules) {
         return jdbc.query("SELECT * FROM derived_alarm WHERE db_key = ? AND source_kind IN ('REALTIME_VALUE', 'REALTIME_STATUS')"
-                + " AND (state = 'ACTIVE' OR ycbj_match_state = 'PENDING')", (rs, i) -> row(rs, rules), dbKey);
+                + " AND (state = 'ACTIVE' OR ycbj_match_state = 'PENDING' OR end_ms >= ?)", (rs, i) -> row(rs, rules), dbKey, ms(endedSince));
     }
 
     private static Derived row(ResultSet rs, SensorRules rules) throws SQLException {
@@ -98,6 +99,8 @@ final class DerivedAlarmStore {
         d.closeReason = rs.getString("close_reason");
         d.ycbj = Ycbj.valueOf(rs.getString("ycbj_match_state"));
         d.matchedKey = rs.getString("matched_ycbj_key");
+        long at = rs.getLong("matched_at");
+        if (!rs.wasNull()) d.matchedAt = LocalDateTime.ofInstant(Instant.ofEpochMilli(at), DbTime.ZONE); // 不读回来的话，重启后再写一次就把它清空了
         d.backfilled = rs.getInt("backfilled") == 1;
         String src = rs.getString("source_kind");
         if ("STAT_EXTREME".equals(src)) d.source = src;

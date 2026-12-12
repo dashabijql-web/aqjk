@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -94,6 +95,8 @@ final class RealtimeDetector {
         String meta;
         /** 开的时候矿上这个测点已经结束了的报警（矿上结束后读数还超才另开的这条，不能再拿它们来"对上"） */
         Set<String> knownEnded = Set.of();
+        /** 重启后从本机库接回来的：knownEnded 没存，对矿上记录时按时间看（见 match） */
+        boolean restored;
         /** 上次写本地库时库的时钟；null = 还没写过 */
         LocalDateTime writtenAt;
         boolean dirty = true;
@@ -172,13 +175,21 @@ final class RealtimeDetector {
         this.p = p;
     }
 
-    /** 后端重启：把本地库里还没结束的接回来。 */
+    /**
+     * 后端重启：把本机库里没结束的、还在等矿上记录的、和刚结束的接回来。刚结束的也要（3.12a）：3 分钟内又越限要接着它，
+     * 补算重新喂到停机前已经判过的读数时也靠它认出来。一个测点有几条时最新的放 open，别的放 settling（只等着对矿上的记录）。
+     */
     void restore(Collection<Derived> rows) {
-        for (Derived d : rows) {
+        open.clear();
+        settling.clear();
+        List<Derived> sorted = new ArrayList<>(rows);
+        sorted.sort(Comparator.comparing((Derived d) -> d.active).thenComparing(d -> d.start));
+        for (Derived d : sorted) {
             d.dirty = false;
             d.writtenAt = null;
-            if (d.active) open.put(d.sensor, d);
-            else settling.add(d);
+            d.restored = true;
+            Derived older = open.put(d.sensor, d);
+            if (older != null) settling.add(older);
         }
     }
 
@@ -304,6 +315,10 @@ final class RealtimeDetector {
         if (Codes.FAULT_SENSOR_TYPES.contains(s.type())) return;
         boolean analog = "MN".equals(s.valueType());
         if (!analog && !switchJudged(s)) return;
+        Derived d = open.get(s.code());
+        // 停机补算从"判到哪了"往后喂，最多有一分钟是停机前已经判过的（上一段没写成、从断点重新喂也一样）：跳过，
+        // 不然开始前的正常读数会把它结束掉、再续上多算一次，刚结束的会又开一条（3.12a）
+        if (replaying && d != null && now.isBefore(d.active ? d.lastSeen : d.end)) return;
         int st = s.status();
         LocalDateTime t = s.valueTime();
         boolean stale = t.isBefore(now.minusMinutes(rules.onlineWindowMinutes()));
@@ -316,7 +331,6 @@ final class RealtimeDetector {
         if (bits == 0 || calibrating || notReal) statusRun.remove(s.code());
         else statusRun.putIfAbsent(s.code(), t);
 
-        Derived d = open.get(s.code());
         boolean live = d != null && d.active;
         if (mineOffline) {
             if (live) close(d, d.lastSeen, "MINE_OFFLINE");
@@ -486,6 +500,8 @@ final class RealtimeDetector {
         LocalDateTime from = d.start.minus(p.matchSlack()), to = d.until(now).plus(p.matchSlack());
         for (AlarmEvent e : ycbj) {
             if (e.start().isAfter(to) || e.until(now).isBefore(from) || d.knownEnded.contains(e.key())) continue;
+            // 重启接回来的不知道开的时候矿上哪几条已经结束了：开始早于它 2 分钟以前、又在它开始前就结束了的，就是"矿上结束后读数还超才另开"的那种
+            if (d.restored && e.ended() && e.start().isBefore(from) && e.until(now).isBefore(d.start)) continue;
             d.ycbj = d.ycbj == Ycbj.UNREPORTED && !d.active ? Ycbj.LATE_MERGED : Ycbj.MERGED;
             d.matchedKey = e.key();
             d.matchedAt = now;
