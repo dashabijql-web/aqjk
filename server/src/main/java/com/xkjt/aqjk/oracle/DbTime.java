@@ -3,6 +3,7 @@ package com.xkjt.aqjk.oracle;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.time.format.ResolverStyle;
 
 /**
  * 库里的时间列全是 CHAR(19) 字符串（{@code 2026-12-08 00:00:00}），不是 DATE。
@@ -11,7 +12,8 @@ import java.time.format.DateTimeFormatter;
 public final class DbTime {
 
     public static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
-    public static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    public static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss")
+            .withResolverStyle(ResolverStyle.STRICT);
 
     private DbTime() {}
 
@@ -25,7 +27,8 @@ public final class DbTime {
         String t = s.trim();
         if (t.length() != 19) return null;
         try {
-            return LocalDateTime.parse(t, FMT);
+            LocalDateTime value = LocalDateTime.parse(t, FMT);
+            return value.getYear() > 0 ? value : null;
         } catch (RuntimeException e) {
             return null;
         }
