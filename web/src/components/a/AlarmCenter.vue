@@ -53,7 +53,7 @@
     </div>
     <footer>
       <span class="attention" v-if="view && (failure || busy || link || stale)">{{ failure || (busy ? '正在更新…' : link ? '平台连接中断，当前为上次查询结果' : '部分数据滞后，请核对状态') }}</span>
-      <span v-else-if="view">{{ mock ? '演示仅含近 48 小时 · ' : '' }}{{ filter.state === 'live' ? '含时段前开始且仍在报的记录' : '按开始时间归属' }} · {{ analysis ? '趋势与构成含报警和故障，排名按所选级别' : '报警数和故障数跨级别汇总，进行中和平均时长按所选级别' }}</span>
+      <span v-else-if="view">{{ mock ? '演示仅含近 48 小时 · ' : '' }}{{ filter.state === 'live' ? '跨期记录计入进行中和明细，不计本期次数及排名' : '按开始时间归属' }} · {{ analysis ? '趋势和构成含报警及故障，排名按所选级别' : '报警数和故障数跨级别汇总，进行中和平均时长按所选级别' }}</span>
       <span class="spacer"/><span>共 {{ detail.length }} 条</span>
       <template v-if="!analysis"><button :disabled="page===1" @click="page--">‹ 上一页</button>{{ page }} / {{ pages }}<button :disabled="page===pages" @click="page++">下一页 ›</button></template>
     </footer>

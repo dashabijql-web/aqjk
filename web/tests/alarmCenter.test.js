@@ -59,3 +59,26 @@ describe('报警中心',()=>{
     expect(xml).not.toContain('<f>')
   })
 })
+
+it('跨期进行中保留在明细和导出，汇总、趋势、构成和排名按开始时间计次',()=>{
+  const live=selectRows(rows,{q:'',state:'live'})
+  expect(live.length).toBe(3)
+  expect(summary(live,live)).toEqual({alarm:1,fault:1,live:3,average:null})
+  const stats=analyze(live,live,data.mines,from,to)
+  expect(stats.carried).toBe(1)
+  expect(stats.mix[0]).toMatchObject({gas:1,other:0})
+  expect(stats.points.map(p=>p.count)).toEqual([1,1])
+  expect(stats.pairs.map(p=>p.count)).toEqual([2])
+  const xml=strFromU8(unzipSync(workbook(live,'进行中'))['xl/worksheets/sheet1.xml'])
+  expect(xml).toContain('跨期进行中').toContain('导出 3 / 3 条')
+})
+
+it('非整点起始时刻之前的报警不混入第一小时，排名跳到时间最新的记录',()=>{
+  const active={...base,ongoing:true,end:null,start:'2026-12-10 00:21:00'}
+  const recent={...base,start:'2026-12-10 00:32:00',end:'2026-12-10 00:35:00'}
+  const records=prepare(data,{rows:[active,recent,{...base,ongoing:true,end:null,carried:true}]})
+  const stats=analyze(records,records,data.mines,'2026-12-10 00:20:00',to)
+  expect(stats.trend[0].alarm).toBe(2)
+  expect(stats.points[0].count).toBe(2)
+  expect(stats.points[0].row.start).toBe(recent.start)
+})

@@ -37,7 +37,7 @@ export function selectRows(rows, f) {
 }
 export function summary(rows, detail) {
   const lengths = detail.map(seconds).filter(s => s != null && s >= 0)
-  return { alarm: rows.filter(r => r.level === 'ALARM').length, fault: rows.filter(r => r.level === 'FAULT').length,
+  return { alarm: rows.filter(r => !r.carried && r.level === 'ALARM').length, fault: rows.filter(r => !r.carried && r.level === 'FAULT').length,
     live: detail.filter(r => r.ongoing).length,
     average: lengths.length ? Math.round(lengths.reduce((a,b) => a+b,0) / lengths.length) : null }
 }
@@ -50,15 +50,18 @@ export function analyze(rows, detail, mines, from, to) {
   const points = new Map(), pairs = new Map()
   for (const r of rows) {
     const m = mix.get(r.mineCode)
-    if (!m || !['ALARM','FAULT'].includes(r.level)) continue
+    if (r.carried || !m || !['ALARM','FAULT'].includes(r.level)) continue
     const bin = trend[Math.floor((tick(r.start) - base) / step)]
     if (bin) bin[r.level === 'FAULT' ? 'fault' : 'alarm']++
     m[r.level === 'FAULT' ? 'fault' : r.gasOver ? 'gas' : r.switchPoint ? 'sw' : 'other']++
   }
   for (const r of detail) {
+    if (r.carried) continue
     const key = `${r.mineCode}:${r.sensorCode}`
     if (!points.has(key)) points.set(key,{ row:r, count:0 })
-    points.get(key).count++
+    const entry = points.get(key)
+    if (r.start > entry.row.start) entry.row = r
+    entry.count++
     for (const type of r.types) {
       const name = `${type} × ${r.sensorName}`
       if (!pairs.has(name)) pairs.set(name,{ name, count:0 })
@@ -67,5 +70,5 @@ export function analyze(rows, detail, mines, from, to) {
   }
   const rank = map => [...map.values()].sort((a,b) => b.count - a.count).slice(0,10)
   return { trend, hourly: step === HOUR, mix:[...mix.values()], points:rank(points), pairs:rank(pairs),
-    carried: rows.filter(r => r.carried).length }
+    carried: detail.filter(r => r.carried).length }
 }
