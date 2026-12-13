@@ -39,8 +39,8 @@
     </div>
     <template v-else>
       <div class="plot">
-        <HistoryChart v-if="hasData" :views="views" :colors="colors" :hide-cal="hideCal" :recover="recover" :zoomed="zoomed" :full="full" :trial="marker" />
-        <p v-else class="empty">此时段没有可用读数</p>
+        <HistoryChart v-if="hasData" :views="plotted" :colors="colors" :recover="recover" :zoomed="zoomed" :full="full" :trial="marker" />
+        <p v-else class="empty">{{ hideCal ? '隐藏标校后没有可用读数' : '此时段没有可用读数' }}</p>
         <div class="foot"><span>{{ from }} 至 {{ to }} · {{ mode }}</span>
           <span v-if="marker?.kind==='STAT'">统计极值 {{ marker.value ?? '—' }} {{ unitText(primary.unit) }}，原始采样可能未记录该时刻的读数</span>
           <span v-if="marker?.kind==='FAN_GAS'">虚线为局扇矿报时刻，前后各 5 分钟用于比较</span>
@@ -77,7 +77,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { AuthLost, fetchHistory, fetchPoints } from '../../api'
 import { unitText } from '../../utils/alarmText'
-import { canAdd, downloadCsv, period, reviewPeriod, rangeError, ranges, statusText, tick, HOUR, appendLive, updateEvents } from '../../utils/history'
+import { canAdd, canZoomHistory, historyPlot, downloadCsv, period, reviewPeriod, rangeError, ranges, statusText, tick, HOUR, appendLive, updateEvents } from '../../utils/history'
 import HistoryChart from './HistoryChart.vue'
 const props = defineProps({ target: Object, data: Object, mine: Object, mock: Boolean, link: Object })
 const emit = defineEmits(['lost'])
@@ -118,12 +118,12 @@ const pages = computed(() => Math.max(1,Math.ceil((table.value?.series.rows.leng
 const visible = computed(() => table.value.series.rows.slice().reverse().slice((page.value-1)*6,page.value*6))
 watch(tab, () => { page.value = 1 })
 watch(pages, n => { if (page.value > n) page.value = n })
-const hasData = computed(() => views.value.some(v => v.series.rows.some(r => !r.missing && r.value != null)))
-const zoomed = computed(() => {
-  if (!(primary.value?.alarmMax > 0) || !main.value) return false
-  const rows = main.value.series.rows.filter(r => !r.missing && r.value != null && (!hideCal.value || !r.calibration))
-  return rows.length > 0 && rows.every(r => r.value < primary.value.alarmMax / 2)
-})
+const plotted = computed(() => views.value.map(v => {
+  const spans = v.events.map(e => ({ ...e, a:tick(e.start), b:tick(e.end || (e.ongoing ? v.to : e.start)) }))
+  return { ...v, spans, data:historyPlot(v.series, spans, hideCal.value, v.from, v.to) }
+}))
+const hasData = computed(() => plotted.value.some(v => v.data.some(p => p.value[1] != null)))
+const zoomed = computed(() => canZoomHistory(main.value))
 const candidates = computed(() => options.value.filter(p => `${p.address} ${p.name} ${p.code}`.toLowerCase().includes(query.value.trim().toLowerCase())))
 let current, refresh
 function lost(e) { if (e instanceof AuthLost) emit('lost', e.code) }

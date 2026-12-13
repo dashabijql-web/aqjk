@@ -23,13 +23,27 @@ export function canAdd(points, point) {
   const units = new Set([...points, point].filter(p => p.analog).map(unitKey))
   return units.size > 2 ? '最多两种单位' : ''
 }
-export function downsample(rows, from, to) {
+// 整段有报警或触及任一阈值时保留全景。隐藏标校只影响绘图，不改变报警结论。
+export function canZoomHistory(view) {
+  if (!view?.point.analog || !(view.point.alarmMax > 0) || view.events.some(e => e.level === 'ALARM')) return false
+  const { alarmMax, alarmMin, cutoffMax } = view.point
+  let hasReading = false
+  for (const r of view.series.rows) {
+    if (r.missing || r.value == null) continue
+    if (r.value >= alarmMax / 2 || (alarmMin > 0 && (r.min ?? r.value) <= alarmMin) || (cutoffMax > 0 && r.value >= cutoffMax)) return false
+    hasReading = true
+  }
+  return hasReading
+}
+export function downsample(rows, from, to, masked) {
   if (rows.length <= 2000) return null
   const start = tick(from), span = tick(to) - start
   const buckets = new Map()
   rows.forEach((r, i) => {
     if (r.missing || r.value == null) return
-    const key = Math.min(799, Math.floor((tick(r.time) - start) * 800 / span))
+    const t = tick(r.time)
+    if (masked?.(t)) return
+    const key = Math.min(799, Math.floor((t - start) * 800 / span))
     const pair = buckets.get(key) || [i, i]
     if ((r.min ?? r.value) < (rows[pair[0]].min ?? rows[pair[0]].value)) pair[0] = i
     if (r.value >= rows[pair[1]].value) pair[1] = i
@@ -38,15 +52,28 @@ export function downsample(rows, from, to) {
   return [...buckets.values()].flatMap(([a, b]) => a === b ? [a] : [Math.min(a, b), Math.max(a, b)])
 }
 // 开关跳变压缩后，一条记录本身可能横跨多次故障。只切绘图线段，不改原始读数和导出。
-export function historyPlot(src, spans, hideCal) {
-  const blocks = spans.filter(e => e.level === 'FAULT' || (hideCal && e.type === '007')).sort((a,b) => a.a - b.a)
+export function historyPlot(src, spans, hideCal, from, to) {
+  const blocks = spans.filter(e => e.level === 'FAULT' || (hideCal && e.type === '007'))
+  // 没有 007 矿报也可能只有标校状态位。先记下断口，再选每个时间段的可见极值。
+  if (hideCal && src.plot) for (const r of src.rows) {
+    if (r.calibration) blocks.push({ a:tick(r.time), b:tick(r.until || r.time) })
+  }
+  blocks.sort((a,b) => a.a - b.a)
   const masks = []
   for (const e of blocks) {
     const last = masks.at(-1)
     if (last && e.a <= last.b) last.b = Math.max(last.b, e.b)
     else masks.push({ a:e.a, b:e.b })
   }
-  const rows = src.plot ? src.plot.map(i => src.rows[i]) : src.rows
+  let plot = src.plot
+  if (plot && masks.length && from && to) {
+    let i = 0
+    plot = downsample(src.rows, from, to, t => {
+      while (i < masks.length && masks[i].b < t) i++
+      return masks[i]?.a <= t
+    })
+  }
+  const rows = plot ? plot.map(i => src.rows[i]) : src.rows
   const data = []
   const push = (t, row) => data.push({ value: [t, row?.value ?? null], row })
   let prior, maskIndex = 0

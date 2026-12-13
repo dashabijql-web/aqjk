@@ -2,11 +2,11 @@
 <script setup>
 import { ref, watch } from 'vue'
 import { useChart, tooltipStyle } from '../../utils/echarts'
-import { tick, stamp, unitKey, historyPlot } from '../../utils/history'
+import { tick, stamp, unitKey } from '../../utils/history'
 import { unitText } from '../../utils/alarmText'
 import { duration } from '../../utils/format'
 
-const props = defineProps({ views: Array, colors: Array, hideCal: Boolean, full: Boolean, recover: Boolean, zoomed: Boolean, trial: Object })
+const props = defineProps({ views: Array, colors: Array, full: Boolean, recover: Boolean, zoomed: Boolean, trial: Object })
 const el = ref(null)
 const eventColor = { ALARM: '#ff455e26', FAULT: '#ffad4626', INFO: '#95b5db26', WARN: '#ffdc7121' }
 function option() {
@@ -47,13 +47,11 @@ function option() {
     yAxis[0].min = v => Math.min(v.min, ...guides.map(g => g[0]), 0)
   }
   props.views.forEach((view, index) => {
-    const { point, series: src, events } = view
+    const { point, series: src, spans, data } = view
     const color = props.colors[index]
     const sw = !point.analog
     const xAxisIndex = sw ? (analog.length ? 1 : 0) + switches.indexOf(view) : 0
     const yAxisIndex = sw ? units.length + switches.indexOf(view) : units.indexOf(unitKey(point))
-    const spans = events.map(e => ({ ...e, a: tick(e.start), b: e.end ? tick(e.end) : e.ongoing ? hi : tick(e.start) }))
-    const data = historyPlot(src, spans, props.hideCal)
     const line = { type: 'line', name: `${index + 1} · ${point.address || point.name}`, xAxisIndex, yAxisIndex, color, data,
       showSymbol: data.length < 75, symbol: 'circle', symbolSize: 5, connectNulls: false, step: sw ? 'end' : false,
       lineStyle: { width: index ? 2 : 2.6, shadowColor: `${color}44`, shadowBlur: 7 }, z: 5 }
@@ -102,5 +100,5 @@ function option() {
       } } }
 }
 const { replay } = useChart(el, option)
-watch(() => [props.views, props.hideCal, props.full, props.recover, props.zoomed, props.trial], replay)
+watch(() => [props.views, props.full, props.recover, props.zoomed, props.trial], replay)
 </script>

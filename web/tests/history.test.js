@@ -153,3 +153,33 @@ test('实时右端恰好有新极值仍只用 800 段，故障空隙与无效值
   const data = historyPlot({rows, plot:[0,10,20,30]},[{level:'FAULT',a:tick(start)+1000,b:tick(start)+2000}],false)
   expect(data.map(p=>p.value[1])).toEqual([0,null,10,20,30])
 })
+
+test('标校位在两个极值中间时仍留断口，标校和故障占据极值时恢复同段可见峰谷', async()=>{
+  const { historyPlot } = await import('../src/utils/history')
+  const time = i => tick(start) + i * 1000
+  const rows = Array.from({length:8001},(_,i)=>({time:stamp(time(i)), value:3, segment:0}))
+  const to = rows.at(-1).time
+  Object.assign(rows[1], {value:2})
+  Object.assign(rows[2], {calibration:true})
+  Object.assign(rows[3], {value:8})
+  Object.assign(rows[4], {value:90,calibration:true})
+  Object.assign(rows[5], {value:0})
+  const plot = downsample(rows,start,to)
+  const shown = historyPlot({rows,plot},[{a:time(5),b:time(5),level:'FAULT'}],true,start,to)
+  expect(shown.slice(0,3).map(p=>p.value[1])).toEqual([2,null,8])
+  expect(shown.filter(p=>p.row).length).toBeLessThanOrEqual(1600)
+  expect(plot.slice(0,2)).toEqual([4,5])
+  expect(historyPlot({rows,plot},[],false,start,to)[0].value[1]).toBe(90)
+})
+
+test('自动放大不掩盖低限、断电或已有报警，标校隐藏不改变真实超限判断', async()=>{
+  const { canZoomHistory } = await import('../src/utils/history')
+  const view = {point:{...point,alarmMax:10},series:{rows:[{value:3,min:1}]},events:[]}
+  expect(canZoomHistory(view)).toBe(true)
+  expect(canZoomHistory({...view,point:{...view.point,alarmMin:1}})).toBe(false)
+  expect(canZoomHistory({...view,point:{...view.point,cutoffMax:3}})).toBe(false)
+  expect(canZoomHistory({...view,events:[{level:'ALARM'}]})).toBe(false)
+  view.series.rows.push({value:10,calibration:true})
+  expect(canZoomHistory(view)).toBe(false)
+  expect(canZoomHistory({...view,series:{rows:[]}})).toBe(false)
+})
