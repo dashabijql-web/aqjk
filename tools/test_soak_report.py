@@ -23,6 +23,19 @@ class ReportTest(unittest.TestCase):
         self.assertTrue(full['covered24h'])
         self.assertEqual(full['screens']['首页']['nodes']['hourlyLow']['1'], 60)
 
+    def test_capacity_and_external_storage_are_independent_and_optional(self):
+        rows = list(map(json.loads, self.trace([0, 1, 60, 61])))
+        for i, row in enumerate(rows[1:-1]):
+            row.update(totalSize=32*2**20, embedderHeapUsedSize=5*2**20,
+                       backingStorageSize=[16, 14, 17, 15][i]*2**20)
+        screen = browser(map(json.dumps, rows))['screens']['首页']
+        self.assertEqual(screen['heapCapacityMiB']['low'], 32)
+        self.assertEqual(screen['embedderHeapMiB']['high'], 5)
+        self.assertEqual(screen['backingStorageMiB']['hourlyLow'], {'0':14, '1':15})
+        del rows[2]['backingStorageSize']
+        self.assertIsNone(browser(map(json.dumps, rows))['screens']['首页']['backingStorageMiB'])
+        self.assertEqual(browser(map(json.dumps, rows))['screens']['首页']['heapMiB']['last'], 1.91)
+
     def test_full_tour_rejects_skipped_steps(self):
         rows = list(map(json.loads, self.trace(range(len(FULL) * 2))))
         rows[0]['mode'] = 'dev-mock-full'

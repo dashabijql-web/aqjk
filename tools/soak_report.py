@@ -25,6 +25,18 @@ def profile(samples, metric, scale=1):
                 hourlyLow={str(h): round(min(v) / scale, 2) for h, v in buckets.items()})
 
 
+def screen_profile(samples):
+    result = dict(n=len(samples), heapMiB=profile(samples, 'usedSize', 2**20),
+                  nodes=profile(samples, 'nodes'), listeners=profile(samples, 'jsEventListeners'),
+                  documents=profile(samples, 'documents'))
+    for metric, name in [('totalSize', 'heapCapacityMiB'), ('embedderHeapUsedSize', 'embedderHeapMiB'),
+                         ('backingStorageSize', 'backingStorageMiB')]:
+        # 不用零补不存在的观测值，部分采样缺字段时整项留空。
+        result[name] = (profile(samples, metric, 2**20)
+                        if all(row.get(metric) is not None for row in samples) else None)
+    return result
+
+
 def span(times):
     gaps = [b - a for a, b in zip([0] + times, times)]
     if not times or min(gaps) < 0 or 0 in gaps[1:]:
@@ -61,9 +73,7 @@ def browser(lines):
                and max_gap <= 90000 and abs(stats['elapsedMs'] - wall[-1]) < 5000)
     return dict(**stats, mode=info['mode'], revision=info['revision'], channel=info['channel'], version=info['version'],
                 ended=ended, covered24h=covered, maxObservedGapMs=max_gap, errors=errors, unchanged=unchanged,
-                screens={k: dict(n=len(v), heapMiB=profile(v, 'usedSize', 2**20), nodes=profile(v, 'nodes'),
-                                 listeners=profile(v, 'jsEventListeners'), documents=profile(v, 'documents'))
-                         for k, v in grouped.items()})
+                screens={k: screen_profile(v) for k, v in grouped.items()})
 
 
 DB_NAMES = {'新疆库': 'xj', '托管库': 'tg', '陕甘库': 'sg'}
@@ -158,7 +168,7 @@ def backend(lines):
                 hasErrors=bool(sql_errors or collector_errors),
                 completedReplays=replayed, collectorFailures=[incidents[k] for k in sorted(incidents)],
                 slowTransactions=sum(v['count'] for v in slow.values()), slowQueries=[slow[k] for k in sorted(slow)],
-                heapMiB=profile(samples, 'heap', 2**20),
+                heapMiB=profile(samples, 'heap', 2**20), committedMiB=profile(samples, 'committed', 2**20),
                 nonHeapMiB=profile(samples, 'nonheap', 2**20), maxHeapMiB=samples[-1]['limit']/2**20,
                 queries=[dict(db=db, query=query, count=n, errors=e, avgMs=round(t/n/1000, 3), maxMs=m/1000)
                          for (db, query), (n, e, t, m) in sorted(totals.items())])
