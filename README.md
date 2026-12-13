@@ -90,7 +90,7 @@ npm run build      # 产物在 web/dist（入口是登录页，首页和演示�
 
 浏览器报告按页面分别给出 `heapMiB`（JS 已用堆）、`heapCapacityMiB`（堆容量）、`embedderHeapMiB` 和 `backingStorageMiB`。后两项沿用浏览器原始计数，不能用来推断整个浏览器的常驻内存。某项数据不全时该页该项为 null。后端 `committedMiB` 为 JVM 已提交的堆容量。各项独立看走势，勿相加。
 
-后端 `errors` 兼容原报告，等于 `sqlErrors`，只统计执行过的 SQL。另看 `collectorErrors`（实时、增量、全量、统计和启动补曲线失败）和 `hasErrors`。`slowTransactions` 含连接等待，可能与失败重叠，不要把三项相加。`collectorFailures` 只记库、阶段、次数和时间。`laterSuccessBatch` 跳过覆盖失败时段的首个汇总，列出随后相应查询无错误的批次时间，无法精确定位恢复秒数。`completedReplays` 按库和截止时刻配对停机日表、统计补算完成记录，`statsAt` 为空需继续核实。日志时间带时区，回放区间按北京时间。`covered24h` 只验时长和连续性，满时仍需复核异常。
+后端 `errors` 兼容原报告，等于 `sqlErrors`，只统计执行过的 SQL。另看 `collectorErrors`（实时、增量、全量、统计和启动补曲线失败）和 `hasErrors`。`slowTransactions` 含连接等待，可能与失败重叠，不要把三项相加。`sqlFailureBatches` 按库和查询列出出错的汇总批次与之后首个无错误批次 `nextCleanBatch`，后者为空表示没有后续同项成功样本。各批次的平均值和最大值覆盖整批查询，无法拆出单次失败的耗时。`collectorFailures` 只记库、阶段、次数和时间。`laterSuccessBatch` 跳过覆盖失败时段的首个汇总，列出随后相应查询无错误的批次时间，无法精确定位恢复秒数。`completedReplays` 按库和截止时刻配对停机日表、统计补算完成记录，`statsAt` 为空需继续核实。日志时间带时区，回放区间按北京时间。`covered24h` 只验时长和连续性，满时仍需复核异常。
 
 `processingIssues` 将单矿补算登记、排队、重试、超窗、停机补算和判定等异常按库和阶段列出。`completedMineReplays` 只记库、回放区间、读取行数和完成时间。没有矿号，不能据此将同库的重试和完成自动配成一对。`errorLogLines` 单列 ERROR 日志行数，与已有分项可能重叠。`hasErrors` 也包含上述处理异常与 ERROR 日志。查单矿任务是否还在队列里时，另核对对应实例的 `mine_recovery` 表。
 

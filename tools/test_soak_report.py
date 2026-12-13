@@ -92,6 +92,28 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(backend(rows)['collectorFailures'][0]['laterSuccessBatch'],'2026-12-12T12:10:00.000-08:00')
         self.assertIsNone(backend(rows+[warning])['collectorFailures'][0]['laterSuccessBatch'])
 
+    def test_sql_failures_wait_for_same_query_and_database(self):
+        def sample(i, bad=False, query='实时测点'):
+            for line in self.batch(60000+i*300000, n=28, avg=500):
+                if 'db=xj ' in line:
+                    line = line.replace('5 分钟统计', query)
+                if not bad or 'db=xj ' not in line:
+                    line = line.replace('errors=1', 'errors=0')
+                yield f'2026-12-12T12:{i*5:02}:00.000-08:00 '+line
+        rows = list(sample(0, True)) + list(sample(1, True)) + list(sample(2, query='报警增量'))
+        report = backend(rows)
+        self.assertEqual(report['sqlErrors'], 2)
+        self.assertTrue(all(x['nextCleanBatch'] is None for x in report['sqlFailureBatches']))
+        rows += list(sample(3)) + list(sample(4)) + list(sample(5, True))
+        failures = backend(rows)['sqlFailureBatches']
+        self.assertEqual(len(failures), 3)
+        self.assertEqual([x['batch']['uptimeMs'] for x in failures], [60000, 360000, 1560000])
+        for failure in failures[:2]:
+            self.assertEqual((failure['db'], failure['query']), ('xj', '实时测点'))
+            self.assertEqual(failure['nextCleanBatch'], dict(at='2026-12-12T12:15:00.000-08:00',
+                             uptimeMs=960000, count=28, errors=0, avgMs=0.5, maxMs=9))
+        self.assertIsNone(failures[2]['nextCleanBatch'])
+
     def test_failure_stage_and_query_must_match(self):
         rows = ['2026-12-12T12:01:00.000-08:00 WARN DbCollector : 托管库 '+msg+'：private'
                 for msg in ('实时一轮失败','报警增量失败（实时照常）','报警全量（首次）失败','补 24 小时统计失败')]

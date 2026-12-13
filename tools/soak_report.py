@@ -121,6 +121,7 @@ def backend(lines):
     samples, totals = [], defaultdict(lambda: [0, 0, 0, 0])
     groups = set()
     incidents, slow, pending = {}, {}, {}
+    sql_failures, awaiting_clean = [], defaultdict(list)
     replayed, mine_replays, issues = [], [], {}
     error_lines = 0
     batch_time = None
@@ -188,6 +189,17 @@ def backend(lines):
             if not count or errors > count or avg > peak or (db, query) in groups:
                 raise ValueError('查询统计重复或数值异常')
             groups.add((db, query))
+            key = db, query
+            if errors or key in awaiting_clean:
+                batch = dict(at=batch_time, uptimeMs=samples[-1]['elapsed'], count=count, errors=errors,
+                             avgMs=avg/1000, maxMs=peak/1000)
+                if errors:
+                    failure = dict(db=db, query=query, batch=batch, nextCleanBatch=None)
+                    sql_failures.append(failure)
+                    awaiting_clean[key].append(failure)
+                else:
+                    for failure in awaiting_clean.pop(key):
+                        failure['nextCleanBatch'] = batch
             if (db, query) in pending:
                 after, failure_row = pending[db, query]
                 if len(samples) >= after and errors == 0 and batch_time:
@@ -205,7 +217,7 @@ def backend(lines):
     sql_errors = sum(v[1] for v in totals.values())
     collector_errors = sum(v['count'] for v in incidents.values())
     return dict(**stats, covered24h=covered, startMs=samples[0]['start'], incompleteBatches=missing,
-                errors=sql_errors, sqlErrors=sql_errors, collectorErrors=collector_errors,
+                errors=sql_errors, sqlErrors=sql_errors, sqlFailureBatches=sql_failures, collectorErrors=collector_errors,
                 hasErrors=bool(sql_errors or collector_errors or issues or error_lines),
                 errorLogLines=error_lines, processingIssues=list(issues.values()), completedMineReplays=mine_replays,
                 completedReplays=replayed, collectorFailures=[incidents[k] for k in sorted(incidents)],
