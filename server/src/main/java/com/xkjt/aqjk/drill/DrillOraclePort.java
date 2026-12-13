@@ -41,6 +41,11 @@ public interface DrillOraclePort {
 
     List<Rows.Alarm> loadMinesAlarms(String dbKey, List<String> mineCodes, LocalDateTime from, LocalDateTime to);
 
+    /** 批量加载指定矿集合与时间段的甲烷/CO 5 分钟统计（供 F0 突变试算定时巡检，走 STARTTIME 索引）。 */
+    default List<Rows.Stat> loadGasStats(String dbKey, List<String> mineCodes, LocalDateTime from, LocalDateTime to) {
+        return List.of();
+    }
+
     @Component
     final class OracleImpl implements DrillOraclePort {
 
@@ -67,6 +72,11 @@ public interface DrillOraclePort {
                 + " from %s a where a.MINE_CODE in (%s) and ((a.STARTTIME >= ? and a.STARTTIME < ?)"
                 + " or (a.ENDTIME is not null and a.ENDTIME >= ? and a.STARTTIME < ?)"
                 + " or (a.ENDTIME is null and a.STARTTIME < ?))";
+
+        private static final String GAS_STATS_SQL = "select /*+ INDEX(t (STARTTIME)) */ t.SENSOR_CODE, t.MINE_CODE,"
+                + " t.STARTTIME, t.ENDTIME, t.MAX_VALUE, t.MAXTIME, t.MIN_VALUE, t.MINTIME, t.AVERAGE from %s t"
+                + " where t.STARTTIME >= ? and t.STARTTIME < ? and t.MINE_CODE in (%s)"
+                + " and substr(t.SENSOR_CODE, 17, 4) in ('0001','0011','0043','0044','0004')";
 
         private final OracleDbs dbs;
 
@@ -191,6 +201,35 @@ public interface DrillOraclePort {
                 List<Rows.Alarm> out = new ArrayList<>();
                 for (Table tbl : tables) {
                     s.each(MINES_ALARM_SQL.formatted(tbl.name(), marks), rs -> addAlarm(rs, out), params);
+                }
+                return out;
+            });
+        }
+
+        @Override
+        public List<Rows.Stat> loadGasStats(String dbKey, List<String> mineCodes, LocalDateTime from, LocalDateTime to) {
+            if (mineCodes == null || mineCodes.isEmpty()) return List.of();
+            OracleDb db = dbs.get(dbKey);
+            TableCatalog tc = db.tables();
+            if (!tc.loaded()) return List.of();
+            List<TableCatalog.Part> parts = tc.split(Family.SENSOR_STATISTIC, from, to);
+            if (parts.isEmpty()) return List.of();
+            String marks = mineCodes.stream().map(c -> "?").collect(Collectors.joining(","));
+            return db.online("F0突变试算统计", s -> {
+                List<Rows.Stat> out = new ArrayList<>();
+                for (TableCatalog.Part part : parts) {
+                    if (!part.exists()) continue;
+                    Object[] params = new Object[mineCodes.size() + 2];
+                    params[0] = part.from();
+                    params[1] = part.to();
+                    for (int i = 0; i < mineCodes.size(); i++) params[i + 2] = mineCodes.get(i);
+                    s.each(GAS_STATS_SQL.formatted(part.table().name(), marks), rs -> {
+                        LocalDateTime st = DbTime.parse(rs.getString(3));
+                        if (st == null) return;
+                        out.add(new Rows.Stat(rs.getString(1), rs.getString(2), st, DbTime.parse(rs.getString(4)),
+                                num(rs, 5), DbTime.parse(rs.getString(6)), num(rs, 7), DbTime.parse(rs.getString(8)),
+                                num(rs, 9)));
+                    }, params);
                 }
                 return out;
             });

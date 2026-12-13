@@ -82,6 +82,16 @@ public class BriefService {
         for (Mine m : this.allMines) mineMeta.put(m.code(), m);
     }
 
+    /** 开机 25 秒后检查昨日简报是否已归档；若首次部署尚无记录则自动补生并落盘，避免首日简报空窗。 */
+    @Scheduled(initialDelay = 25_000L, fixedDelay = 86_400_000L)
+    public void ensureYesterdayBriefOnStartup() {
+        if (!briefProps.enabled() || !collectProps.enabled()) return;
+        LocalDate yesterday = LocalDate.now(DbTime.ZONE).minusDays(1);
+        if (!store.exists(yesterday.toString())) {
+            tryPublish(yesterday, false);
+        }
+    }
+
     /** 每日 07:30（Asia/Shanghai）定时生成昨日安全简报。 */
     @Scheduled(cron = "0 30 7 * * *", zone = "Asia/Shanghai")
     public void scheduledDailyPublish() {
