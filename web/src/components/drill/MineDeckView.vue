@@ -334,14 +334,14 @@
             <span class="tc num">{{ payload.points.length }}</span>
           </button>
           <button
-            v-for="g in payload.typeGroups"
+            v-for="g in displayTypeGroups"
             :key="g.type"
             type="button"
             class="tree-item"
             :class="{ active: selectedType === g.type }"
             @click="selectedType = g.type"
           >
-            <span class="tn">{{ g.name }}</span>
+            <span class="tn">{{ g.displayName }}</span>
             <span class="t-badges">
               <i v-if="g.alarming" class="tb alarm num">{{ g.alarming }}</i>
               <i v-if="g.faulty" class="tb fault num">{{ g.faulty }}</i>
@@ -546,6 +546,24 @@ const gasPeak = computed(() => {
   return { text: gasKind.value === 'ch4' ? max.toFixed(2) : String(Math.round(max * 10) / 10), over }
 })
 
+const SUBTYPE_HINT = {
+  '0001': '低浓',
+  '0043': '高低浓',
+  '0044': '激光',
+  '0011': '抽采',
+}
+
+const displayTypeGroups = computed(() => {
+  const list = payload.value?.typeGroups || []
+  const counts = new Map()
+  for (const g of list) counts.set(g.name, (counts.get(g.name) || 0) + 1)
+  return list.map((g) => {
+    const dup = (counts.get(g.name) || 0) > 1
+    const hint = SUBTYPE_HINT[g.type] || g.type
+    return { ...g, displayName: dup ? `${g.name} (${hint})` : g.name }
+  })
+})
+
 const filteredAnomalies = computed(() => {
   const list = anomalies.value?.items || []
   if (anomalyRuleFilter.value === 'ALL') return list
@@ -679,12 +697,14 @@ function openPointsForKind(kind) {
   emit('set-mode', 'points', selectedType.value)
 }
 
-// ---- 数据拉取 ----
+// ---- 数据拉取（silent=true 时静默同步首页 10s 刷新与报警时刻，不闪骨架屏） ----
 let reqSeq = 0
-async function loadAll() {
+async function loadAll(silent = false) {
   const seq = ++reqSeq
-  loading.value = true
-  error.value = ''
+  if (!silent) {
+    loading.value = true
+    error.value = ''
+  }
   try {
     const [pts, an, mu] = await Promise.all([
       fetchMinePoints(props.mineCode, props.mock, props.screenData),
@@ -695,9 +715,11 @@ async function loadAll() {
     payload.value = pts
     anomalies.value = an
     mutations.value = mu
-    // 智能默认选择更有信息量的气体波形：如果 CO 有明显读数优先展示 CO
-    const hasCo = (pts.mine?.coAt?.value || 0) >= 8 || (pts.mine?.coTrend || []).some((v) => v != null && v >= 15)
-    gasKind.value = hasCo ? 'co' : 'ch4'
+    if (!silent) {
+      // 首次进入智能默认选择更有信息量的气体波形：如果 CO 有明显读数优先展示 CO
+      const hasCo = (pts.mine?.coAt?.value || 0) >= 8 || (pts.mine?.coTrend || []).some((v) => v != null && v >= 15)
+      gasKind.value = hasCo ? 'co' : 'ch4'
+    }
     await nextTick()
     renderGasChart()
   } catch (e) {
@@ -706,9 +728,9 @@ async function loadAll() {
       emit('auth-lost', e.code)
       return
     }
-    error.value = e.message || '加载单矿数据失败'
+    if (!silent) error.value = e.message || '加载单矿数据失败'
   } finally {
-    if (seq === reqSeq) loading.value = false
+    if (seq === reqSeq && !silent) loading.value = false
   }
 }
 
@@ -738,9 +760,13 @@ function renderGasChart() {
   const vals = d.filter((v) => v != null)
   const dataMax = vals.length ? Math.max(...vals) : 0
   const showLimit = limit != null && (gasKind.value === 'co' || dataMax >= limit * 0.4)
-  const yMax = showLimit
-    ? Math.max(dataMax * 1.25, limit * 1.2)
-    : Math.max(gasKind.value === 'ch4' ? 0.35 : 10, dataMax * 1.35)
+  const rawMax = showLimit
+    ? Math.max(dataMax * 1.22, limit * 1.2)
+    : Math.max(gasKind.value === 'ch4' ? 0.35 : 10, dataMax * 1.32)
+  const yMax = rawMax <= 1 ? Math.ceil(rawMax * 10) / 10
+    : rawMax <= 10 ? Math.ceil(rawMax)
+      : rawMax <= 100 ? Math.ceil(rawMax / 10) * 10
+        : Math.ceil(rawMax / 20) * 20
 
   gasChart.setOption({
     animationDuration: 460,
@@ -827,7 +853,10 @@ watch(() => props.mineCode, () => {
   selectedType.value = 'all'
   statusFilter.value = 'all'
   keyword.value = ''
-  loadAll()
+  loadAll(false)
+})
+watch(() => props.screenData?.updateTime, (ut, prev) => {
+  if (ut && prev && ut !== prev && payload.value) loadAll(true)
 })
 watch(() => props.mode, async (m) => {
   if (m === 'overview') {

@@ -79,6 +79,15 @@ const REPORT_TEMPLATES = [
   { reason: '采面割煤期间上隅角瓦斯短时涌出', handle: '加大上隅角抽采负压并挂设导风帘', people: '刘通防' },
 ]
 
+function reportForSensor(sensorType, seq) {
+  if (sensorType === '0004') return REPORT_TEMPLATES[0]
+  if (sensorType === '0001' || sensorType === '0043' || sensorType === '0044') return REPORT_TEMPLATES[5]
+  if (sensorType === '1001' || sensorType === '1010') return REPORT_TEMPLATES[1]
+  if (sensorType === '1003' || sensorType === '1002') return REPORT_TEMPLATES[2]
+  if (sensorType === '4002') return REPORT_TEMPLATES[4]
+  return REPORT_TEMPLATES[seq % REPORT_TEMPLATES.length]
+}
+
 function buildStationsForMine(mine, rand, now) {
   const faces = FACES_BY_MINE[mine.code] || ['一采区变电所', '二采区回风巷', '中央水泵房', '主运大巷']
   const count = 8 + Math.floor(rand() * 7)
@@ -128,7 +137,8 @@ function generateMineCatalog(mine, screenData) {
     usedCodes.add(sCode)
     const analog = typeof a.value === 'number'
     const isFault = a.level === 'fault'
-    const rep = REPORT_TEMPLATES[seq % REPORT_TEMPLATES.length]
+    const sType = a.sensorType || (analog ? '0004' : '1001')
+    const rep = reportForSensor(sType, seq)
     const ongoingAlarm = {
       key: a.id || `${sCode}|${a.type}|${a.start}`,
       sensor: sCode,
@@ -278,11 +288,17 @@ function generateMineCatalog(mine, screenData) {
   const recentEnded = []
   for (let i = 0; i < 12; i++) {
     const pt = points[(i * 3 + 2) % points.length]
-    const rep = REPORT_TEMPLATES[(i + Math.floor(rand() * 3)) % REPORT_TEMPLATES.length]
+    const rep = reportForSensor(pt.type, i)
     const endDt = new Date(now.getTime() - (25 + i * 72 + Math.floor(rand() * 30)) * 60000)
     const dur = 95 + Math.floor(rand() * 820)
     const startDt = new Date(endDt.getTime() - dur * 1000)
     const isFault = i % 4 === 3
+    const isLow = pt.alarmMin > 0 && !pt.alarmMax
+    const mockVal = pt.analog
+      ? (isLow
+        ? Number((pt.alarmMin - 0.3 - rand() * 0.6).toFixed(1))
+        : Number(((pt.alarmMax || 1) * (1.05 + rand() * 0.28)).toFixed(pt.type === '0004' ? 0 : 2)))
+      : null
     recentEnded.push({
       key: `${pt.code}|${isFault ? '004' : '001'}|${fmtDt(startDt)}`,
       sensor: pt.code,
@@ -290,16 +306,16 @@ function generateMineCatalog(mine, screenData) {
       sensorTypeName: pt.typeName,
       address: pt.address,
       type: isFault ? '004' : '001',
-      typeName: isFault ? '断线' : '超限',
+      typeName: isFault ? '断线' : (isLow ? '低限' : '超限'),
       level: isFault ? 'FAULT' : 'ALARM',
       start: fmtDt(startDt),
       end: fmtDt(endDt),
       ended: true,
       durationSeconds: dur,
-      value: pt.analog ? Number(((pt.alarmMax || 1) * (1.05 + rand() * 0.28)).toFixed(pt.type === '0004' ? 0 : 2)) : null,
-      alarmValue: pt.alarmMax,
+      value: mockVal,
+      alarmValue: isLow ? pt.alarmMin : pt.alarmMax,
       unit: pt.unit,
-      low: false,
+      low: isLow,
       source: i === 5 ? 'REALTIME' : 'MINE',
       unreported: i === 5,
       repeatCount: i === 1 ? 3 : 1,
@@ -595,7 +611,10 @@ export function getMockAlarms(params, screenData) {
       unreported: !!a.unreported,
       repeatCount: a.repeatCount || 1,
       estimated: !!a.durationEstimated,
-      report: a.unreported ? null : { reason: '现场值班核查处置中', handle: '已通知通风区队赶赴现场核实', addTime: fmtDt(new Date(now.getTime() - 60000)), addPeople: '调度中心' },
+      report: a.unreported ? null : (() => {
+        const rep = reportForSensor(a.sensorType || '0004', 0)
+        return { reason: rep.reason, handle: rep.handle, addTime: fmtDt(new Date(now.getTime() - 120000)), addPeople: rep.people }
+      })(),
     })
   }
 

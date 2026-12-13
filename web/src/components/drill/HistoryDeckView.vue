@@ -596,10 +596,10 @@ function renderChart() {
   const analogUnits = activeAnalogUnits.value
   const grids = hasBottomSwitchBand
     ? [
-        { left: 56, right: analogUnits.length > 1 ? 56 : 24, top: 44, bottom: '25%' },
+        { left: 56, right: analogUnits.length > 1 ? 56 : 24, top: 64, bottom: '25%' },
         { left: 56, right: analogUnits.length > 1 ? 56 : 24, top: '79%', bottom: 48 },
       ]
-    : [{ left: 56, right: analogUnits.length > 1 ? 56 : 24, top: 44, bottom: 54 }]
+    : [{ left: 56, right: analogUnits.length > 1 ? 56 : 24, top: 64, bottom: 54 }]
 
   const xAxes = grids.map((_, gi) => ({
     type: 'time',
@@ -634,18 +634,25 @@ function renderChart() {
     })
   } else {
     let y0Max = undefined
+    const niceCeil = (v) => {
+      if (v <= 1) return Math.ceil(v * 10) / 10
+      if (v <= 10) return Math.ceil(v)
+      if (v <= 50) return Math.ceil(v / 5) * 5
+      return Math.ceil(v / 10) * 10
+    }
     if (s.analog) {
       if (fullThreshold.value) {
         const rail = Math.max(s.alarmMax || 0, s.cutoffMax || 0, showRecover.value ? (s.recoverMax || 0) : 0)
-        y0Max = Number((Math.max(pMax, rail) * 1.15).toFixed(2))
+        y0Max = niceCeil(Math.max(pMax, rail) * 1.15)
       } else if (s.alarmMax > 0 && pMax < s.alarmMax * 0.5) {
-        y0Max = Number(Math.max(pMax * 1.45, s.type === '0004' ? 10 : 0.35).toFixed(2))
+        y0Max = niceCeil(Math.max(pMax * 1.45, s.type === '0004' ? 10 : 0.4))
       }
     }
     yAxes.push({
       type: 'value',
       name: analogUnits[0] || primaryUnit,
-      nameTextStyle: { color: '#8fe9ff', fontSize: 11, padding: [0, 0, 0, -10] },
+      nameGap: 10,
+      nameTextStyle: { color: '#8fe9ff', fontSize: 11, padding: [0, 0, 0, -6] },
       gridIndex: 0,
       min: 0,
       max: y0Max,
@@ -657,12 +664,13 @@ function renderChart() {
       yAxes.push({
         type: 'value',
         name: analogUnits[1],
-        nameTextStyle: { color: '#ffc857', fontSize: 11 },
+        nameGap: 10,
+        nameTextStyle: { color: '#2ee8a5', fontSize: 11 },
         gridIndex: 0,
         position: 'right',
         min: 0,
         splitNumber: 5,
-        axisLabel: { color: '#ffc857', fontSize: 11, fontFamily: 'var(--num)' },
+        axisLabel: { color: '#2ee8a5', fontSize: 11, fontFamily: 'var(--num)' },
         splitLine: { show: false },
       })
     }
@@ -1054,7 +1062,7 @@ onBeforeUnmount(() => {
   left: 0;
   top: calc(100% + 6px);
   z-index: 45;
-  width: 340px;
+  width: 382px;
   background: rgba(4, 15, 34, 0.98);
   border: 1px solid var(--deck-border-hi);
   border-radius: 3px;

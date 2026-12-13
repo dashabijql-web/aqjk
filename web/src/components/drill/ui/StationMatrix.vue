@@ -30,7 +30,8 @@
       >
         <div class="t-r1">
           <i class="led" :class="s.state" />
-          <span class="addr">{{ s.address }}</span>
+          <span v-if="splitStation(s).num" class="st-no num">{{ splitStation(s).num }}</span>
+          <span class="addr">{{ splitStation(s).loc }}</span>
           <span v-if="s.alarmCount" class="al-tag num">{{ s.alarmCount }}报</span>
         </div>
         <div class="t-r2">
@@ -58,6 +59,11 @@ const downCount = computed(() => props.stations.filter((s) => s.state === 'down'
 
 function pct(s) {
   return s.sensorCount ? Math.round((s.onlineCount / s.sensorCount) * 100) : 0
+}
+function splitStation(s) {
+  const m = String(s.address || '').match(/^(.*?)\s*(\d+#分站|\d+#)$/)
+  if (m) return { num: m[2].replace('分站', ''), loc: m[1] || s.address }
+  return { num: '', loc: s.address || s.code }
 }
 function pwrShort(s) {
   if (s.commStatus && s.commStatus !== '0') return s.commName || '通讯中断'
@@ -129,6 +135,16 @@ function pwrCls(s) {
 .led { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--st-ok); box-shadow: 0 0 6px var(--st-ok); }
 .led.warn { background: var(--st-fault); box-shadow: 0 0 6px var(--st-fault); }
 .led.down { background: var(--st-alarm); box-shadow: 0 0 8px var(--st-alarm); }
+.st-no {
+  flex: none;
+  padding: 0 4px;
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--st-cyan-soft);
+  background: rgba(34, 228, 255, 0.12);
+  border: 1px solid rgba(79, 216, 255, 0.3);
+  border-radius: 2px;
+}
 .addr { flex: 1; min-width: 0; font-size: 12.5px; color: var(--ink-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .al-tag {
   flex: none;

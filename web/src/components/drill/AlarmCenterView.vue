@@ -725,7 +725,7 @@ function renderAnalytics() {
     const cats = [...(ana.byCategory || [])].reverse()
     catChart.setOption({
       animationDuration: 450,
-      grid: { left: 138, right: 42, top: 10, bottom: 16 },
+      grid: { left: 138, right: 42, top: 10, bottom: 28 },
       tooltip: { ...tooltipStyle, trigger: 'axis', axisPointer: { type: 'shadow' } },
       xAxis: {
         type: 'value',
