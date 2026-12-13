@@ -55,7 +55,7 @@
             <button class="export" :disabled="!table.series.rows.length" @click="downloadCsv(table)">↓ 导出明细</button>
             <button :disabled="page === 1" @click="page--">‹</button><small>{{ page }} / {{ pages }}</small><button :disabled="page >= pages" @click="page++">›</button>
           </h3>
-          <div class="line th"><span>采集时间</span><span>{{ table.series.mode === 'STATS' ? '最高' : '读数' }} {{ unitText(table.point.unit) }}</span><span>{{ table.point.analog ? '平均' : '保持至' }}</span><span>{{ table.point.analog ? '最低' : '状态值' }}</span><span>状态</span></div>
+          <div class="line th"><span>{{ table.point.analog ? '采集时间' : '状态起点' }}</span><span>{{ table.series.mode === 'STATS' ? '最高' : '读数' }} {{ unitText(table.point.unit) }}</span><span>{{ table.point.analog ? '平均' : '保持至' }}</span><span>{{ table.point.analog ? '最低' : '状态值' }}</span><span>状态</span></div>
           <div class="line" v-for="r in visible" :key="r.time"><time :title="r.reportedTime ? `原标注 ${r.reportedTime}` : ''">{{ r.time }}{{ r.reportedTime ? ' *' : '' }}</time><b>{{ r.text ?? r.value ?? '—' }}</b><span>{{ r.until?.slice(5) ?? r.avg ?? '—' }}</span><span>{{ table.point.analog ? r.min ?? '—' : r.value ?? '—' }}</span><span :class="{warn:r.missing}">{{ statusText(r) }}</span></div>
         </section>
         <section class="alarms"><h3>历史报警与故障<small>含标校 {{ table.events.length }} 条</small></h3>
@@ -100,20 +100,24 @@ const primary = computed(() => main.value?.point || chosen.value[0])
 const hideCal = ref(false), recover = ref(false), full = ref(false), custom = ref(false), adding = ref(false)
 const stale = ref(false)
 const loading = ref(false), failure = ref(''), page = ref(1), tab = ref(0)
-const mode = computed(() => ({ RAW:'原始读数', STATS:'5 分钟最大值 · 阴影为最低至最高', SWITCH:'开关状态跳变' })[main.value?.series.mode])
+const mode = computed(() => {
+  const labels = { RAW:'原始读数', STATS:'5 分钟最大值 · 阴影为最低至最高', SWITCH:'开关状态跳变' }
+  return [...new Set(views.value.map(v => labels[v.series.mode]))].join(' · ')
+})
 const warning = computed(() => {
   if (stale.value || props.link || props.mine.dq?.rtFrozen || props.mine.dq?.alFrozen) return '实时数据未更新，当前状态待核实'
   if (views.value.some(v => v.missingDates.length)) return '部分时段缺表，请核对数据覆盖'
   if (views.value.some(v => v.series.conflicts)) return '部分读数冲突，已断开曲线'
   if (views.value.some(v => v.series.rows.some(r => r.reportedTime))) return '* 极值均在前一段，已前移 5 分钟，悬停查看原标注'
   if (!main.value?.alarmsLoaded) return '报警快照尚未载入'
-  if (main.value.series.mode === 'STATS' && ['新安','郭家河','张双楼'].includes(props.mine.name)) return '该矿统计存在重复或缺失，请核对原始读数'
+  if (views.value.some(v => v.series.mode === 'STATS') && ['新安','郭家河','张双楼'].includes(props.mine.name)) return '该矿统计存在重复或缺失，请核对原始读数'
   return ''
 })
 const table = computed(() => views.value[tab.value] || main.value)
 const pages = computed(() => Math.max(1,Math.ceil((table.value?.series.rows.length || 0)/6)))
 const visible = computed(() => table.value.series.rows.slice().reverse().slice((page.value-1)*6,page.value*6))
 watch(tab, () => { page.value = 1 })
+watch(pages, n => { if (page.value > n) page.value = n })
 const hasData = computed(() => views.value.some(v => v.series.rows.some(r => !r.missing && r.value != null)))
 const zoomed = computed(() => {
   if (!(primary.value?.alarmMax > 0) || !main.value) return false

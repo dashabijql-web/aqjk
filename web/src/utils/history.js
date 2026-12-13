@@ -1,5 +1,4 @@
 import { notRecovered } from './alarmText'
-
 import { parseTime as tick, stamp } from './format'
 
 export { tick, stamp }
@@ -30,7 +29,7 @@ export function downsample(rows, from, to) {
   const buckets = new Map()
   rows.forEach((r, i) => {
     if (r.missing || r.value == null) return
-    const key = Math.floor((tick(r.time) - start) * 800 / span)
+    const key = Math.min(799, Math.floor((tick(r.time) - start) * 800 / span))
     const pair = buckets.get(key) || [i, i]
     if ((r.min ?? r.value) < (rows[pair[0]].min ?? rows[pair[0]].value)) pair[0] = i
     if (r.value >= rows[pair[1]].value) pair[1] = i
@@ -38,7 +37,51 @@ export function downsample(rows, from, to) {
   })
   return [...buckets.values()].flatMap(([a, b]) => a === b ? [a] : [Math.min(a, b), Math.max(a, b)])
 }
-export const statusText = r => r.conflict ? '同刻数值冲突' : r.missing ? '读数不可用' : r.calibration ? '标校' : r.status == null ? '—' : r.status === 0 ? '正常' : `状态位 ${r.status}`
+// 开关跳变压缩后，一条记录本身可能横跨多次故障。只切绘图线段，不改原始读数和导出。
+export function historyPlot(src, spans, hideCal) {
+  const blocks = spans.filter(e => e.level === 'FAULT' || (hideCal && e.type === '007')).sort((a,b) => a.a - b.a)
+  const masks = []
+  for (const e of blocks) {
+    const last = masks.at(-1)
+    if (last && e.a <= last.b) last.b = Math.max(last.b, e.b)
+    else masks.push({ a:e.a, b:e.b })
+  }
+  const rows = src.plot ? src.plot.map(i => src.rows[i]) : src.rows
+  const data = []
+  const push = (t, row) => data.push({ value: [t, row?.value ?? null], row })
+  let prior, maskIndex = 0
+  for (const r of rows) {
+    const start = tick(r.time), end = r.until ? tick(r.until) : start
+    const prev = prior ? tick(prior.until || prior.time) : start
+    while (maskIndex < masks.length && masks[maskIndex].b < prev) maskIndex++
+    if (prior && (prior.segment !== r.segment || masks[maskIndex]?.a <= start)) push((prev + start) / 2)
+    prior = r
+    if (r.missing || (hideCal && r.calibration)) {
+      push(start)
+      continue
+    }
+    // 时间精度为秒，故障的起止两端均屏蔽。边界仅表示状态延续，不能当作新采样。
+    let visible = start
+    for (let i = maskIndex; i < masks.length && masks[i].a <= end; i++) {
+      const { a, b } = masks[i]
+      if (b < visible) continue
+      if (a > visible) {
+        push(visible, r)
+        if (a - 1000 > visible) push(a - 1000, r)
+      }
+      push(Math.max(start, a))
+      visible = b + 1000
+    }
+    if (visible <= end) {
+      push(visible, r)
+      if (end > visible) push(end, r)
+    }
+  }
+  return data
+}
+
+const readingStatus = r => r.conflict ? '同刻数值冲突' : r.missing ? '读数不可用' : r.calibration ? '标校' : r.status == null ? '—' : r.status === 0 ? '正常' : `状态位 ${r.status}`
+export const statusText = r => (r.carried ? '延续 · ' : '') + readingStatus(r)
 export function csvCell(v) {
   let s = String(v ?? '')
   if (typeof v === 'string' && /^\s*[=+@-]/.test(s)) s = "'" + s
@@ -59,6 +102,7 @@ export function downloadCsv(view) {
 // 只用内存补点。报警状态与开关数值含义不同，不由开关显示文字反推 0 / 1。
 export function appendLive(view, point, from, to) {
   const rows = view.series.rows.filter(r => (r.until || r.time) >= from)
+  if (rows[0]?.until && rows[0].time < from) rows[0] = { ...rows[0], time:from, carried:true }
   const last = rows.at(-1)
   const time = point?.valueTime
   if (time && time >= from && time <= to && (!last || (last.until || last.time) < time)) {

@@ -118,3 +118,38 @@ test('演示保留报警前后半小时窗口，读数和故障不越过快照�
     expect(future.series.rows).toHaveLength(0)
   }
 })
+
+test('开关状态保持区间内的故障、标校及跨边界故障逐段断开，不改明细', async()=>{
+  const { historyPlot } = await import('../src/utils/history')
+  const time = n => tick(start) + n * 1000
+  const row = {time:start, until:stamp(time(60)), value:1, segment:0}
+  const src = { rows:[row] }
+  const spans = [{level:'FAULT',a:time(10),b:time(15)}, {level:'FAULT',a:time(14),b:time(20)},
+    {type:'007',a:time(30),b:time(40)}, {level:'FAULT',a:time(50),b:time(80)}]
+  const draw = hide => historyPlot(src,spans,hide).map(p=>[(p.value[0]-time(0))/1000,p.value[1]])
+  expect(draw(false)).toEqual([[0,1],[9,1],[10,null],[21,1],[49,1],[50,null]])
+  expect(draw(true)).toEqual([[0,1],[9,1],[10,null],[21,1],[29,1],[30,null],[41,1],[49,1],[50,null]])
+  expect(src.rows).toEqual([{time:start,until:stamp(time(60)),value:1,segment:0}])
+  expect(historyPlot(src,[{level:'FAULT',a:time(-5),b:time(5)}],false)[1].value).toEqual([time(6),1])
+})
+
+test('滚动后从左端延续，保留开始时刻的来源说明，旧记录不改写',async()=>{
+  const { statusText } = await import('../src/utils/history')
+  const prior = {time:start,until:stamp(tick(start)+120000),value:1,status:0}
+  const from = stamp(tick(start)+60000)
+  const v = appendLive({point:{analog:false},series:{rows:[prior]}},null,from,end)
+  expect(v.series.rows[0]).toMatchObject({time:from,carried:true,until:prior.until})
+  expect(statusText(v.series.rows[0])).toContain('延续')
+  expect(prior.time).toBe(start)
+  expect(appendLive(v,null,stamp(tick(start)+180000),end).series.rows).toHaveLength(0)
+})
+
+test('实时右端恰好有新极值仍只用 800 段，故障空隙与无效值保持断线',async()=>{
+  const { historyPlot } = await import('../src/utils/history')
+  const rows = Array.from({length:2401},(_,i)=>({time:stamp(tick(start)+i*1000), value:i,segment:0}))
+  const plot = downsample(rows,start,rows.at(-1).time)
+  expect(plot).toHaveLength(1600)
+  expect(plot.at(-1)).toBe(2400)
+  const data = historyPlot({rows, plot:[0,10,20,30]},[{level:'FAULT',a:tick(start)+1000,b:tick(start)+2000}],false)
+  expect(data.map(p=>p.value[1])).toEqual([0,null,10,20,30])
+})
