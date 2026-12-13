@@ -7,6 +7,7 @@
 // gasBeforeOffline，删了页面不用的 ch4Max、coMax、alarm30d、sensorMix）。
 // 截图用 ?health=xj:down,sg:stale:180 造库的状态（见下面 HEALTH），没取到的数和后端一样是 null。
 // 平台判的、反复报的等少见情况用 ?cases=rt,stat,repeat… 造（见下面 CASES，12-12 3.10）。
+import { notRecovered } from '../utils/alarmText'
 import { MINES, REGIONS, OFFLINE_SECONDS } from '../config/mines'
 import { levelOf as levelOfType, typeNameOf } from '../config/dict'
 import { SOURCES, SENSORS, SENSOR_KINDS } from './realData'
@@ -161,7 +162,7 @@ function makeCoEvent(e, start, dur) {
   return {
     id: `m${seq++}`, mineCode: code, type: '001', sensorType: '0004', sensorName: '一氧化碳',
     address, unit: 'ppm', alarmValue, start,
-    dur: dur || Math.round(between(...durRange)),
+    dur: dur ?? Math.round(between(...durRange)),
     peak: Math.round(between(...peak)),
     gas: true,
   }
@@ -700,7 +701,7 @@ export function mockCenter(data, from, to, raw) {
       const item = toAlarm(e, now)
       return [item.type, ...item.companions].map(type => ({ ...item, type, name: typeNameOf(type, item.sensorType),
         peak: item.value, estimated: item.durationEstimated, ongoing: item.ongoing && mine.status !== 'offline',
-        missingEnd: item.ongoing && mine.status === 'offline' }))
+        missingEnd: !!notRecovered(item) || item.ongoing && mine.status === 'offline' }))
     })
     const ongoing = items.some(i => i.ongoing), missingEnd = items.some(i => i.missingEnd)
     if (a.start < from && !ongoing) continue

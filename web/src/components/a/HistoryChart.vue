@@ -94,7 +94,7 @@ function option() {
       const trial = props.trial
       if (trial && trial.sensorCode === point.code && tick(trial.time) >= lo && tick(trial.time) < hi) {
         line.markLine ??= { symbol:'none', silent:true, data:[] }
-        const label = { A:'原始突升', B:'统计峰值时刻', C:'持续变化起点', FAN_GAS:'局扇矿报' }[trial.kind]
+        const label = { A:'原始突升', STAT:'统计极值时刻', B:'统计峰值时刻', C:'持续变化起点', FAN_GAS:'局扇矿报' }[trial.kind]
         line.markLine.data.push({ xAxis:tick(trial.time), lineStyle:{color:'#96c7ff',type:'dashed',width:1.5},
           label:{formatter:`${label}  ${trial.time.slice(11)}`,position:'end',fontSize:15,color:'#b4d9ff'} })
       }
@@ -107,7 +107,7 @@ function option() {
     }
   })
   function eventInfo(e) {
-    const length = e.end ? duration((tick(e.end) - e.a) / 1000) : e.ongoing ? '进行中' : '未收结束'
+    const length = e.estimated ? (e.start === e.end ? '统计补检 · <1分' : '统计补检 · 时长未知') : e.end ? duration((tick(e.end) - e.a) / 1000) : e.ongoing ? '进行中' : '未收结束'
     return [e.name + '  ' + length, e.peak != null && `${e.low ? '最低' : '峰值'} ${e.peak}`, e.report?.reason, e.report?.handle].filter(Boolean).join('\n')
   }
   return { grid, xAxis, yAxis, series, useUTC: true, animation: false, axisPointer: { link: [{ xAxisIndex: 'all' }] },

@@ -42,6 +42,7 @@
         <HistoryChart v-if="hasData" :views="views" :colors="colors" :hide-cal="hideCal" :recover="recover" :zoomed="zoomed" :full="full" :trial="marker" />
         <p v-else class="empty">此时段没有可用读数</p>
         <div class="foot"><span>{{ from }} 至 {{ to }} · {{ mode }}</span>
+          <span v-if="marker?.kind==='STAT'">统计极值 {{ marker.value ?? '—' }} {{ unitText(primary.unit) }}，原始采样可能未记录该时刻的读数</span>
           <span v-if="marker?.kind==='FAN_GAS'">虚线为局扇矿报时刻，前后各 5 分钟用于比较</span>
           <span v-if="trial?.kind==='B'">五分钟统计峰值 {{ trial.value }} {{ trial.gas==='CO' ? 'ppm' : '%' }}，原始采样可能未记录该峰值</span>
           <span v-if="warning" class="warn" :title="warning">{{ warning }}</span>
@@ -60,7 +61,7 @@
         <section class="alarms"><h3>历史报警与故障<small>含标校 {{ table.events.length }} 条</small></h3>
           <div class="event-list">
             <article v-for="(a,i) in table.events" :key="i" :class="a.level">
-              <div><b>{{ a.name }}</b><time>{{ a.start.slice(5) }} — {{ a.end?.slice(5) || (a.ongoing ? '进行中' : '未收结束') }}</time>
+              <div><b>{{ a.name }}</b><time v-if="a.estimated">{{ a.start.slice(5) }} · 统计极值时刻</time><time v-else>{{ a.start.slice(5) }} — {{ a.end?.slice(5) || (a.ongoing ? '进行中' : '未收结束') }}</time>
                 <span v-if="a.peak != null">{{ a.low ? '最低' : '峰值' }} {{ a.peak }} {{ unitText(table.point.unit) }}</span></div>
               <small v-if="a.source !== 'MINE'">{{ a.source === 'STAT' ? '平台统计补检' : '平台实时判定' }}</small>
               <p v-if="a.report?.reason">原因 {{ a.report.reason }}</p><p v-if="a.report?.handle">处置 {{ a.report.handle }}</p>
@@ -86,6 +87,10 @@ const trial = computed(()=>hours.value===-2 && props.target.review?.rule==='GAS_
 const marker = computed(() => {
   const r = props.target.review
   if (hours.value === -2 && r?.rule === 'FAN_GAS') return {sensorCode:r.sensorCode, time:r.start, kind:r.rule}
+  if (hours.value === 0 && main.value) {
+    const peak = main.value.events.find(e => e.estimated && e.start === props.target.alarm?.start)
+    if (peak) return { sensorCode:main.value.point.code, time:peak.start, kind:'STAT', value:peak.peak }
+  }
   return trial.value
 })
 const from = ref(''), to = ref(''), begin = ref(''), finish = ref(''), query = ref('')
@@ -146,7 +151,7 @@ async function load(keep = false) {
       let p = options.value.find(p => p.code === code)
       if (!p && props.mock && alarm) {
         p = options.value.find(p => p.address === alarm.address && p.type === alarm.sensorType)
-        p ||= { ...options.value.find(p => p.type === alarm.sensorType), code: `模拟-${alarm.id}`, name: alarm.sensorName,
+        p ||= { ...options.value.find(p => p.type === alarm.sensorType), code: alarm.sensorCode || `模拟-${alarm.id}`, name: alarm.sensorName,
           address: alarm.address, type: alarm.sensorType, analog: alarm.sensorType.startsWith('0'), unit: alarm.unit, alarmMax: alarm.alarmValue }
       }
       if (!p) { failure.value = result.points ? '测点已失效或不在当前矿井清单内' : '测点清单尚未载入'; return }
@@ -155,7 +160,7 @@ async function load(keep = false) {
     failure.value = rangeError(from.value, to.value)
     if (failure.value) return
     const loaded = await Promise.all(chosen.value.map((p,i) => cached.find(v => v.point.code === p.code) ||
-      fetchHistory(props.mock, props.mine, p, from.value, to.value, !i && props.target.alarm, job.signal, !i && props.target.review)))
+      fetchHistory(props.mock, props.mine, p, from.value, to.value, !i && props.target.alarm, job.signal, !i && props.target.review, props.data.updateTime)))
     if (current === job) { views.value = loaded; stale.value = false }
   } catch (e) {
     if (current !== job) return

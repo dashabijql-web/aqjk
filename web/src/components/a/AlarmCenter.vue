@@ -11,7 +11,7 @@
     <div v-else />
     <div class="headline">
       <nav><button :aria-pressed="!analysis" @click="analysis=false">报警明细</button><button :aria-pressed="analysis" @click="analysis=true">统计分析</button></nav>
-      <div class="totals" v-if="view"><span>报警数 <b>{{ counts.alarm }}</b> 次</span><span>进行中 <b :class="{ red:counts.live }">{{ counts.live }}</b> 条</span><span>设备故障 <b>{{ counts.fault }}</b> 次</span><span title="当前级别已恢复记录的平均时长，按首次开始至最后结束计算"><small>平均时长</small> <strong>{{ duration(counts.average) }}</strong></span></div>
+      <div class="totals" v-if="view"><span>报警数 <b>{{ counts.alarm }}</b> 次</span><span>进行中 <b :class="{ red:counts.live }">{{ counts.live }}</b> 条</span><span>设备故障 <b>{{ counts.fault }}</b> 次</span><span title="按所选级别已恢复记录的起止计算，缺结束或含统计补检的记录不计"><small>平均时长</small> <strong>{{ duration(counts.average) }}</strong></span></div>
       <button class="download" :disabled="busy || !detail.length" @click="download">↓ 导出 Excel{{ detail.length > 10000 ? '（前 1 万条）' : '' }}</button>
     </div>
     <div class="filters">
@@ -42,7 +42,10 @@
         <div :title="`${r.address || ''}\n${r.sensorCode}`"><span>{{ r.address || '位置未提供' }}</span><small>{{ r.sensorName }}<template v-if="!mock"> · {{ r.sensorCode }}</template></small></div>
         <div :class="r.level" :title="r.types.join('、')"><span><em v-for="name in r.types" :key="name">{{ name }}</em></span><small v-if="r.items.some(a=>a.source!=='MINE')">含平台补判</small></div>
         <div :title="r.start"><time>{{ r.start.slice(5) }}</time><small v-if="r.carried">时段前开始</small></div>
-        <div :title="r.end && `结束 ${r.end}`"><span :class="r.ongoing && r.level==='FAULT' ? 'orange' : r.ongoing ? 'red' : r.missingEnd ? 'muted' : 'ok'">{{ state(r) }}</span><small>{{ r.missingEnd ? '—（缺结束时间）' : (r.items.some(a=>a.estimated) ? '约 ' : '') + duration(r.ongoing ? Math.max(0, (tick(view.now)-tick(r.start))/1000) : seconds(r)) }}</small></div>
+        <div :title="statOnly(r) ? '仅知极值时刻，无法确定实际持续时长' : r.end && `结束 ${r.end}`">
+          <span :class="r.ongoing && r.level==='FAULT' ? 'orange' : r.ongoing ? 'red' : r.missingEnd || statOnly(r) ? 'muted' : 'ok'">{{ state(r) }}</span>
+          <small>{{ rowDuration(r,view.now) }}</small>
+        </div>
         <div :title="`原因：${r.reason || '未填'}\n处置：${r.handle || '未填'}`"><span :class="{muted:!r.reason}">{{ r.reason || '—' }}</span><small v-if="r.handle">{{ r.handle }}</small></div>
         <button @click="history(r)">查曲线 ›</button>
       </div>
@@ -61,7 +64,7 @@ import { inject, ref, computed, reactive, shallowRef, onBeforeUnmount, watch } f
 import { REGIONS } from '../../config/mines'
 import { fetchAlarms, AuthLost } from '../../api'
 import { HOUR, tick, stamp } from '../../utils/history'
-import { states, levels, prepare, selectRows, summary, analyze, duration, seconds, state } from '../../utils/alarmCenter'
+import { states, levels, prepare, selectRows, summary, analyze, duration, rowDuration, statOnly, state } from '../../utils/alarmCenter'
 import AlarmAnalysis from './AlarmAnalysis.vue'
 const props = defineProps({ data:Object, mock:Boolean, link:Object, mode:String, paused:Boolean })
 const emit = defineEmits(['lost','history'])
@@ -135,7 +138,7 @@ watch(()=>props.paused, paused=>{ if(!paused)load(true) })
 function history(r) {
   const item=r.items.find(i=>i.ongoing) || r.items[0]
   emit('history',{...r,id:`${r.sensorCode}-${r.start}`,type:item.type,typeName:item.name,source:item.source,value:item.peak,
-    level:r.level.toLowerCase(), end:r.end})
+    level:r.level.toLowerCase(), durationEstimated:statOnly(r), end:r.end})
 }
 async function download(){
   const selected=detail.value, v=view.value

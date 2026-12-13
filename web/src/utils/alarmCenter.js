@@ -1,16 +1,23 @@
 import { HOUR, tick, stamp } from './history'
 
 export const levels = { ALARM: '报警', FAULT: '故障', INFO: '标校', WARN: '预警', OTHER: '其他' }
-export const states = { live: '进行中', done: '已恢复', missing: '未闭合' }
+export const states = { live: '进行中', done: '已恢复', missing: '未闭合', stat: '统计补检' }
 export const names = r => [...new Set(r.items.map(i => i.name))]
 export const reports = (r, key) => [...new Set(r.items.map(i => i.report?.[key]).filter(Boolean))].join(' / ')
-export const seconds = r => r.end && !r.missingEnd && !r.ongoing ? (tick(r.end) - tick(r.start)) / 1000 : null
-export const state = r => [r.ongoing && '进行中', r.missingEnd && '未收结束', r.end && '已恢复'].filter(Boolean).join(' · ')
+export const statOnly = r => !!r.items?.length && r.items.every(item => item.estimated)
+export const seconds = r => r.end && !r.missingEnd && !r.ongoing && !r.items?.some(item => item.estimated) ? (tick(r.end) - tick(r.start)) / 1000 : null
+export const state = r => [r.ongoing && '进行中', r.missingEnd && '未收结束', r.end && (statOnly(r) ? '统计补检' : '已恢复')].filter(Boolean).join(' · ')
 export function duration(s) {
   if (s == null || s < 0) return '—'
   if (s < 60) return `${s} 秒`
   if (s < 3600) return `${Math.floor(s / 60)}分${s % 60}秒`
   return `${Math.floor(s / 3600)}时${Math.floor(s / 60) % 60}分`
+}
+export function rowDuration(r, now) {
+  if (r.missingEnd) return '—（缺结束时间）'
+  if (statOnly(r)) return r.start === r.end ? '<1分' : '时长未知'
+  if (r.items.some(a => a.estimated)) return '含统计时刻'
+  return duration(r.ongoing ? Math.max(0, (tick(now)-tick(r.start))/1000) : seconds(r))
 }
 export function prepare(data, view) {
   const mines = new Map(data.mines.map(m => [m.code, m]))
@@ -26,7 +33,7 @@ export function selectRows(rows, f) {
   const q = f.q.trim().toLowerCase()
   return rows.filter(r => (!f.area || r.region === f.area || r.mineCode === f.area) && (!f.sensor || r.sensorName === f.sensor) &&
     (!f.type || r.types.includes(f.type)) && (!q || r.search.includes(q)) && (!r.carried || f.state === 'live') &&
-    (!f.state || (f.state === 'live' ? r.ongoing : f.state === 'done' ? !!r.end : r.missingEnd)))
+    (!f.state || (f.state === 'live' ? r.ongoing : f.state === 'done' ? !!r.end && !statOnly(r) : f.state === 'stat' ? statOnly(r) : r.missingEnd)))
 }
 export function summary(rows, detail) {
   const lengths = detail.map(seconds).filter(s => s != null && s >= 0)

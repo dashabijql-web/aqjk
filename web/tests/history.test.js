@@ -100,3 +100,21 @@ test('局扇矿报演示仅在同时有局扇和甲烷的矿出现，曲线对�
   expect(series.rows.slice(i-5,i+5).map(p=>p.value)).toEqual([.11,.11,.11,.11,.11,.14,.14,.14,.14,.14])
   for (const k of data.sensorKinds) expect((await fetchReviews(true,m,{...data,sensorKinds:[k]})).some(r=>r.rule==='FAN_GAS')).toBe(false)
 })
+
+test('演示保留报警前后半小时窗口，读数和故障不越过快照时刻', async()=>{
+  const now='2026-11-30 23:40:00'
+  const at='2026-11-30 23:30:00'
+  const peak={ start:at,end:at,level:'alarm',durationEstimated:true,typeName:'超限',value:25 }
+  const [a,b]=period(0,now,peak)
+  for (const analog of [true,false]) {
+    const view=await fetchHistory(true,mine,{...point,analog},a,b,peak,null,null,now)
+    expect(view.to).toBe(end)
+    expect(view.series.rows.at(-1).time<=now).toBe(true)
+    expect(view.series.rows.every(r=>!r.until || r.until<=now)).toBe(true)
+    expect(view.events).toHaveLength(1)
+    expect(view.events[0]).toMatchObject({estimated:true,start:at,peak:25})
+    const future=await fetchHistory(true,mine,{...point,analog},end,'2026-12-01 01:00:00',peak,null,null,now)
+    expect(future.events).toHaveLength(0)
+    expect(future.series.rows).toHaveLength(0)
+  }
+})

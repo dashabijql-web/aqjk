@@ -73,10 +73,10 @@ export async function mockFireAt(mock) {
   return mockMod.MOCK_FIRE_AT
 }
 
-export async function fetchHistory(mock, mine, point, from, to, alarm, signal, review) {
+export async function fetchHistory(mock, mine, point, from, to, alarm, signal, review, snapshotTime) {
   if (mock) {
     if (Date.now() >= LINKDOWN_AT) throw new Offline('演示：连接中断')
-    return (await import('../mock/history')).mockHistory(mine, point, from, to, alarm, review)
+    return (await import('../mock/history')).mockHistory(mine, point, from, to, alarm, review, snapshotTime)
   }
   const params = new URLSearchParams({ mineCode: mine.code, sensorCode: point.code, from, to })
   const result = await getData(`mine/history?${params}`, signal)

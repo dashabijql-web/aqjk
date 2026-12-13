@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { unzipSync, strFromU8 } from 'fflate'
 import { workbook } from '../src/utils/alarmExcel'
-import { prepare, selectRows, summary, analyze, seconds, state } from '../src/utils/alarmCenter'
+import { prepare, selectRows, summary, analyze, seconds, state, rowDuration } from '../src/utils/alarmCenter'
 import { period } from '../src/utils/history'
 const data={ mines:[{ code:'001', name:'甲矿', region:'xz' },{ code:'002',name:'乙矿',region:'sg' }] }
 const from='2026-12-10 00:00:00', to='2026-12-11 00:00:00'
@@ -35,6 +35,20 @@ describe('报警中心',()=>{
     expect(v.points.map(p=>p.count)).toEqual([3,1])
     expect(v.pairs.map(p=>p.count)).toEqual([4,1])
     expect(analyze([],[],[],from,'2026-12-12 00:00:01').trend.length).toBe(3)
+  })
+  it('统计极值时刻不当恢复，不拉低均值，混合记录也不导出估算秒数',()=>{
+    const stat = { name:'超限',estimated:true,source:'STAT' }
+    const records=prepare(data,{rows:[base,{...base,end:from,items:[stat]},{...base,items:[stat,...base.items]}]})
+    const only=selectRows(records,{...filter,state:'stat'})
+    expect(only).toHaveLength(1)
+    expect(state(only[0])).toBe('统计补检')
+    expect(rowDuration(only[0],to)).toBe('<1分')
+    expect(selectRows(records,{...filter,state:'done'})).toHaveLength(2)
+    expect(summary(records,records)).toEqual({alarm:3,fault:0,live:0,average:30})
+    expect(summary(only,only).average).toBeNull()
+    const xml=strFromU8(unzipSync(workbook(only,'统计'))['xl/worksheets/sheet1.xml'])
+    expect(xml).toContain('含统计极值时刻，时长未知').not.toContain('<v>0</v>')
+    expect(xml.split(from)).toHaveLength(2)
   })
   it('工作簿最多一万条，保留前导零、中文、缺结束成员和公式状原文',()=>{
     const missing=selectRows(rows,{...filter,state:'missing'})[0]

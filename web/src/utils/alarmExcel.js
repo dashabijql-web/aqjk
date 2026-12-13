@@ -1,5 +1,5 @@
 import { strToU8, zipSync } from 'fflate'
-import { state, seconds, levels } from './alarmCenter'
+import { state, seconds, levels, statOnly } from './alarmCenter'
 
 // XML 1.0 不能写入这些控制符。
 // eslint-disable-next-line no-control-regex
@@ -18,8 +18,8 @@ function row(n, cells) {
 export function workbook(records, note) {
   const rows = records.slice(0,10000)
   const data = rows.map((r,i) => row(i+3,[r.mine, r.address, r.sensorName, r.sensorCode, levels[r.level], r.types.join('、'), r.start,
-    r.end, state(r), seconds(r), r.reason, r.handle, [...new Set(r.items.map(a => source[a.source] || a.source))].join('、'),
-    [r.carried && '跨期进行中',r.items.some(a => a.estimated) && '估算'].filter(Boolean).join('、'),
+    statOnly(r) ? null : r.end, state(r), seconds(r), r.reason, r.handle, [...new Set(r.items.map(a => source[a.source] || a.source))].join('、'),
+    [r.carried && '跨期进行中',r.items.some(a => a.estimated) && '含统计极值时刻，时长未知'].filter(Boolean).join('、'),
     r.items.filter(a => a.missingEnd).map(a => `${a.name} ${a.start}`).join('、')])).join('')
   const widths = [16,40,18,36,12,25,24,24,23,16,44,44,20,20,50].map((w,i) => `<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join('')
   const sheet = `<worksheet xmlns="${ns}spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="2" topLeftCell="A3" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${widths}</cols><sheetData>${row(1,[`${note} · 导出 ${rows.length} / ${records.length} 条`])}${row(2,header)}${data}</sheetData><autoFilter ref="A2:O${rows.length+2}"/><mergeCells count="1"><mergeCell ref="A1:O1"/></mergeCells></worksheet>`
