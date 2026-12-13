@@ -17,6 +17,15 @@ def distribution(values):
                 over90=sum(v > 90 for v in values), over120=sum(v > 120 for v in values))
 
 
+def observations(polls, clock, phase):
+    # 用上一次该库的实际轮询时刻回看，同库时钟若未前进则不能界定该轮区间。
+    values = [v for p in polls for v in p[3][phase]]
+    previous = [v - gap for p, gap in zip(polls[1:], clock) if gap > 0 for v in p[3][phase]]
+    return dict(**distribution(values), previousPollOver90=sum(v > 90 for v in previous),
+                previousPollOver120=sum(v > 120 for v in previous),
+                unbounded=len(values) - len(previous))
+
+
 def report(lines):
     rows = csv.reader(lines, delimiter='\t')
     if next(rows, None) != HEADER:
@@ -54,7 +63,7 @@ def report(lines):
                           dbSpanSeconds=int((last[0] - first[0]).total_seconds()),
                           maxDbGapSeconds=max(clock, default=None), nonAdvancingDbClock=sum(g <= 0 for g in clock),
                           invalidRowVisits=sum(p[2] for p in polls),
-                          **{phase: distribution([v for p in polls for v in p[3][phase]]) for phase in pending})
+                          **{phase: observations(polls, clock, phase) for phase in pending})
     return result
 
 

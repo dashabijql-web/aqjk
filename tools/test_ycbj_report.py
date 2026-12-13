@@ -24,6 +24,17 @@ class YcbjReportTest(TestCase):
         self.assertEqual(result['tg']['maxGapMs'], 15000)
         self.assertEqual(result['tg']['dbSpanSeconds'], 15)
 
+    def test_actual_previous_poll_and_thresholds(self):
+        rows = fixture()
+        rows[4:4] = [f'sg\t2026-12-13 09:00:15\t15000\tend\t{v}' for v in (101, 105, 135, 136)]
+        stats = report(rows)['sg']['end']
+        self.assertEqual((stats['over90'], stats['over120']), (5, 3))
+        self.assertEqual((stats['previousPollOver90'], stats['previousPollOver120']), (3, 1))
+        delayed = report([r.replace('09:00:15', '09:00:40') for r in rows])['sg']['end']
+        self.assertEqual((delayed['previousPollOver90'], delayed['previousPollOver120']), (2, 0))
+        stalled = report([r.replace('09:00:15', '09:00:00') for r in rows])['sg']['end']
+        self.assertEqual((stalled['unbounded'], stalled['previousPollOver90']), (6, 0))
+
     def test_nearest_rank_including_negatives(self):
         self.assertEqual(distribution(range(-1, 19))['p95'], 17)
         self.assertEqual(distribution([120])['over120'], 0)
