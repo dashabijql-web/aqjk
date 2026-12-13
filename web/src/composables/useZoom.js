@@ -3,6 +3,7 @@
 // - 停 350ms 才放大（划过不触发），离开 180ms 后缩回；放大后鼠标能移进去、能照常点；按 Esc 缩回，移开再来才重新放大
 // - 放大哪几块、放多大、往哪边长，都在 styles/zoom.css；这里只给元素挂 data-zoomed（不用 class：Vue 更新 :class 时会把它冲掉）
 // - 鼠标 2 分钟没动就缩回：大屏没人动鼠标时，别一直盖着地图
+import { preference, remember } from '../utils/preferences'
 import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
 
 const BLOCKS = '.wing > *, .kpi .k, .sband, .top .side, .am .banner, .am .notice'
@@ -13,12 +14,11 @@ const IDLE_MS = 120000
 const KEY = 'aqjk-zoom'
 /** 顶栏那个开关：默认开；读不了 localStorage 时也当开着 */
 export function useZoomSwitch() {
-  let saved = null
-  try { saved = localStorage.getItem(KEY) } catch { /* 隐私模式：不记 */ }
+  const saved = preference(KEY)
   const on = ref(saved !== 'off')
   const toggle = () => {
     on.value = !on.value
-    try { localStorage.setItem(KEY, on.value ? 'on' : 'off') } catch { /* 同上 */ }
+    remember(KEY, on.value ? 'on' : 'off')
   }
   return { on, toggle }
 }

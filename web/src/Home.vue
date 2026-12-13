@@ -7,6 +7,7 @@
 </template>
 
 <script setup>
+import { preference, remember } from './utils/preferences'
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { fetchScreen, useMock, mockFireAt, AuthLost } from './api'
 import { state, Offline } from './api/auth'
@@ -87,9 +88,9 @@ const onVis = () => !document.hidden && load()
 // 只给井下甲烷、CO 的超限、断电、馈电异常响（composables/useAlarmSound）
 // 演示数据和真实数据分开记（第七轮评审：演示时嫌吵关了，上真数据后不能跟着一直关着）
 const SOUND_KEY = MOCK ? 'aqjk-sound-demo' : 'aqjk-sound'
-const sound = ref(localStorage.getItem(SOUND_KEY) !== 'off')
+const sound = ref(preference(SOUND_KEY) !== 'off')
 watch(sound, (on) => {
-  localStorage.setItem(SOUND_KEY, on ? 'on' : 'off')
+  remember(SOUND_KEY, on ? 'on' : 'off')
   if (!on) stopSpeak()
 })
 onMounted(async () => {

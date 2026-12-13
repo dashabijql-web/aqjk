@@ -1,3 +1,4 @@
+import { preference, remember } from '../utils/preferences'
 import { ref, computed, shallowRef, watch, onBeforeUnmount } from 'vue'
 import { AuthLost, fetchBrief } from '../api'
 import { copyBrief } from '../utils/brief'
@@ -7,12 +8,12 @@ export function useBrief(data, props, emit) {
   const busy = ref(false), error = ref(false), copied = ref('')
   const requested = ref()
   const key = `aqjk-brief-${props.mock ? 'demo' : 'live'}-${props.user?.username || ''}`
-  const read = ref(localStorage.getItem(key))
+  const read = ref(preference(key))
   const unread = computed(() => !!latest.value?.report && latest.value.report.published !== read.value)
   let request, timer, toast
   function mark() {
     const r = latest.value?.report
-    if (r) localStorage.setItem(key, read.value = r.published)
+    if (r) remember(key, read.value = r.published)
   }
   async function load(date) {
     if (!data.value?.mines?.length) return

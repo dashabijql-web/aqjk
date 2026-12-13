@@ -1,4 +1,5 @@
 // 报警提示音：用 WebAudio 现场合成，不依赖音频文件，内网也能用
+import { preference, remember } from './preferences'
 import { ref } from 'vue'
 import { sayParts, sayText, statText, clipId } from './voiceText'
 
@@ -82,8 +83,9 @@ export function stopTone() {
 // 12-09 晚起不再用微软在线语音"晓晓"：领导那台内网电脑上不了外网，接真实数据后矿名、读数也不能发到外网
 // 网址加 ?voice=local 只用本机语音（对比、检查用；记在 localStorage，?voice=pack 改回来）
 const vp = new URLSearchParams(location.search).get('voice')
-if (vp === 'pack' || vp === 'local') localStorage.setItem('aqjk-voice', vp)
-const wantPack = localStorage.getItem('aqjk-voice') !== 'local'
+const override = vp === 'pack' || vp === 'local'
+if (override) remember('aqjk-voice', vp)
+const wantPack = (override ? vp : preference('aqjk-voice')) !== 'local'
 
 // 语音包：放在页面旁边的 voice/<版本>/，文件名是这段字的哈希（clipId）；换了声音或重新生成就换版本目录，免得浏览器用旧缓存
 const PACK = 'voice/v1/'
