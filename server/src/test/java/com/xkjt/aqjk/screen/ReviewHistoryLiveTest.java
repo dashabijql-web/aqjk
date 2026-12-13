@@ -73,6 +73,31 @@ class ReviewHistoryLiveTest {
         });
     }
 
+    @Test void 管道一氧化碳的同秒重传和统计不填充原始缺口(@TempDir Path dir) throws Exception {
+        check(dir, "郭家河", new Db("陕甘库", null, null, null, "新疆联网（陕甘库，aqjk 只读）", "XKJT"), ctx -> {
+            var before = DbTime.parse("2026-12-13 15:01:06");
+            var after = DbTime.parse("2026-12-13 15:43:49");
+            var ids = ctx.source().monitor(ctx.mine().code(), before, before.plusSeconds(1)).stream()
+                    .map(Rows.Monitor::sensor).distinct().toList();
+            var points = ctx.mine().points().stream().filter(p -> ids.contains(p.code()) && "0038".equals(p.type())).toList();
+            assertThat(points).hasSize(1);
+            var code = points.get(0).code();
+            var raw = ctx.history().query(ctx.scope(), code, DbTime.fmt(before), DbTime.fmt(after.plusSeconds(1)));
+            assertThat(raw.missingDates()).isEmpty();
+            assertThat(raw.events()).isEmpty();
+            assertThat(raw.series().mode()).isEqualTo("RAW");
+            assertThat(raw.series().duplicates()).isGreaterThanOrEqualTo(61);
+            assertThat(raw.series().conflicts()).isZero();
+            assertThat(raw.series().rows()).allMatch(r -> !r.missing() && r.value() == 0)
+                    .extracting(HistoryView.Row::time).containsExactly(DbTime.fmt(before), DbTime.fmt(after));
+            assertThat(raw.series().rows()).extracting(HistoryView.Row::segment).containsExactly(0, 1);
+            var stats = ctx.history().query(ctx.scope(), code, DbTime.fmt(after.minusDays(1)), DbTime.fmt(after.plusSeconds(1)));
+            assertThat(stats.series().mode()).isEqualTo("STATS");
+            assertThat(stats.series().rows()).filteredOn(r -> r.time().compareTo(DbTime.fmt(before)) > 0)
+                    .hasSize(8).allMatch(r -> r.value() == 0 && r.min() == 0 && r.avg() == 0);
+        });
+    }
+
     private record Context(AuthorizedMines scope, MineFacts mine, OracleSource source, HistoryEvents events, PointHistory history) {}
 
     private void check(Path dir, String name, Db config, java.util.function.Consumer<Context> verify) throws Exception {

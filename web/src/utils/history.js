@@ -137,6 +137,14 @@ export function historyPlot(src, spans, hideCal, from, to, gaps = []) {
   return data
 }
 
+// 长曲线只标出两边都没有连线的采样，孤立的零值也要看得见。
+export function historySymbols(data) {
+  if (data.length < 75) return { showSymbol: true, symbol: 'circle' }
+  const single = (_, i) => data[i].value[1] != null && data[i-1]?.value[1] == null && data[i+1]?.value[1] == null
+  if (!data.some(single)) return { showSymbol: false }
+  return { showSymbol: true, symbol: (value, params) => single(value, params.dataIndex) ? 'circle' : 'none' }
+}
+
 const readingStatus = r => r.conflict ? '同刻数值冲突' : r.missing ? '读数不可用' : r.calibration ? '标校' : r.status == null ? '—' : r.status === 0 ? '正常' : `状态位 ${r.status}`
 export const statusText = r => (r.carried ? '延续 · ' : '') + readingStatus(r)
 export function csvCell(v) {

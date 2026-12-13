@@ -316,3 +316,21 @@ test.each([['BREAKS',6,'004'],['OVERS',5,'001']])('演示 %s 矿报与复核次�
   expect((await history(r.start,r.observed)).events).toHaveLength(count-1)
   expect((await history(stamp(tick(r.observed)+600000),end)).events).toHaveLength(0)
 })
+
+
+test('长曲线保留孤立的零值，断口及连续线段不加点', async () => {
+  const { historySymbols, historyPlot } = await import('../src/utils/history')
+  const rows = Array.from({length:64}, (_,i) => ({time:stamp(tick(start)+i*22*60000), value:0, segment:i}))
+  const data = historyPlot({rows}, [], false)
+  const symbols = historySymbols(data)
+  expect(symbols.showSymbol).toBe(true)
+  const shown = data.map((p,i) => symbols.symbol(p.value,{dataIndex:i}))
+  expect(shown.filter(s => s === 'circle')).toHaveLength(64)
+  expect(shown.filter(s => s === 'none')).toHaveLength(63)
+  expect(historySymbols(data.slice(0,5))).toEqual({showSymbol:true,symbol:'circle'})
+  const continuous = Array.from({length:76}, (_,i) => ({value:[i,0]}))
+  expect(historySymbols(continuous).showSymbol).toBe(false)
+  const mixed = [...continuous, {value:[76,null]}, {value:[77,0]}]
+  const marks = historySymbols(mixed)
+  expect(mixed.map((p,i)=>marks.symbol(p.value,{dataIndex:i})).filter(s=>s==='circle')).toHaveLength(1)
+})

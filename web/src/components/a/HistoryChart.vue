@@ -2,7 +2,7 @@
 <script setup>
 import { ref, watch } from 'vue'
 import { useChart, tooltipStyle } from '../../utils/echarts'
-import { tick, stamp, unitKey } from '../../utils/history'
+import { tick, stamp, unitKey, historySymbols } from '../../utils/history'
 import { unitText } from '../../utils/alarmText'
 import { duration } from '../../utils/format'
 
@@ -53,7 +53,7 @@ function option() {
     const xAxisIndex = sw ? (analog.length ? 1 : 0) + switches.indexOf(view) : 0
     const yAxisIndex = sw ? units.length + switches.indexOf(view) : units.indexOf(unitKey(point))
     const line = { type: 'line', name: `${index + 1} · ${point.address || point.name}`, xAxisIndex, yAxisIndex, color, data,
-      showSymbol: data.length < 75, symbol: 'circle', symbolSize: 5, connectNulls: false, step: sw ? 'end' : false,
+      ...historySymbols(data), symbolSize: 5, connectNulls: false, step: sw ? 'end' : false,
       lineStyle: { width: index ? 2 : 2.6, shadowColor: `${color}44`, shadowBlur: 7 }, z: 5 }
     if (!index) {
       line.markArea = { silent: false, data: spans.map(e => [{ xAxis: Math.max(lo, e.a), itemStyle: { color: eventColor[e.level] || '#8daae122' },
