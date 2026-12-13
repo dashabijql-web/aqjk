@@ -1,6 +1,6 @@
 <template>
   <!-- 入场动画（⑥）：intro = 入场中（各块的 CSS 动画在下面"入场编排"一节），wait = 还在等地图和数据（动画停在第一帧，都看不见） -->
-  <div ref="rootEl" class="layout-a" :class="{ clear, zoomable, 'is-3d': V3D, 'is-lite': LITE, 'deck-open': deckAnyOpen, intro: intro.phase !== 'done', wait: intro.phase === 'wait', 'keep-top': fromLogin }" :style="introVars">
+  <div ref="rootEl" class="layout-a" :class="{ clear, 'is-3d': V3D, 'is-lite': LITE, 'deck-open': deckAnyOpen, intro: intro.phase !== 'done', wait: intro.phase === 'wait', 'keep-top': fromLogin }" :style="introVars">
     <!-- 底层：全屏地图（默认 2D；?v=3d 是 B 版 3D 地图，外围共用） -->
     <component :is="V3D ? MapStage3D : MapStage" class="map" :mines="data ? data.mines : []" :alarms="data ? data.alarms : []" :focus="focus" :paused="hovering"
       :fx="fx" :cam="cam" :go="intro.phase !== 'wait'" :suppress-tip="(!!pop && pop.pinned) || deckAnyOpen" :suspended="deckAnyOpen"
@@ -10,7 +10,7 @@
     <!-- 地图矿点悬停提示挂在这里（MapTip 用 Teleport 送过来）：压在暗幕上面、两翼下面 -->
     <div id="map-tip-layer" class="tip-layer" />
 
-    <TopBar :zoom="clear ? zoomSwitch.on.value : null" @toggle-zoom="zoomSwitch.toggle" :mock="mock" :sound="sound" :fx="fx" :update-time="data?.updateTime" :refresh-seconds="refreshSeconds"
+    <TopBar :mock="mock" :sound="sound" :fx="fx" :update-time="data?.updateTime" :refresh-seconds="refreshSeconds"
       :health="H.top.value" :dbs="H.dbs.value" :restricted="restricted()" :link="link"
       :ringing="snd.ringing.value.length" :snooze-left="snd.snoozeLeft.value" :audio-ready="audioReady && !speechBlocked" :voice-ready="voiceReady" :user="user"
       :deck-open="drill.open.value" :brief-unread="drill.briefUnread.value" :live-alarms-count="liveCount"
@@ -114,15 +114,25 @@
       :notice="sn.notice.value" @notice-close="sn.close" @notice-pick="(code) => { sn.close(); drill.close(); select(code) }"
       :muteable="sound && audioReady && !!am.alarm.value && snd.isRinging(am.alarm.value.id)"
       @close="am.close" @locate="locate" @switch="am.switchTo" @hover="am.hover" @snooze="snd.snooze" @open-history="openAlarmHistory" />
+
+    <!-- 圆形光学放大镜：任意处右键开关（Shift+右键/输入框/选中文字放行原生菜单），z-index 30 -->
+    <MagnifierLens
+      :stage-el="rootEl"
+      :active="magnifier.active.value"
+      :zoom="magnifier.zoom.value"
+      :blocked="intro.phase !== 'done'"
+      @toggle="magnifier.toggle"
+      @close="magnifier.close"
+      @adjust-zoom="magnifier.adjustZoom"
+    />
   </div>
 </template>
 
 <script setup>
 import { ref, computed, watch, provide, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import '../styles/clear.css'
-import '../styles/zoom.css'
 import '../styles/drill-tokens.css'
-import { useZoom, useZoomSwitch } from '../composables/useZoom'
+import { useMagnifier } from '../composables/useMagnifier'
 import { useDrill } from '../composables/useDrill'
 import { LITE } from '../config/lite'
 import MapStage from '../components/a/MapStage.vue'
@@ -140,6 +150,7 @@ import PatrolCard from '../components/a/PatrolCard.vue'
 import SensorBand from '../components/a/SensorBand.vue'
 import AlarmMoment from '../components/a/AlarmMoment.vue'
 import AlarmPopover from '../components/a/AlarmPopover.vue'
+import MagnifierLens from '../components/a/MagnifierLens.vue'
 import CommandDeck from '../components/drill/CommandDeck.vue'
 import BriefDeck from '../components/drill/BriefDeck.vue'
 import { liveOf, platformLive } from '../utils/alarmText'
@@ -204,9 +215,8 @@ function openAlarmHistory(a) {
 // 首页默认的样子（2026-12-12 用户定）：A 的排布和大地图，不要毛玻璃、底栏和巡视卡不铺底板，读数放大、多列几条报警、底栏图标、
 // 地图的线到字底下淡掉、报警红光加强（styles/clear.css）。12-12 以前的老样子网址加 ?layout=a 还能打开
 const clear = !V3D && Q.get('layout') !== 'a'
-// 鼠标指到哪一块哪一块放大：顶栏右边的开关，默认开（composables/useZoom.js、styles/zoom.css）；只有现在这版首页有，老样子、3D 没有
-const zoomSwitch = useZoomSwitch()
-const zoomable = computed(() => clear && zoomSwitch.on.value)
+// 圆形光学放大镜：任意位置鼠标右键开关，默认关闭（composables/useMagnifier.js、components/a/MagnifierLens.vue）
+const magnifier = useMagnifier()
 
 // ---- 数据新鲜度（A5）：按库判滞后 / 中断，给每个矿、片区挂上 dq；页面各处都用 data（加了 dq 的那份） ----
 const restricted = () => !!props.user && props.user.scope !== 'ALL' // 受限账号：不直接写库名（第十二轮 #3）
@@ -261,7 +271,6 @@ let popTimer
 const samePop = (src, code) => !!pop.value && pop.value.src === src && (pop.value.code || null) === (code || null)
 function popHover(src, code = null, ms = 150) {
   clearTimeout(popTimer)
-  if (zoomable.value && (src === 'feed' || src === 'patrol')) return
   if (pop.value && (pop.value.pinned || samePop(src, code))) return
   popTimer = setTimeout(() => (pop.value = { src, code, pinned: false, tab: 'all', at: null }), ms)
 }
@@ -290,15 +299,9 @@ function openFromMap({ code, at }) {
   popPin('map', code, 'all', at)
 }
 const rootEl = ref(null)
-const zoomActive = computed(() => zoomable.value && !deckAnyOpen.value)
-const zoom = useZoom(rootEl, { on: zoomActive, blocked: () => intro.phase !== 'done' || deckAnyOpen.value })
-provide('popK', computed(() => (zoomable.value ? 1.5 : 1))) // 点开的、悬停弹的框也放大（AlarmPopover、MapTip）
-watch(pop, (p) => p && zoom.close())
+provide('popK', computed(() => 1)) // 浮框保持 1× 正常比例，需要放大看时由圆形光学放大镜实时放大
 watch(deckAnyOpen, (on) => {
-  if (on) {
-    popClose()
-    zoom.close()
-  }
+  if (on) popClose()
 })
 watch(() => drill.open.value, (nowOpen, wasOpen) => {
   if (wasOpen && !nowOpen && drill.lastMineCode.value) {
@@ -310,13 +313,15 @@ const onAct = () => (lastAct = Date.now())
 const onKey = (e) => {
   onAct()
   if (e.key === 'Escape') {
-    if (drill.briefOpen.value) drill.closeBrief()
+    if (magnifier.active.value) magnifier.close()
+    else if (drill.briefOpen.value) drill.closeBrief()
     else if (drill.open.value) drill.back()
     else if (pop.value) popClose()
   }
 }
 const onDown = (e) => {
   onAct()
+  if (e.button === 2) return // 右键用于开关光学放大镜，不误关已打开的报警浮框
   const t = e.target
   if (!pop.value || (t.closest && (t.closest('.apop') || t.closest('[data-pop-trigger]')))) return
   popClose()
