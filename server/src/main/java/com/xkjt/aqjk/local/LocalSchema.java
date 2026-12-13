@@ -228,8 +228,69 @@ final class LocalSchema {
             )""",
             "CREATE INDEX ix_recovery_db ON mine_recovery_task(db_key, ready_at)");
 
+    /**
+     * 第 5 版（F 异常发现与 F0 测点突变试算）：
+     * <ul>
+     * <li>anomaly_finding：纯规则异常引擎产出的 5 类客观设备/上传异常线索（绝不推断"隐瞒/遮挡"）</li>
+     * <li>gas_mutation_batch / gas_mutation_hit：F0 专利规避三类气体突变试算记录，与正式报警表严格隔离</li>
+     * </ul>
+     */
+    private static final List<String> V5 = List.of(
+            """
+            CREATE TABLE anomaly_finding (
+              id           INTEGER PRIMARY KEY AUTOINCREMENT,
+              finding_uid  TEXT    NOT NULL UNIQUE,
+              mine_code    TEXT    NOT NULL CHECK (length(mine_code) = 12),
+              sensor_code  TEXT,
+              address      TEXT    NOT NULL DEFAULT '',
+              rule_code    TEXT    NOT NULL CHECK (rule_code IN ('DEAD_VALUE', 'FREQUENT_BREAK', 'REPEATED_OVER', 'FAN_STOP_GAS_RISE', 'UPLOAD_BLACKOUT')),
+              severity     TEXT    NOT NULL CHECK (severity IN ('HIGH', 'MEDIUM', 'LOW')),
+              title        TEXT    NOT NULL,
+              detail       TEXT    NOT NULL,
+              metric_value REAL,
+              metric_unit  TEXT    NOT NULL DEFAULT '',
+              occurred_at  TEXT    NOT NULL CHECK (length(occurred_at) = 19),
+              detected_at  INTEGER NOT NULL,
+              active       INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+              meta_json    TEXT
+            )""",
+            "CREATE INDEX ix_af_mine_active ON anomaly_finding(mine_code, active, detected_at)",
+            "CREATE INDEX ix_af_rule ON anomaly_finding(rule_code, active)",
+            """
+            CREATE TABLE gas_mutation_batch (
+              id            INTEGER PRIMARY KEY AUTOINCREMENT,
+              from_time     TEXT    NOT NULL CHECK (length(from_time) = 19),
+              to_time       TEXT    NOT NULL CHECK (length(to_time) = 19),
+              rule_version  TEXT    NOT NULL,
+              total_hits    INTEGER NOT NULL DEFAULT 0,
+              reliable_hits INTEGER NOT NULL DEFAULT 0,
+              created_at    INTEGER NOT NULL
+            )""",
+            """
+            CREATE TABLE gas_mutation_hit (
+              id              INTEGER PRIMARY KEY AUTOINCREMENT,
+              hit_uid         TEXT    NOT NULL UNIQUE,
+              batch_id        INTEGER REFERENCES gas_mutation_batch(id) ON DELETE CASCADE,
+              mine_code       TEXT    NOT NULL CHECK (length(mine_code) = 12),
+              sensor_code     TEXT    NOT NULL,
+              sensor_type     TEXT,
+              address         TEXT    NOT NULL DEFAULT '',
+              gas_kind        TEXT    NOT NULL CHECK (gas_kind IN ('CH4', 'CO')),
+              mutation_type   TEXT    NOT NULL CHECK (mutation_type IN ('A_JUMP', 'B_SPIKE', 'C_STEP')),
+              event_time      TEXT    NOT NULL CHECK (length(event_time) = 19),
+              baseline_val    REAL    NOT NULL,
+              peak_val        REAL    NOT NULL,
+              delta_val       REAL    NOT NULL,
+              alarm_limit     REAL,
+              stat_unreliable INTEGER NOT NULL DEFAULT 0 CHECK (stat_unreliable IN (0, 1)),
+              detail          TEXT    NOT NULL,
+              created_at      INTEGER NOT NULL
+            )""",
+            "CREATE INDEX ix_gmh_mine_time ON gas_mutation_hit(mine_code, event_time)",
+            "CREATE INDEX ix_gmh_type ON gas_mutation_hit(mutation_type, stat_unreliable)");
+
     /** 现在的版本 */
-    static final int LATEST = 4;
+    static final int LATEST = 5;
 
     /** 每一版在一个事务里建完（SQLite 的建表也能回滚），半途出错不会留下半套表。 */
     static void apply(JdbcTemplate jdbc, TransactionTemplate tx) {
@@ -238,7 +299,7 @@ final class LocalSchema {
 
     /** 升到 target 版为止（测试用它先造一个旧版本的库，再看升级）。 */
     static void apply(JdbcTemplate jdbc, TransactionTemplate tx, int target) {
-        List<List<String>> all = List.of(V1, V2, V3, V4);
+        List<List<String>> all = List.of(V1, V2, V3, V4, V5);
         tx.executeWithoutResult(s -> {
             Integer v = jdbc.queryForObject("PRAGMA user_version", Integer.class);
             int version = v == null ? 0 : v;
