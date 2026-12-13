@@ -1,8 +1,8 @@
 <template>
     <MinePoints :paused="!!target" v-show="!target" v-if="pointsKind !== null" :key="mine.code" :mine="mine" :mock="mock" :data="data" :link="link" :initial-kind="pointsKind"
       @history="$emit('history', $event)" @back="$emit('points', null)" @lost="$emit('lost', $event)" />
-    <div v-else-if="!target" class="main">
-      <section class="identity">
+    <div v-else-if="!target" class="main" :class="{ inspecting: review !== 'recent' }">
+      <section class="identity" :style="terrain">
         <div class="region"><svg viewBox="0 0 24 24"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>{{ REGIONS[mine.region]?.name }}<span />最后上传 {{ mine.lastTime ?? '—' }}</div>
         <h2 :class="{ long: mine.fullName.length > 10 }">{{ mine.fullName }}</h2>
         <div class="condition">
@@ -10,13 +10,20 @@
           <span v-else-if="mine.dq" class="unknown">{{ db && db.state !== 'ok' ? dbSentence(db, true) : mine.dq.label }}</span>
           <span v-else :class="mine.status"><i class="dot" />{{ states[mine.status] }}</span>
         </div>
-        <div class="coverage" :class="{ dim: link || mine.dq?.rtFrozen }">
+        <div v-if="review==='recent'" class="coverage" :class="{ dim: link || mine.dq?.rtFrozen }">
           <div><span class="metric">测点在线率</span><strong>{{ onlineRate }}<small v-if="onlineRate !== '—'"> %</small></strong></div>
           <div><span class="metric">有数据测点 / 总数</span><strong>{{ mine.sensorsOnline ?? '—' }}<small> / {{ mine.sensors ?? '—' }}</small></strong></div>
           <div><span class="metric">关联分站</span><strong>{{ mine.stations ?? '—' }}<small> 个</small></strong></div>
         </div>
       </section>
 
+      <nav class="mine-tabs" aria-label="矿井视图">
+        <button v-for="(name,key) in {recent:'运行概览',review:'异常复核',trial:'突变试算'}" :key="key" :aria-pressed="review===key" @click="review=key">{{ name }}</button>
+        <button class="view-all" @click="$emit('points', '')">查看全矿测点<svg viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></svg></button>
+      </nav>
+      <GasTrial v-if="review==='trial'" :key="mine.code" v-model="trialFilter" :mine="mine" :data="data" :link="link" :mock="mock" @history="$emit('history',$event)" @lost="$emit('lost',$event)" />
+      <ReviewList v-model="reviewRule" v-else-if="review==='review'" :key="mine.code" :mine="mine" :data="data" :mock="mock" :link="link" @history="$emit('history',$event)" @lost="$emit('lost',$event)" />
+      <template v-else>
       <section class="trend">
         <WingTitle title="井下气体监测">
           <template #sub><span v-if="db && db.stats !== 'ok'" class="unknown">统计{{ db.statsText }}</span><span v-else>近 24 小时 · 每小时最高值</span></template>
@@ -35,7 +42,7 @@
 
       <section class="sensors">
         <div class="sensor-head"><WingTitle title="重点传感器在线" sub="在线 / 总数" />
-          <button class="view-all" @click="$emit('points', '')">查看全矿测点 →</button>
+
         </div>
         <div class="kinds" :class="{ dim: link || mine.dq?.rtFrozen }">
           <button v-for="k in kinds" :disabled="!k.total" @click="$emit('points', k.key)" :key="k.key" class="kind" :class="{ fault: k.online != null && k.online < k.total }">
@@ -45,9 +52,10 @@
           </button>
         </div>
       </section>
+      </template>
     </div>
 
-    <aside v-if="!target" class="events" :class="{ dense: events.length >= 3 }">
+    <aside v-if="!target" class="events" :class="{ dense: events.length >= 3, disconnected: offline }">
       <WingTitle :title="offline ? '离线前未恢复的气体报警' : '实时报警与故障'" />
       <div class="counts" :class="{ dim: link || mine.dq?.alFrozen }">
         <div v-for="c in counts" :key="c.label"><span class="metric">{{ c.label }}</span>
@@ -63,7 +71,7 @@
             <time>{{ a.start?.slice(5) }} {{ a.unreported ? '检出' : '开始' }}</time>
           </div>
           <div class="event-body">
-            <div><button class="curve-link" @click="$emit('alarm',a)" title="查看测点曲线">{{ a.address || '位置未提供' }} <span>⌁</span></button>
+            <div><button class="curve-link" @click="$emit('alarm',a)" title="查看测点曲线">{{ a.address || '位置未提供' }} <svg viewBox="0 0 24 24"><path d="M1 13h5l4-9 4 16 4-9h5"/></svg></button>
               <div class="meta">{{ [limitText(a), repeatText(a), backText(a)].filter(Boolean).join(' · ') }}</div>
             </div>
             <div class="reading">
@@ -79,24 +87,16 @@
         </div>
       </div>
       <section class="recent" :class="{ busy: events.length > 1, dim: link || mine.dq?.alFrozen }">
-        <nav class="record-tabs">
-          <button :aria-pressed="review==='recent'" @click="review='recent'">最近结束</button>
-          <button :aria-pressed="review==='review'" @click="review='review'">异常复核</button>
-          <button :aria-pressed="review==='trial'" @click="review='trial'">突变试算</button>
-        </nav>
-        <GasTrial v-if="review==='trial'" :key="mine.code" v-model="trialFilter" :mine="mine" :data="data" :mock="mock" @history="$emit('history',$event)" @lost="$emit('lost',$event)" />
-        <ReviewList v-else-if="review==='review'" :key="mine.code" :mine="mine" :data="data" :mock="mock" :link="link" @history="$emit('history',$event)" @lost="$emit('lost',$event)" />
-        <template v-else>
+        <WingTitle title="最近结束" :sub="recent.length ? `最近 ${recent.length} 条` : ''" />
         <div v-for="a in recent" :key="a.id" class="record">
           <div class="history" :title="full(a)">
             <time>{{ a.end?.slice(5, 16) }}</time>
-            <div><b>{{ what(a) }}</b><span v-if="srcTag(a)"> · {{ srcTag(a).text }}</span><button class="curve-link" @click="$emit('alarm',a)" title="查看测点曲线">{{ a.address || '位置未提供' }} <span>⌁</span></button></div>
+            <div><b>{{ what(a) }}</b><span v-if="srcTag(a)"> · {{ srcTag(a).text }}</span><button class="curve-link" @click="$emit('alarm',a)" title="查看测点曲线">{{ a.address || '位置未提供' }} <svg viewBox="0 0 24 24"><path d="M1 13h5l4-9 4 16 4-9h5"/></svg></button></div>
             <span>{{ notRecovered(a)?.text || endedDur(a) }}</span>
           </div>
           <details v-if="a.report"><summary>矿方原因与处置</summary><MineReport :alarm="a" /></details>
         </div>
         <p v-if="!recent.length" class="muted">{{ mine.alarmToday == null ? '报警数据未载入' : '近期列表中暂无该矿记录' }}</p>
-        </template>
       </section>
     </aside>
 </template>
@@ -111,7 +111,8 @@ import GasTrend from './GasTrend.vue'
 import MinePoints from './MinePoints.vue'
 import MineReport from './MineReport.vue'
 import WingTitle from './WingTitle.vue'
-import { REGIONS } from '../../config/mines'
+import { RELIEF } from './baseMap'
+import { MINES, REGIONS } from '../../config/mines'
 import SensorIcon from './SensorIcon.vue'
 
 const props = defineProps({
@@ -120,9 +121,20 @@ const props = defineProps({
   link: { type: Object, default: null }, db: { type: Object, default: null },
 })
 defineEmits(['points', 'lost', 'history', 'alarm'])
+// 用首页示意坐标选取晕渲纹理，仅作背景，不展示精确位置。
+const terrain = computed(() => {
+  const m = MINES.find(item => item.code === props.mine.code)
+  if (!m) return {}
+  return {
+    '--terrain': `url(${RELIEF.src})`,
+    '--x': `${(m.lon-RELIEF.lon0)/(RELIEF.lon1-RELIEF.lon0)*100}%`,
+    '--y': `${(m.lat-RELIEF.lat0)/(RELIEF.lat1-RELIEF.lat0)*100}%`,
+  }
+})
 const review = ref('recent')
+const reviewRule = ref('')
 const trialFilter = ref({kind:'A',page:1,strict:false})
-watch(()=>props.mine.code,()=>{trialFilter.value={kind:'A',page:1,strict:false}})
+watch(()=>props.mine.code,()=>{reviewRule.value='';trialFilter.value={kind:'A',page:1,strict:false}})
 const states = { normal: '运行正常', alarm: '报警中', fault: '设备故障', offline: '矿井离线', unknown: '数据不全' }
 const offline = computed(() => props.mine.status === 'offline')
 const onlineRate = computed(() => {
@@ -178,23 +190,29 @@ svg:not(.sensor) { width: 23px; height: 23px; fill: none; stroke: currentColor; 
 .dot { display: inline-block; width: 7px; height: 7px; background: currentColor; border-radius: 50%; box-shadow: 0 0 10px currentColor; }
 .normal { color: #46dbde; } .alarm { color: #ff637a; } .fault, .warn { color: #ffb261; }
 .offline, .muted { color: #839ab6; } .unknown { color: var(--data-light); } .dim { opacity: .65; }
-.main { min-width: 0; display: grid; grid-template-rows: 310px 1fr 154px; }
-.identity { position: relative; padding: 24px 0 0 14px; isolation: isolate; }
+.main { min-width: 0; display: grid; min-height:0; grid-template-rows: 268px 58px 1fr 142px; }
+.identity { position: relative; padding: 10px 0 0 10px; isolation: isolate; }
+.identity::after {
+  content:''; position:absolute; inset:-22px 0 0; z-index:-2; pointer-events:none;
+  background:#144173 var(--terrain,none) var(--x,50%) var(--y,50%) / 3100px auto;
+  background-blend-mode:luminosity; opacity:.2;
+  mask-image:radial-gradient(ellipse at 58% 55%,#000,transparent 70%);
+}
 .identity::before {
-  content: ''; position: absolute; z-index: -1; inset: -9px -25px 0 302px;
+  content: ''; position: absolute; z-index: -1; inset: -19px 0 0 335px;
   background: url('../../assets/mine-skyline.svg') right center / 100% 100% no-repeat;
-  mask-image: linear-gradient(90deg, transparent 8%, #000 39%, #000 85%, transparent);
+  mask-image: linear-gradient(90deg, transparent 8%, #000 39%, #000 85%, transparent),linear-gradient(0deg,transparent,#000 14%); mask-composite:intersect;
 }
 .region { gap: 9px; color: #91b6dc; font-size: 17px; }
 .region span { height: 15px; border-left: 1px solid #355576; margin: 0 9px; }
 .region svg { color: #58d9ff; width: 20px; }
-h2 { margin: 14px 0 5px; font: 400 53px/1.35 var(--title); color: #f0faff; letter-spacing: 4px; text-shadow: 0 0 26px #2880c97a; }
+h2 { margin: 9px 0 2px; font: 400 53px/1.35 var(--title); color: #f0faff; letter-spacing: 4px; text-shadow: 0 0 26px #2880c97a; }
 h2.long { font-size: 36px; line-height: 72px; letter-spacing: 1px; }
 .condition { font-size: 19px; min-height: 28px; }
 .condition .dot { margin: 0 12px 3px 4px; width: 9px; height: 9px; }
-.coverage { margin-top: 28px; }
-.coverage div { width: 183px; }
-.coverage div:nth-child(2) { width: 208px; }
+.coverage { margin-top: 18px; }
+.coverage div { width: 173px; }
+.coverage div:nth-child(2) { width: 194px; }
 .metric { color: #a9c4e1; }
 strong { display: block; font: 600 46px/1.25 var(--num); color: #eff7ff; }
 strong small { color: #94b4d3; font-size: 24px; }
@@ -210,13 +228,13 @@ h3 button svg { width: 46px; height: 46px; flex: none; color: #77dfff; }
 .gas-info > span { color: #8cabc9; font-size: 16px; }
 .gas-info strong { font-size: 40px; }
 .where { margin-left: auto; max-width: 246px; font-size: 16px; line-height: 1.6; color: #98b2d0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.chart { height: 257px; }
-.sensor-head { display: grid; grid-template-columns: 1fr auto; gap: 26px; }
+.chart { height: 270px; }
+.sensor-head { display: grid; grid-template-columns: 1fr; }
 .view-all { color: #70eaff; height: 46px; padding: 0 6px; }
 button.kind:disabled { cursor: default; background: none; }
 button.kind { text-align: left; color: #daebff; }
 button.kind.fault { color: #ffb261; }
-.kinds { display: grid; grid-template-columns: repeat(7, 1fr); margin-top: 20px; }
+.kinds { display: grid; grid-template-columns: repeat(7, 1fr); margin-top: 13px; }
 .kind { display: grid; grid-template-columns: 50px 1fr; align-items: center; gap: 2px 10px; padding-left: 10px; font-size: 17px; }
 .kind svg { grid-row: span 2; width: 40px; height: 40px; color: #86dfff; }
 .kind strong { font-size: 31px; } .kind small { font-size: 21px; } .kind.fault strong { color: inherit; }
@@ -225,7 +243,7 @@ aside { display: flex; flex-direction: column; min-height: 0; }
 .counts small { margin-left: 5px; font: 18px var(--cn); }
 .note { padding: 4px 10px 16px; }
 .rows { scroll-snap-type:y proximity; overflow-y: auto; min-height: 0; scrollbar-color: #285173 transparent; }
-article { scroll-snap-align:start; position: relative; padding: 20px 22px 22px; border-left: 3px solid currentColor; margin-bottom: 16px; background: linear-gradient(100deg, #54142877, #370d1d40); }
+article { scroll-snap-align:start; position: relative; padding: 20px 22px 22px; border-top:1px solid #74334770; margin-bottom: 12px; background: linear-gradient(110deg, #4e17294d, #30142820); }
 article.fault, article.warn { background: linear-gradient(100deg, #60331666, #371d0d33); }
 .event-head { gap: 10px; font-weight: 600; font-size: 21px; }
 .event-head time { margin-left: auto; white-space: nowrap; font-size: 16px; font-weight: 400; color: #abbbd1; }
@@ -234,18 +252,20 @@ article.fault, article.warn { background: linear-gradient(100deg, #60331666, #37
 .meta { color: #a9b6cc; line-height: 1.6; font-size: 16px; }
 .reading { text-align: right; flex: none; max-width: 194px; font-size: 16px; }
 .reading strong, .reading small { color: inherit; }
-.reading strong { font-size: 49px; line-height: 1; }
+.reading strong { font-size: 49px; line-height: 1.15; }
 .reading small { font-size: 22px; }
 .empty { flex-direction: column; gap: 20px; padding: 48px 0 62px; color: #92b5d6; }
 .empty svg { color: #53d9e5; width: 60px; height: 60px; stroke-width: 2px; }
-.record-tabs {display:flex;gap:22px;position:sticky;top:0;background:#06101e;border-bottom:1px solid #173858;margin-bottom:10px;z-index:1}
-.record-tabs button {font-size:21px;padding:9px 10px;color:#83a4c6;letter-spacing:1px}
-.record-tabs button[aria-pressed=true] {color:#e2f8ff;box-shadow:inset 0 -2px #47dcff;background:linear-gradient(0deg,#0d3553,transparent)}
 .recent { margin-top: 24px; flex: none; max-height: 410px; overflow-y: auto; scrollbar-color: #285173 transparent; }
 .recent.busy { max-height: 310px; }
 /* 多条并发时先收紧卡片留白。长位置和填报仍完整换行，超出后可滚动。 */
 .dense .counts { margin-bottom: 14px; }
-.dense .rows article { padding: 9px 18px; margin-bottom: 8px; }
+.dense .rows article { padding: 13px 16px; margin-bottom: 8px; }
+.disconnected.dense .rows article { padding-block:9px; }
+.disconnected.dense .reading { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; justify-content:flex-end; }
+.disconnected.dense .reading strong { font-size:40px; }
+.disconnected.dense .note { padding-bottom:10px; }
+.disconnected.dense .counts { margin-bottom:6px; }
 .dense .rows article:last-child { margin-bottom: 0; }
 .dense .event-body { margin-top: 3px; }
 .dense .rows :deep(.pending), .dense .rows :deep(.report) { margin-top: 4px; line-height: 1.4; }
@@ -262,5 +282,23 @@ summary:hover { color: white; }
 .history p { margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .history div { min-width: 0; }
 .curve-link { text-align:left;justify-content:start; display:block; padding:0;color:#d9ebff;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis }
-.curve-link span,.curve-link:hover {color:#64e7ff}.event-body .curve-link { white-space:normal;font-size:19px;overflow-wrap:anywhere }
+.curve-link:hover {color:#64e7ff}.event-body .curve-link { white-space:normal;font-size:19px;overflow-wrap:anywhere }
+article::before { content:''; position:absolute; left:0; top:13px; height:25px; width:2px; background:currentColor; }
+.events { position:relative; }
+.events::before { content:''; position:absolute; inset:0 auto 0 -23px; width:1px; background:linear-gradient(transparent,#1a3856 8%,#1a3856 92%,transparent); }
+.curve-link svg:not(.sensor) { width:18px; height:18px; vertical-align:middle; color:var(--ice); }
+.recent :deep(.wt) { position:sticky; top:0; background:#030c1b; z-index:1; }
+.mine-tabs { display:flex; gap:42px; align-items:center; border-bottom:1px solid #284662; margin:0 0 6px; }
+.mine-tabs button { height:100%; font-size:21px; letter-spacing:1px; padding:0 10px; }
+.mine-tabs [aria-pressed=true] { color:var(--ink); font-weight:600; box-shadow:inset 0 -3px #57dcff; }
+.mine-tabs .view-all { margin-left:auto; font-size:18px; }
+.inspecting { grid-template-rows:146px 58px minmax(0,1fr); }
+.inspecting .identity::before { inset:-12px 0 0 auto; width:448px; background-size:auto 100%; opacity:.73; }
+.inspecting h2 { font-size:40px; line-height:1.35; }
+.trend { position:relative; padding-top:12px; }
+.trend :deep(.wt)::before,.trend :deep(.wt)::after,.trend :deep(.wt .mark) { display:none; }
+.trend :deep(.wt) { margin-bottom:2px; }
+.trend h3 button { padding-block:7px; }
+.trend h3 button[aria-pressed=true] { background:linear-gradient(90deg,#0e304d,#0b223930); }
+.coverage strong { font-size:49px; }
 </style>

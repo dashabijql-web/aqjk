@@ -21,14 +21,14 @@ function option() {
   const main = { left: 87, right: units.length > 1 ? 85 : 42, top: 30, bottom }
   function axis(index, labels) {
     return { gridIndex: index, type: 'time', min: lo, max: hi, boundaryGap: [0, 0], splitNumber: 10,
-      axisLabel: { show: labels, hideOverlap: true, color: '#91b4d7', fontSize: 15, formatter: t => stamp(t).slice(hi - lo > 86400000 ? 5 : 11, 16) },
+      axisLabel: { show: labels, hideOverlap: true, color: '#91b4d7', fontSize: 16, formatter: t => stamp(t).slice(hi - lo > 86400000 ? 5 : 11, 16) },
       axisLine: { show: true, lineStyle: { color: '#264665' } }, axisTick: { show: false } }
   }
   if (analog.length) {
     grid.push(main)
     xAxis.push(axis(0, !switches.length))
     units.forEach((u, i) => yAxis.push({ type: 'value', gridIndex: 0, scale: true, splitNumber: 5, position: i ? 'right' : 'left',
-      name: unitText(u), nameTextStyle: { color: '#a1bcda', fontSize: 15 }, axisLabel: { color: '#aac6e2', fontSize: 15, formatter: v => String(+v.toFixed(5)) },
+      name: unitText(u), nameTextStyle: { color: units.length>1 ? props.colors[props.views.findIndex(v => v.point.analog && unitKey(v.point)===u)] : '#a1bcda', fontSize: 17 }, axisLabel: { color: '#aac6e2', fontSize: 16, showMaxLabel:false, hideOverlap:true, formatter: v => String(+v.toFixed(5)) },
       splitLine: { show: !i, lineStyle: { color: '#173653', type: 'dashed' } } }))
   }
   for (const [i, v] of switches.entries()) {
@@ -54,8 +54,13 @@ function option() {
     const yAxisIndex = sw ? units.length + switches.indexOf(view) : units.indexOf(unitKey(point))
     const line = { type: 'line', name: `${index + 1} · ${point.address || point.name}`, xAxisIndex, yAxisIndex, color, data,
       ...historySymbols(data), symbolSize: 5, connectNulls: false, step: sw ? 'end' : false,
-      lineStyle: { width: index ? 2 : 2.6, shadowColor: `${color}44`, shadowBlur: 7 }, z: 5 }
+      lineStyle: { width: index ? 2 : 2.6, shadowColor: `${color}44`, shadowBlur: 4 }, z: 5 }
     if (!index) {
+      if (!sw && src.mode==='RAW' && analog.length===1) {
+        line.areaStyle = { color:{ type:'linear', x:0,y:0,x2:0,y2:1, colorStops:[
+          {offset:0,color:`${color}35`}, {offset:1,color:`${color}02`},
+        ] } }
+      }
       line.markArea = { silent: false, data: spans.map(e => [{ xAxis: Math.max(lo, e.a), itemStyle: { color: eventColor[e.level] || '#8daae122' },
         tooltip: { formatter: () => eventInfo(e) } }, { xAxis: Math.min(hi, Math.max(e.b, e.a + (hi - lo) / 900)) }]) }
       if (!sw && (!props.zoomed || props.full)) line.markLine = { symbol: 'none', silent: true, data: guides.map(([yAxis, label, c]) => ({

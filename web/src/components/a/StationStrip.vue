@@ -14,8 +14,8 @@
       <span v-else-if="stations?.length" class="hint">点击分站筛选测点</span>
     </div>
     <div v-if="stations?.length" class="bars" aria-label="分站通讯与供电">
-      <button v-for="s in stations" :key="s.code" :class="stationLevel(s)" :aria-label="describe(s)" :aria-pressed="selected === s.code"
-        @mouseenter="hover = s.code" @focus="hover = s.code" @blur="hover = ''" @click="$emit('select', selected === s.code ? '' : s.code)" />
+      <button v-for="s in stations" :key="s.code" :class="stationLevel(s)" :title="describe(s)" :aria-label="describe(s)" :aria-pressed="selected === s.code"
+        @mouseenter="hover = s.code" @focus="hover = s.code" @blur="hover = ''" @click="$emit('select', selected === s.code ? '' : s.code)">{{ s.code }}</button>
     </div>
   </div>
 </template>
@@ -41,9 +41,9 @@ b { font-weight: 500; color: #d4eaff; white-space: nowrap; }
 span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .clear, .hint { flex: none; margin-left: auto; }
 button { color: #71eaff; border: 0; background: none; font: inherit; cursor: pointer; }
-.bars { gap: 4px; }
-.bars button { flex: 1; height: 23px; padding: 0; position: relative; }
-.bars button::after { content: ''; display: block; height: 8px; background: currentColor; opacity: .72; }
-.bars button:hover::after, .bars button[aria-pressed=true]::after { height: 15px; opacity: 1; box-shadow: 0 0 8px currentColor; }
+.bars { gap:5px; margin-top:5px; overflow-x:auto; scrollbar-width:thin; scrollbar-color:#34607d transparent; }
+.bars button { min-width:41px; flex:1 0 auto; height:35px; padding:0 2px; font:500 17px var(--num); letter-spacing:.5px; white-space:nowrap; background:#0c2137; border-bottom:2px solid currentColor; }
+.bars button:hover,.bars button[aria-pressed=true] { background:#194664; box-shadow:inset 0 0 0 1px currentColor; }
+.bars button[aria-pressed=true] { background:#183950; box-shadow:inset 0 0 0 1px white; }
 .good { color: #53cddd; }.warn { color: #ffaf54; }.unknown { color: #ab9ce7; }
 </style>

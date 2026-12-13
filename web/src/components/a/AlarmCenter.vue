@@ -8,31 +8,38 @@
       </div>
       <div v-if="expanded" class="excerpt"><button v-for="p in briefReport.points" :key="p.text" @click="brief.jump(p, briefReport.date)">{{ p.text }}</button></div>
     </section>
-    <div v-else />
+
     <div class="headline">
       <nav><button :aria-pressed="!analysis" @click="analysis=false">报警明细</button><button :aria-pressed="analysis" @click="analysis=true">统计分析</button></nav>
       <div class="totals" v-if="view"><span>报警数 <b>{{ counts.alarm }}</b> 次</span><span>进行中 <b :class="{ red:counts.live }">{{ counts.live }}</b> 条</span><span>设备故障 <b>{{ counts.fault }}</b> 次</span><span title="按所选级别已恢复记录的起止计算，缺结束或含统计补检的记录不计"><small>平均时长</small> <strong>{{ duration(counts.average) }}</strong></span></div>
-      <button class="download" :disabled="busy || !detail.length" @click="download">↓ 导出 Excel{{ detail.length > 10000 ? '（前 1 万条）' : '' }}</button>
+      <button class="download" :disabled="busy || !detail.length" @click="download"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>导出 Excel{{ detail.length > 10000 ? '（前 1 万条）' : '' }}</button>
     </div>
-    <div class="filters">
-      <div class="switches"><button v-for="[n,label] of periods" :key="n" :aria-pressed="hours===n" @click="choose(n)">{{ label }}</button></div>
-      <template v-if="hours===-1"><input aria-label="开始" type="datetime-local" v-model="a"/><span>至</span><input aria-label="结束" type="datetime-local" v-model="b"/><button @click="load()">查询</button></template>
-      <span v-else class="range">{{ view?.from.slice(5,16) }} 至 {{ view?.to.slice(5,16) }}</span>
-      <span class="spacer"/>
-      <select aria-label="计数口径" v-model="raw" @change="load()"><option :value="false">首页口径</option><option :value="true">仅同时刻去重</option></select>
-      <span v-if="view" class="hint">{{ rule }}</span>
-      <button @click="load()" :disabled="busy">刷新</button>
-    </div>
-    <div class="filters lower">
-      <div class="switches"><button v-for="(name,key) in choices" :key="key" :aria-pressed="level===key" @click="level=key; filter.type=''">{{ name }}</button></div>
-      <button :aria-pressed="filter.state==='live'" @click="filter.state=filter.state==='live'?'':'live'">仅进行中</button>
-      <span class="spacer"/>
+    <aside aria-label="报警筛选">
+      <div class="section-title">筛选条件 <button @click="reset">重置筛选</button></div>
+      <input class="search" aria-label="搜索报警" v-model="filter.q" maxlength="100" placeholder="位置、编码、原因、处置" type="search"/>
+      <div class="switches level">
+        <button v-for="(name,key) in choices" :key="key" :aria-pressed="level===key" @click="level=key; filter.type=''">{{ name }}</button>
+      </div>
+      <div class="fields">
       <select v-model="filter.area" aria-label="片区或矿井"><option value="">全部片区 / 矿井</option><optgroup v-for="region in regions" :key="region" :label="REGIONS[region].name"><option :value="region">{{ REGIONS[region].name }} · 全部</option><option v-for="m in data.mines.filter(m=>m.region===region)" :key="m.code" :value="m.code">{{ m.name }}</option></optgroup></select>
       <select v-model="filter.type" aria-label="报警类型"><option value="">全部类型</option><option v-for="name in types" :key="name">{{ name }}</option></select>
       <select v-model="filter.sensor" aria-label="传感器"><option value="">全部传感器</option><option v-for="name in sensors" :key="name">{{ name }}</option></select>
       <select v-model="filter.state" aria-label="状态"><option value="">全部状态</option><option v-for="(text,key) in states" :key="key" :value="key">{{ text }}</option></select>
-      <input class="search" v-model="filter.q" maxlength="100" placeholder="位置、编码、原因、处置" type="search"/><button @click="reset">重置</button>
-    </div>
+      </div>
+      <button class="live" :aria-pressed="filter.state==='live'" @click="filter.state=filter.state==='live'?'':'live'"><i/>仅进行中</button>
+      <div class="section-title period">查询时段 <button :disabled="busy" @click="load()">刷新</button></div>
+      <div class="switches periods"><button v-for="[n,label] of periods" :key="n" :aria-pressed="hours===n" @click="choose(n)">{{ label }}</button></div>
+      <div class="custom" v-if="hours===-1">
+        <input aria-label="开始" type="datetime-local" v-model="a"/>
+        <input aria-label="结束" type="datetime-local" v-model="b"/>
+        <button @click="load()">查询</button>
+      </div>
+      <div class="range" v-else-if="view">{{ view.from.slice(5,16) }} 至 {{ view.to.slice(5,16) }}</div>
+      <div class="count-rule">
+        <label>计数口径<select aria-label="计数口径" v-model="raw" @change="load()"><option :value="false">首页口径</option><option :value="true">仅同时刻去重</option></select></label>
+        <p v-if="view">{{ rule }}</p>
+      </div>
+    </aside>
     <div class="empty" v-if="!view">{{ failure || '正在查询报警记录…' }}</div>
     <AlarmAnalysis v-else-if="analysis && !paused && visible" :stats="stats" @history="history"/>
     <div class="records" v-else-if="!analysis" :style="{ '--rows': pageSize }">
@@ -47,7 +54,7 @@
           <small>{{ rowDuration(r,view.now) }}</small>
         </div>
         <div :title="`原因：${r.reason || '未填'}\n处置：${r.handle || '未填'}`"><span :class="{muted:!r.reason}">{{ r.reason || '—' }}</span><small v-if="r.handle">{{ r.handle }}</small></div>
-        <button @click="history(r)">查曲线 ›</button>
+        <button class="trace" @click="history(r)" title="查看测点曲线"><svg viewBox="0 0 24 24"><path d="M1 13h5l4-9 4 16 4-9h5"/></svg>查曲线</button>
       </div>
       <div v-if="!detail.length" class="empty">所选条件下暂无记录</div>
     </div>
@@ -157,25 +164,59 @@ async function download(){
 }
 </script>
 <style scoped>
-.alarm-center {grid-column:1/-1;display:grid;grid-template-rows:auto 72px 62px 68px minmax(0,1fr) 60px;min-height:0;padding:0 16px;color:#deefff}
-.brief-strip{margin-bottom:12px;padding:0 12px;background:linear-gradient(100deg,#103750,#0a2137 70%);border-left:2px solid #5ed8ea;color:#cce5f6;font-size:17px}
+.alarm-center {grid-column:1/-1;display:grid;grid-template-columns:304px minmax(0,1fr);grid-template-rows:92px auto minmax(0,1fr) 56px;column-gap:34px;min-height:0;color:#deefff}
+.brief-strip{grid-column:2;grid-row:2;margin-bottom:18px;padding:0 12px;background:linear-gradient(100deg,#103750,#0a2137 70%);border-left:2px solid #5ed8ea;color:#cce5f6;font-size:17px}
 .brief-strip div{display:flex;gap:20px;align-items:center;min-height:42px}.brief-strip button{font:inherit;color:#91def3;border:none;padding:4px 0;background:none}.brief-strip small{color:#b1cbe1}.brief-strip .summary{color:#9debff}.brief-strip i{font-style:normal;font-size:22px}.brief-strip .excerpt{align-items:stretch;padding:5px 0 12px}.excerpt button{text-align:left;line-height:1.55;color:#c9dfef;border-left:1px solid #346079;padding:0 12px;flex:1;font-size:16px}
-.headline,.totals,nav,.filters,.switches,footer {display:flex;align-items:center;gap:16px}
-.headline {justify-content:space-between;border-bottom:1px solid #25435d;padding-bottom:16px}
-button,select,input {background:#0a1d32;border:1px solid #234766;color:#bed6ef;cursor:pointer;font:inherit;padding:7px 14px;border-radius:3px;color-scheme:dark}
+.headline,.totals,nav,footer {display:flex;align-items:center;gap:16px}
+.headline { grid-row:1; grid-column:1/-1; justify-content:space-between; padding-bottom:20px; }
+aside { grid-column:1; grid-row:2/5; min-height:0; overflow:auto; scrollbar-width:thin; scrollbar-color:#254867 transparent; padding:0 23px 0 0; border-right:1px solid #19324d; font-size:17px; }
+.alarm-center > :is(.records,.empty,.analysis) { grid-column:2; grid-row:3; }
+footer { grid-column:2; grid-row:4; }
+.section-title,.count-rule label { display:flex; align-items:center; justify-content:space-between; }
+.section-title { font:22px var(--title); letter-spacing:2px; margin-bottom:12px; }
+.section-title button { background:none; border:none; color:var(--ice); font:16px var(--cn); padding:6px 0; }
+.period,.count-rule { border-top:1px solid #20394f; padding-top:20px; margin-top:19px; }
+.fields,.custom { display:grid; gap:10px; margin-top:13px; }
+.fields select,aside input,.custom button { width:100%; height:42px; }
+.live { display:flex; align-items:center; gap:11px; margin-top:13px; padding:4px 0; border:0; background:none; }
+.live i { width:30px; height:16px; border-radius:10px; background:#24415d; position:relative; }
+.live i::before { content:''; position:absolute; left:3px; top:3px; width:10px; height:10px; border-radius:50%; background:#bdcee2; transition:transform .16s; }
+.live[aria-pressed=true] { color:var(--ice); }
+.live[aria-pressed=true] i { background:#126682; }
+.live[aria-pressed=true] i::before { transform:translateX(14px); background:#89ecff; }
+.count-rule p,.range { font-size:16px; line-height:1.55; color:var(--secondary); margin-top:10px; }
+.count-rule select { max-width:178px; }
+.periods,.level { display:grid; grid-template-columns:repeat(3,1fr); gap:4px; }
+.level { margin-top:14px; grid-template-columns:repeat(3,1fr) 1.55fr; }
+.periods button,.level button { font-size:16px; padding:9px 0; background:#091b30; border:0; }
+.switches [aria-pressed=true] { color:#90ecff; background:#103451; box-shadow:inset 0 -2px #53d9ff; }
+.periods button:last-child { grid-column:span 2; }
+svg { width:20px; height:20px; stroke:currentColor; stroke-width:1.7; fill:none; vertical-align:middle; margin-right:9px; }
+
+button,select,input {background:#0a1d32;border:1px solid #234766;color:#bed6ef;cursor:pointer;font:inherit;padding:7px 14px;border-radius:1px;color-scheme:dark}
 button:enabled:hover,select:hover,input:focus {border-color:#48cced;color:white}button:disabled {opacity:.45;cursor:default}
-nav{gap:32px}nav button {background:none;border:none;font-size:26px;letter-spacing:2px;padding:12px 0;color:#7798b8}
-nav button[aria-pressed=true] {color:#edfcff;text-shadow:0 0 20px #27acf9;box-shadow:0 3px #57dcff}
-.totals {gap:0;color:#a9c4de}.totals span{padding:0 34px;border-left:1px solid #244567;line-height:34px}.totals b {font:600 37px/1 var(--num);vertical-align:-3px;color:#eefaff;margin:0 7px}.totals small {font-size:18px}.totals strong {color:#f0f9ff;font-size:23px;margin-left:14px;font-weight:500}
+nav{gap:32px}nav button {background:none;border:none;font:27px var(--title);letter-spacing:2px;padding:12px 0;color:#7798b8}
+nav button[aria-pressed=true] {color:#edfcff;box-shadow:0 3px #57dcff}
+.totals {gap:0;color:#a9c4de}.totals span{padding:0 34px;border-left:1px solid #244567;line-height:34px}.totals b {font:600 45px/1 var(--num);vertical-align:-3px;color:#eefaff;margin:0 7px}.totals small {font-size:18px}.totals strong {color:#f0f9ff;font-size:26px;margin-left:14px;font-weight:500}
 .download {color:#6de9ff;background:#0b2a43;border-color:#225375}
-.filters {font-size:17px;gap:12px}.lower {padding-bottom:14px}.spacer {flex:1}.switches {gap:0}.switches button {border-radius:0;margin-right:-1px}
-.filters [aria-pressed=true] {color:#92f1ff;background:#0d3855;border-color:#237599;z-index:1}
-.search{width:250px;cursor:text}select{max-width:205px}.range,.hint,footer{color:#87a7c6;font-size:16px}.range{margin-left:8px;font-variant-numeric:tabular-nums}
+.spacer { flex:1; }
+.search { cursor:text; }
+.search::placeholder { color:#89a8c6; }
+footer { font-size:16px; color:var(--secondary); }
 .records {display:grid;grid-template-rows:44px repeat(var(--rows),minmax(0,1fr));min-height:0}
-.line {display:grid;align-items:center;grid-template-columns:125px 390px 180px 173px 162px 1fr 106px;gap:16px;padding:0 16px;border-bottom:1px solid #142e45;font-size:18px;min-height:0}
-.line span,.line small {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.line div{min-width:0}.line small {margin-top:3px;color:#8eacc9;font-size:15px}.line time{font-variant-numeric:tabular-nums;color:#b5cde4}
-.line button {background:none;color:#60dcff;border:none;padding:7px 0}.line:not(.headings):hover{background:#102c47}
-.line em{font-weight:500;line-height:1.6;font-style:normal;font-size:16px;background:#1e3551;padding:2px 7px;margin-right:5px;display:inline-block}.ALARM em{background:#391e31;color:#ff94a2}.FAULT em{background:#35291f;color:#ffbd71}
+.line {display:grid;align-items:center;grid-template-columns:110px minmax(0,1.42fr) 155px 155px 130px minmax(0,1fr) 94px;gap:14px;padding:0 14px;border-bottom:1px solid #142e45;font-size:18px;min-height:0}
+.line span,.line small {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.line div{min-width:0}.line small {margin-top:3px;color:#8eacc9;font-size:16px}.line time{font:500 21px var(--num);letter-spacing:.5px;color:#b5cde4}
+.line button {font-size:17px;background:none;color:#60dcff;border:none;padding:7px 0}.line:not(.headings):hover{background:#102c47}
+.line em{font-weight:500;line-height:1.6;font-style:normal;font-size:17px;color:#b1c9df;padding:0;margin-right:5px;display:inline-block}.ALARM em{color:#ff94a2}.FAULT em{color:#ffbd71}
 .current.fault{background:linear-gradient(90deg,#492b1466,transparent 76%);box-shadow:inset 3px 0 #ffac52}.orange{color:#ffbd71}.current{background:linear-gradient(90deg,#37192b66,transparent 76%);box-shadow:inset 3px 0 #fa576d}.headings{background:linear-gradient(90deg,#102c45,#0a1e31);color:#9dbed9;font-size:16px}
 .empty {display:grid;place-items:center;color:#86a6c6}.records .empty{grid-row:2/-1}.red,.totals .red{color:#ff6b83}.ok{color:#79d5d7}.muted{color:#8f9eb0}.attention{color:var(--data-light)}footer button {padding:5px 12px}
+.line em+em::before { content:' / '; color:#7293ac; }
+.line:not(.headings) > span:first-child { color:#cee5ff; font-weight:500; }
+.line.current > span:first-child { color:#fff; }
+.headings span:last-child { text-align:center; }
+.brief-strip { background:linear-gradient(100deg,#10324a,#0a1c3266); }
+.brief-strip .excerpt { max-height:130px; overflow:auto; }
+.brief-strip .excerpt button { overflow-wrap:anywhere; }
+.brief-strip > div:first-child > span:first-of-type { flex-shrink:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.brief-strip > div:first-child > button { flex:none; }
 </style>

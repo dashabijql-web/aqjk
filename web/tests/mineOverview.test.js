@@ -16,7 +16,7 @@ test('切矿仅提供授权列表，报警按当前矿过滤，断线前读数�
   const html = await render({ status: 'alarm', alarmNow: 1 }, [
     { ...alarm, readingLost: true }, { ...alarm, id: 'e2', mineCode: 'B', address: '乙矿测点' },
   ])
-  expect(html.match(/aria-pressed="true"/g)).toHaveLength(3) // 当前矿、当前气体和最近结束
+  expect(html.match(/aria-pressed="true"/g)).toHaveLength(3) // 当前矿、当前气体和运行概览
   expect(html).toContain('一采区回风')
   expect(html).toContain('断线前峰值')
   expect(html).not.toContain('乙矿测点')

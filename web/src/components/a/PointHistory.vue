@@ -2,7 +2,7 @@
   <section class="history-page" aria-label="测点历史">
     <div class="heading">
       <div class="identity"><h2 :title="primary?.address">{{ primary?.address || target.address || '测点历史' }}</h2>
-        <small>{{ primary?.name }} {{ primary?.code }} {{ mock ? '模拟数据' : '北京时间' }}</small></div>
+        <small>{{ mine.name }} · {{ primary?.name }} · {{ primary?.code }} · {{ mock ? '模拟数据' : '北京时间' }}</small></div>
       <div class="ranges">
         <div v-if="segments > 1" class="segments" aria-label="复核分段">
           <button :disabled="loading || offset === segments - 1" @click="pick(-2, offset + 1)">‹ 上一段</button>
@@ -22,9 +22,11 @@
     </div>
     <div class="keyline">
       <div v-for="(p,i) in chosen" :key="p.code" class="key" :style="{color: colors[i]}">
-        <i/><span :title="p.address">{{ i + 1 }} · {{ p.address || p.name }}</span><button v-if="i" @click="remove(i)" aria-label="移除对比">×</button>
+        <i/><div class="series-name"><span :title="p.address">{{ i + 1 }} · {{ p.address || p.name }}</span>
+          <small v-if="!loading && !failure && extents[i]">{{ extents[i] }}</small>
+        </div><button v-if="i" @click="remove(i)" aria-label="移除对比">×</button>
       </div>
-      <div class="compare">
+      <div class="compare" :class="{ alignEnd:chosen.length>2 }">
         <button class="add" :disabled="chosen.length >= 4 || loading || !chosen.length" @click="adding = !adding">＋ 添加对比</button>
         <div class="options" v-if="adding">
           <input type="search" v-model="query" placeholder="搜索同矿测点位置、类型、编码" aria-label="搜索对比测点" />
@@ -61,8 +63,8 @@
             <button class="export" :disabled="!table.series.rows.length" @click="downloadCsv(table)">↓ 导出明细</button>
             <button :disabled="page === 1" @click="page--">‹</button><small>{{ page }} / {{ pages }}</small><button :disabled="page >= pages" @click="page++">›</button>
           </h3>
-          <div class="line th"><span>{{ table.point.analog ? '采集时间' : '状态起点' }}</span><span>{{ table.series.mode === 'STATS' ? '最高' : '读数' }} {{ unitText(table.point.unit) }}</span><span>{{ table.point.analog ? '平均' : '保持至' }}</span><span>{{ table.point.analog ? '最低' : '状态值' }}</span><span>状态</span></div>
-          <div class="line" v-for="r in visible" :key="r.time"><time :title="r.reportedTime ? `原标注 ${r.reportedTime}` : ''">{{ r.time }}{{ r.reportedTime ? ' *' : '' }}</time><b>{{ r.text ?? r.value ?? '—' }}</b><span>{{ r.until?.slice(5) ?? r.avg ?? '—' }}</span><span>{{ table.point.analog ? r.min ?? '—' : r.value ?? '—' }}</span><span :class="{warn:r.missing}">{{ statusText(r) }}</span></div>
+          <div class="line th" :class="{raw:table.series.mode==='RAW'}"><span>{{ table.point.analog ? '采集时间' : '状态起点' }}</span><span>{{ table.series.mode === 'STATS' ? '最高' : '读数' }} {{ unitText(table.point.unit) }}</span><span>{{ table.point.analog ? '平均' : '保持至' }}</span><span>{{ table.point.analog ? '最低' : '状态值' }}</span><span>状态</span></div>
+          <div class="line" :class="{raw:table.series.mode==='RAW'}" v-for="r in visible" :key="r.time"><time :title="r.reportedTime ? `原标注 ${r.reportedTime}` : ''">{{ r.time }}{{ r.reportedTime ? ' *' : '' }}</time><b>{{ r.text ?? r.value ?? '—' }}</b><span>{{ r.until?.slice(5) ?? r.avg ?? '—' }}</span><span>{{ table.point.analog ? r.min ?? '—' : r.value ?? '—' }}</span><span :class="{warn:r.missing}">{{ statusText(r) }}</span></div>
         </section>
         <section class="alarms"><h3>历史报警与故障<small>含标校 {{ table.events.length }} 条</small></h3>
           <div class="event-list">
@@ -133,6 +135,18 @@ const gap = computed(() => hours.value === 0 && gaps.value[0]?.find(e =>
 const plotted = computed(() => views.value.map((v, i) => {
   const spans = v.events.map(e => ({ ...e, a:tick(e.start), b:tick(e.end || (e.ongoing ? v.to : e.start)) }))
   return { ...v, spans, data:historyPlot(v.series, spans, hideCal.value, v.from, v.to, gaps.value[i]) }
+}))
+// 与实际绘制的线一致，隐藏标校后不再计入相应数值。
+const extents = computed(() => plotted.value.map(v => {
+  if (!v.point.analog) return '开关状态'
+  let min=Infinity, max=-Infinity
+  for (const {value:[,n]} of v.data) if (Number.isFinite(n)) {
+    min=Math.min(min,n)
+    max=Math.max(max,n)
+  }
+  if (min===Infinity) return '无可用读数'
+  const label = v.series.mode==='STATS' ? '五分钟峰值范围' : '曲线范围'
+  return `${label} ${min} — ${max} ${unitText(v.point.unit)}`
 }))
 const hasData = computed(() => plotted.value.some(v => v.data.some(p => p.value[1] != null)))
 const zoomed = computed(() => canZoomHistory(main.value))
@@ -239,11 +253,11 @@ watch(() => props.data, async data => {
 })
 </script>
 <style scoped>
-.history-page { grid-column: 1/-1; min-height:0; display:grid; grid-template-rows: 82px 52px 421px 1fr; gap: 9px; color:#c0d9f1; font-size:17px; }
+.history-page { grid-column: 1/-1; min-height:0; display:grid; grid-template-rows: 74px 78px 414px minmax(0,1fr); gap: 9px; color:#c0d9f1; font-size:17px; }
 .heading,.keyline,.ranges,.checks,.key,.foot,.legend,h3,article div,.options button,.custom {display:flex;align-items:center}
 .heading,.foot,.options button {justify-content:space-between}
 .identity,.key,.key span,.options button span,.panels section {min-width:0}
-h2,h3,p {margin:0} h2 {font:500 31px var(--cn);letter-spacing:1px;color:#effaff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+h2,h3,p {margin:0} h2 {font:400 34px var(--title);letter-spacing:1px;color:#effaff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 small {display:block;font:16px/1.8 var(--cn);color:#88a7c8}
 button,input,select {border:0; font:inherit;color:inherit;background:none;cursor:pointer}
 button {height:38px;padding:0 16px;white-space:nowrap}
@@ -256,16 +270,33 @@ button:disabled {cursor:default;opacity:.48} input,select {background:#091e36;bo
 .custom {right:0;gap:18px}.custom input {margin-left:10px}.options {width:435px;left:0;max-height:440px;overflow:auto}
 .options button {height:61px;text-align:left;width:100%;gap:12px;border-bottom:1px solid #183453}.options span,.key span,.warn {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .options small {font-size:14px}.options em {font-style:normal;color:#91badf}.options input {width:100%;margin-bottom:8px}
-.keyline {gap:20px;border-top:1px solid #193858}.key {gap:9px}.key button {padding:0 4px}.key i {width:18px;height:3px;background:currentColor;flex:none;box-shadow:0 0 8px currentColor}
+.keyline {gap:30px;border-top:1px solid #193858}.key {gap:9px}.key button {padding:0 4px}.key i {width:18px;height:3px;background:currentColor;flex:none;box-shadow:0 0 8px currentColor}
 .checks {margin-left:auto;gap:20px;flex:none}.checks label {display:flex;align-items:center;gap:8px;cursor:pointer}.checks input {width:16px;height:16px;accent-color:#28cbe9}
 .add,.custom button,.waiting button,.export,.checks button {color:#6ee4ff}.add,.waiting button {border:1px solid #235777}.checks button {color:#ffb47a}
 .plot {position:relative;background:linear-gradient(180deg,#06172e,#050e1d);border-top:1px solid #183a57;display:grid;grid-template-rows:1fr 38px;min-width:0}.history-chart {min-height:0;min-width:0}
 .foot {padding:0 24px;color:#92b2d3;font-size:16px;gap:26px}.legend {gap:8px;flex:none}.legend i {height:11px;width:11px;background:#ed6779;margin-left:12px}.legend i:nth-child(2) {background:#9baecc}.legend i:last-child {background:#f4ab5a}.warn {color:#ffc889}.gap {color:#ffb590}.foot .gap {white-space:nowrap}
 .panels {display:grid;grid-template-columns:1.35fr 1fr;gap:48px;min-height:0;margin-top:7px}.panels section {min-height:0;display:flex;flex-direction:column}
-h3 {font:500 21px var(--cn);color:#ecfaff;height:46px;gap:14px;flex:none;border-bottom:1px solid #1b3d5a}h3:before {content:'';width:6px;height:16px;background:#4be4fc;box-shadow:0 0 10px #28d9ef99}
+h3 {font:400 22px var(--title);color:#ecfaff;height:46px;gap:14px;flex:none;border-bottom:1px solid #1b3d5a}h3:before {content:'';width:7px;height:7px;transform:rotate(45deg);background:#4be4fc;box-shadow:0 0 10px #28d9ef99}
+h3 button,h3 select { font-family:var(--cn); }
 h3 button {font-size:18px;padding:0 10px}h3 select {font-size:16px;padding:3px 6px}.export {margin-left:auto;font-size:16px}
 .line {display:grid;grid-template-columns: 1.2fr 1fr 1fr .8fr .9fr;align-items:center;height:32px;padding:0 15px;border-bottom:1px solid #10253d;font-variant-numeric:tabular-nums}
 .line b {color:#eafaff}.th {color:#88aacf;font-size:16px;background:#081c33}.event-list {min-height:0;overflow:auto}
 article {padding:12px 8px;border-bottom:1px solid #18314d}article div {gap:19px}article b {color:#ff808f}.FAULT b {color:#ffb976}.INFO b {color:#9fb7dc}article span {margin-left:auto}article p {font-size:16px;margin-top:7px;color:#a9c6e4;overflow-wrap:anywhere}
 .waiting {grid-row:3/-1;text-align:center;padding-top:165px}.waiting p {margin:24px;color:#bbd4ef}.empty {color:#8faccb;align-self:center;text-align:center;padding:70px 10px}
+.series-name { min-width:0; }
+.series-name span,.series-name small { display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.series-name small { color:#afc8df; font-size:16px; line-height:1.6; }
+.key { font-size:19px; }
+.alignEnd .options { left:auto; right:0; }
+.ranges { background:#07182c; }
+.line.raw { grid-template-columns: 1.2fr 1fr .85fr; }
+.line.raw > :is(:nth-child(3),:nth-child(4)) { display:none; }
+.line time,article time { color:#a4bfd8; }
+.line b { font:500 21px var(--num), var(--cn); }
+.line:not(.th):hover,article:hover { background:#0b223b; }
+.line { flex:1; min-height:30px; max-height:37px; }
+article { padding:18px 12px; }
+article div { flex-wrap:wrap; row-gap:6px; }
+article span { color:var(--ink); }
+.event-list { scrollbar-width:thin; scrollbar-color:#315571 transparent; }
 </style>

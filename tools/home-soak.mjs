@@ -66,7 +66,7 @@ try {
     ['返回复核', '.trail .prev', '.reviews article'],
     ['突变试算', 'button:text-is("突变试算")', '.trial article'],
     ['统计尖峰', '.trial .kinds button:nth-child(2)', '.trial .caution'],
-    ['试算曲线', '.trial article button', '.history-chart canvas'],
+    ['试算曲线', '.trial article button:not(.inspect)', '.history-chart canvas'],
     ['首页', '.trail .close', '.center-link'],
     ['简报', '.brief-link', '.daily .point'],
     ['首页', '.daily .exit', '.center-link'],
@@ -78,6 +78,22 @@ try {
     else await link.click({ timeout: 15000 })
     await page.mouse.move(5, 5)
     await page.locator(visible).first().waitFor({ timeout: 15000 })
+    if (name === '突变试算') {
+      // 演示突升有两条，第一条刚好达线，第二条严格超过。选中后切类别不能被旧筛选覆盖。
+      const trial = page.locator('.trial')
+      const second = trial.locator('article').nth(1)
+      const time = await second.locator('time b').innerText({ timeout: 5000 })
+      await second.locator('.inspect').click()
+      await trial.locator('.sample h4').filter({ hasText:time }).waitFor({ timeout: 5000 })
+      await trial.locator('input[type=checkbox]').check()
+      if (await trial.locator('article').count() !== 1 || await trial.locator('time b').innerText() !== time) {
+        throw new Error('严格超过筛选未保留预期候选')
+      }
+    }
+    if (name === '统计尖峰') {
+      await page.locator('.trial .sample h4').filter({ hasText:'尖峰依据' }).waitFor({ timeout: 5000 })
+      if (!await page.locator('.trial input[type=checkbox]').isChecked()) throw new Error('切换试算类别丢失严格超过条件')
+    }
     if (mode === 'full' && (name === '统计' || name === '返回统计')) {
       const expanded = name === '统计'
       await page.locator('.brief-strip .summary').click({ timeout: 15000 })
