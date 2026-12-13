@@ -78,6 +78,18 @@ try {
     else await link.click({ timeout: 15000 })
     await page.mouse.move(5, 5)
     await page.locator(visible).first().waitFor({ timeout: 15000 })
+    if (mode === 'full' && (name === '统计' || name === '返回统计')) {
+      const expanded = name === '统计'
+      await page.locator('.brief-strip .summary').click({ timeout: 15000 })
+      await page.waitForFunction(open => {
+        if (document.querySelector('.brief-strip .summary')?.getAttribute('aria-expanded') !== String(open)) return false
+        const plots = [...document.querySelectorAll('.analysis .plot')]
+        return plots.length === 2 && plots.every(p => {
+          const chart = p.querySelector('canvas')
+          return chart && p.clientHeight > 0 && Math.abs(p.clientHeight - chart.clientHeight) <= 1
+        })
+      }, expanded, { timeout: 5000 })
+    }
     if (name === '首页' && await page.locator('.overview,.daily').count()) throw new Error('浮层未关闭')
     return name
   }

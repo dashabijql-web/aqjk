@@ -133,7 +133,7 @@ java -cp "$out:$OJDBC" YcbjLatency 60 "$out/day.tsv"
 
 ### Edge 全流程轮换
 
-`node tools/home-soak.mjs 新文件.jsonl 86400 msedge full` 在独立演示副本里做 19 步轮换。以 `drill` 为基础增加异常复核、局扇矿报曲线、突变试算、统计尖峰、试算曲线和每日简报。用 70 秒做两轮快速预检，查看 `python3 -B tools/soak_report.py browser 新文件.jsonl` 的页面和顺序。长测使用实际时间，快速预检不能替代长测。工具启用浏览器沙箱，Mac 上的 Edge 159 在本机需要该设置才能正常绘制画布。Windows 的临时开发副本使用目录联接。
+`node tools/home-soak.mjs 新文件.jsonl 86400 msedge full` 在独立演示副本里做 19 步轮换。统计页展开简报，从高频测点曲线返回后收起，两次都核对图表高度。以 `drill` 为基础增加异常复核、局扇矿报曲线、突变试算、统计尖峰、试算曲线和每日简报。用 70 秒做两轮快速预检，查看 `python3 -B tools/soak_report.py browser 新文件.jsonl` 的页面和顺序。长测使用实际时间，快速预检不能替代长测。工具启用浏览器沙箱，Mac 上的 Edge 159 在本机需要该设置才能正常绘制画布。Windows 的临时开发副本使用目录联接。
 
 ### 单矿断传恢复
 
