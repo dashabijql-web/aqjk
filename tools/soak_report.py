@@ -1,5 +1,6 @@
 """只读 A9 分钟采样与后台日志。即使采样满时也要人工检查内存趋势和异常。"""
 import argparse
+import gzip
 from collections import defaultdict
 from datetime import datetime
 import json
@@ -174,11 +175,20 @@ def backend(lines):
                          for (db, query), (n, e, t, m) in sorted(totals.items())])
 
 
+def log_lines(paths):
+    """按指定顺序逐行读取轮转归档和当前文件，保留横跨文件的同一批次。"""
+    for path in paths:
+        reader = gzip.open if path.suffix == '.gz' else open
+        with reader(path, 'rt', encoding='utf8') as stream:
+            yield from stream
+
+
 if __name__ == '__main__':
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('kind', choices=('browser', 'backend'))
-    cli.add_argument('path', type=Path)
+    cli.add_argument('paths', type=Path, nargs='+', help='后端按时间从旧到新，可含 .gz。浏览器只传一份。')
     args = cli.parse_args()
-    with args.path.open(encoding='utf8') as stream:
-        result = (browser if args.kind == 'browser' else backend)(stream)
+    if args.kind == 'browser' and len(args.paths) != 1:
+        cli.error('浏览器只接受单次观测文件')
+    result = (browser if args.kind == 'browser' else backend)(log_lines(args.paths))
     print(json.dumps(result, ensure_ascii=False, indent=2))

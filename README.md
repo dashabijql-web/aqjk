@@ -86,7 +86,7 @@ npm run build      # 产物在 web/dist（入口是登录页，首页和演示�
 
 整套页面观测用 `node tools/home-soak.mjs /tmp/aqjk-drill.jsonl 86400 chrome drill`。在单矿、测点、历史、首页、报警明细、统计、高频曲线和返回统计之间循环，每分钟操作一次，按 `screen` 比较同一页面分时低点。小于三分钟的试跑会加速切页，`unchanged` 包含正常的刷新间隔，不作长测验收。
 
-`python3 -B tools/soak_report.py browser 文件.jsonl` 或 `python3 -B tools/soak_report.py backend 后端日志` 只读汇总单次运行。`covered24h` 表示采样覆盖时间满足检查条件。浏览器需要结束记录和实际运行满时，按页面对照 `hourlyLow`，仅使用序号小于 `fullHours` 的完整小时。后台按进程启动标识查重启，要求每批有三库查询，平均耗时用调用次数加权，原始批次均值已向下取整至微秒。工具暂以浏览器间隔超过 90 秒、后台超过 360 秒作为需排查的空档。验收另查 `errors`、`unchanged`、内存和 DOM 趋势、慢查询及补算日志。轮转日志须按时间合并同一进程的完整记录后检查。
+`python3 -B tools/soak_report.py browser 文件.jsonl` 或 `python3 -B tools/soak_report.py backend 后端日志` 只读汇总单次运行。`covered24h` 表示采样覆盖时间满足检查条件。浏览器需要结束记录和实际运行满时，按页面对照 `hourlyLow`，仅使用序号小于 `fullHours` 的完整小时。后台按进程启动标识查重启，要求每批有三库查询，平均耗时用调用次数加权，原始批次均值已向下取整至微秒。工具暂以浏览器间隔超过 90 秒、后台超过 360 秒作为需排查的空档。验收另查 `errors`、`unchanged`、内存和 DOM 趋势、慢查询及补算日志。轮转日志按同一进程从旧到新依次传入，例如 `python3 -B tools/soak_report.py backend aqjk.log.2026-12-12.0.gz aqjk.log`。同一天有多个分卷时按数字顺序逐个列出。工具逐行读取，不解压到磁盘。若已跨日，请先核对分卷是否齐全。
 
 浏览器报告按页面分别给出 `heapMiB`（JS 已用堆）、`heapCapacityMiB`（堆容量）、`embedderHeapMiB` 和 `backingStorageMiB`。后两项沿用浏览器原始计数，不能用来推断整个浏览器的常驻内存。某项数据不全时该页该项为 null。后端 `committedMiB` 为 JVM 已提交的堆容量。各项独立看走势，勿相加。
 

@@ -1,7 +1,10 @@
+import gzip
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from datetime import datetime, timedelta, timezone
-from soak_report import DAY, FULL, browser, backend
+from soak_report import DAY, FULL, browser, backend, log_lines
 
 
 class ReportTest(unittest.TestCase):
@@ -111,3 +114,19 @@ class ReportTest(unittest.TestCase):
         replay = backend(rows+[stats])['completedReplays'][0]
         self.assertEqual(replay['rows'],41411)
         self.assertEqual(replay['statsAt'],prefix.split()[0])
+
+    def test_rolling_archives_continue_same_batch_and_detect_misordered_files(self):
+        batches = list(self.batch(60000)) + list(self.batch(360000)) + list(self.batch(660000))
+        with TemporaryDirectory() as tmp:
+            a, b, current = [Path(tmp)/name for name in ('day.0.gz', 'day.1.gz', 'app.log')]
+            a.write_bytes(gzip.compress(('\n'.join(batches[:6])+'\n').encode()))
+            b.write_bytes(gzip.compress(('\n'.join(batches[6:8])+'\n').encode()))
+            current.write_text('\n'.join(batches[8:]),encoding='utf8')
+            self.assertEqual(backend(log_lines([a,b,current])), backend(batches))
+            for files in ([b,a,current], [a,b,current,current]):
+                with self.assertRaises(ValueError):
+                    backend(log_lines(files))
+            self.assertEqual(backend(log_lines([a,current]))['incompleteBatches'],1)
+            b.write_bytes(b'broken')
+            with self.assertRaises(gzip.BadGzipFile):
+                backend(log_lines([a,b,current]))
