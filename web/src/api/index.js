@@ -34,12 +34,14 @@ export async function fetchScreen(mock) {
   return getData('screen')
 }
 
-export async function fetchPoints(mock, mine, data, signal) {
+export async function fetchPoints(mock, mine, data, signal, sensors = []) {
   if (mock) {
     if (Date.now() >= LINKDOWN_AT) throw new Offline('演示：连接中断')
     return (await import('../mock/points')).mockPoints(mine, data)
   }
-  const result = await getData(`mine/points?mineCode=${encodeURIComponent(mine.code)}`, signal)
+  const params = new URLSearchParams({ mineCode:mine.code })
+  for (const code of sensors) params.append('eventSensor',code)
+  const result = await getData(`mine/points?${params}`, signal)
   if (result.mineCode !== mine.code) throw new Error('矿井不一致')
   return result
 }

@@ -10,6 +10,6 @@ public record HistoryView(String mineCode, String from, String to, MinePoints.Po
             boolean missing, boolean calibration, boolean conflict, int segment, String reportedTime) {
         Row through(String at) { return new Row(time, at, value, min, avg, status, text, missing, calibration, conflict, segment, reportedTime); }
     }
-    public record Event(String type, String name, String level, String start, String end, boolean ongoing, Double peak,
+    public record Event(String id, String mergedFrom, String type, String name, String level, String start, String end, boolean ongoing, Double peak,
             String source, MineReport report, boolean estimated, boolean low) {}
 }

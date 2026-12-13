@@ -2,6 +2,7 @@ package com.xkjt.aqjk.screen;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import com.xkjt.aqjk.oracle.DbTime;
 import com.xkjt.aqjk.screen.MineFacts.LiveAlarm;
@@ -10,7 +11,7 @@ import com.xkjt.aqjk.screen.ScreenView.PartView;
 
 /** 单矿详情。points 为 null 表示实时表还没载入，空列表才是没有有效测点。 */
 public record MinePoints(String mineCode, String updateTime, Boolean offline, PartView realtime, PartView alarms, List<Point> points,
-        List<StationStatus> stations) {
+        List<StationStatus> stations, Map<String, List<HistoryView.Event>> historyEvents) {
     /** online 是首页的“有数据”口径；即使在线，报断线、超量程等时也不能把原始值当作当前读数。 */
     public record Point(String code, String station, String type, String name, String kind, String address,
             boolean analog, String unit, Double alarmMin, Double alarmMax, Double cutoffMax, String alarmText,

@@ -114,8 +114,12 @@ class HistoryEvents {
 
     List<HistoryView.Event> forPoint(AuthorizedMines am, MineFacts mine, Point p, LocalDateTime start, LocalDateTime end) {
         var result = load(am, mine, start, end);
-        return result.events().stream().filter(e -> p.code().equals(e.sensor()))
-                .map(e -> new HistoryView.Event(e.type(), Codes.typeName(e.type(), e.sensorType()), e.level().name(),
+        return forSensor(result, p.code());
+    }
+
+    static List<HistoryView.Event> forSensor(Result result, String sensor) {
+        return result.events().stream().filter(e -> sensor.equals(e.sensor()))
+                .map(e -> new HistoryView.Event(e.key(), e.mergedFrom(), e.type(), Codes.typeName(e.type(), e.sensorType()), e.level().name(),
                         DbTime.fmt(e.start()), e.hasConfirmedEnd() ? DbTime.fmt(e.end()) : null, !e.ended() && result.active().contains(e.key()),
                         e.maxValue(), e.source(), e.report(), e.estimated(), e.low())).toList();
     }

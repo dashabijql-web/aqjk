@@ -214,6 +214,23 @@ class ScreenApiTest {
     }
 
     @Test
+    void 历史补点仅所选矿有效测点_同库其他矿和超出四点拒绝() throws Exception {
+        var session = login("xinan");
+        var sensor = code(XINAN, "0004", "A1");
+        String json = mvc.perform(get("/api/mine/points").param("mineCode", XINAN).param("eventSensor", sensor).session(session))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.historyEvents.*").isArray())
+                .andExpect(jsonPath("$.historyEvents['" + sensor + "'].length()").value(1))
+                .andExpect(jsonPath("$.historyEvents['" + sensor + "'][0].ongoing").value(true))
+                .andExpect(jsonPath("$.historyEvents['" + sensor + "'][0].peak").value(43.0))
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        for (Mine m : props.mines()) if (!XINAN.equals(m.code())) assertNoMine(json, m);
+        mvc.perform(get("/api/mine/points").param("mineCode", XINAN).session(session)
+                .param("eventSensor", sensor, code(ZHANG, "0004", "A1"))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/mine/points").param("mineCode", XINAN).session(session)
+                .param("eventSensor", sensor, sensor, sensor, sensor, sensor)).andExpect(status().isForbidden());
+    }
+
+    @Test
     void 没登录401_一个矿都没分的账号403() throws Exception {
         mvc.perform(get("/api/screen")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/screen").session(login("nomine"))).andExpect(status().isForbidden()); // 不悄悄给空的

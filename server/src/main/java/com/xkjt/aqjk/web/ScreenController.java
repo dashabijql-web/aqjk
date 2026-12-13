@@ -1,5 +1,7 @@
 package com.xkjt.aqjk.web;
 
+import java.util.List;
+
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -30,8 +32,9 @@ public class ScreenController {
 
     @RequireMineScope
     @GetMapping("/api/mine/points")
-    public MinePoints points(@AuthenticationPrincipal AqjkUser user, @RequestParam String mineCode) {
-        return projector.points(guard.require(user, mineCode));
+    public MinePoints points(@AuthenticationPrincipal AqjkUser user, @RequestParam String mineCode,
+            @RequestParam(required = false) List<String> eventSensor) {
+        return projector.points(guard.require(user, mineCode), eventSensor == null ? List.of() : eventSensor);
     }
 
     @RequireMineScope

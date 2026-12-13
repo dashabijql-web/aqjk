@@ -207,7 +207,7 @@ watch(() => props.data, async data => {
   refresh = job
   const timer = setTimeout(() => job.abort(), 8500)
   try {
-    const snap = await fetchPoints(props.mock, props.mine, data, job.signal)
+    const snap = await fetchPoints(props.mock, props.mine, data, job.signal, views.value.map(v => v.point.code))
     if (refresh !== job || job.signal.aborted) return
     stale.value = !snap.points || !snap.updateTime || snap.offline
     if (stale.value || snap.updateTime <= to.value) return
@@ -216,7 +216,10 @@ watch(() => props.data, async data => {
     from.value = a; to.value = b
     views.value = views.value.map(v => {
       const next = appendLive(v, snap.points.find(p => p.code === v.point.code), a, b)
-      if (!props.mock && !props.mine.dq?.alFrozen && props.mine.alarmNow != null) next.events = updateEvents(v, data.alarms, a, b)
+      if (!props.mock && !props.mine.dq?.alFrozen && snap.alarms?.loaded && snap.historyEvents) {
+        next.events = updateEvents(v, snap, a, b)
+        next.alarmsLoaded = true
+      }
       return next
     })
   } catch (e) { if (refresh === job) { stale.value = true; lost(e) } } finally { clearTimeout(timer); if (refresh === job) refresh = null }

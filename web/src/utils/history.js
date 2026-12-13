@@ -1,4 +1,3 @@
-import { notRecovered } from './alarmText'
 import { parseTime as tick, stamp } from './format'
 
 export { tick, stamp }
@@ -148,22 +147,22 @@ export function appendLive(view, point, from, to) {
   return { ...view, from, to, series: { ...view.series, rows, plot } }
 }
 
-// 只更新能由首页快照确认的记录。掉出最近列表时仍无结束时间的，不能按已恢复处理。
-export function updateEvents(view, alarms, from, to) {
-  const matching = alarms.filter(a => a.sensorCode && a.sensorCode === view.point.code && a.mineCode === view.mineCode)
-  const events = view.events.filter(e => (e.end || (e.ongoing ? to : e.start)) >= from).map(e => {
-    if (!e.ongoing || e.end) return e
-    const row = matching.find(a => a.start === e.start && a.type === e.type)
-    if (row?.end) return { ...e, ongoing: false, end: notRecovered(row) ? null : row.end, peak: row.value ?? e.peak, report: row.report || e.report }
-    const active = matching.some(a => a.ongoing && ((a.type === e.type && a.start === e.start) || a.companions?.includes(e.type)))
-    return active ? e : { ...e, ongoing: false }
-  })
-  for (const a of matching) {
-    if (a.start >= to || (a.end || to) < from || events.some(e => e.start === a.start && e.type === a.type)) continue
-    events.push({ type: a.type, name: a.typeName, level: a.level.toUpperCase(), start: a.start, end: notRecovered(a) ? null : a.end, ongoing: a.ongoing,
-      peak: a.ongoing ? null : a.value, source: a.source, report: a.report, estimated: a.durationEstimated, low: a.low })
+// 初查年表可能比采集快照新。保留已确认的结束时间，迟到的矿报接替原平台事件。
+export function updateEvents(view, snapshot, from, to) {
+  const rows = snapshot.historyEvents?.[view.point.code]
+  if (view.mineCode !== snapshot.mineCode || !Array.isArray(rows)) return view.events
+  const events = new Map(view.events.map(e => [e.id, e]))
+  for (const e of rows) {
+    if (e.start >= to) continue
+    if (e.mergedFrom) events.delete(e.mergedFrom)
+    const old = events.get(e.id)
+    if (old?.end && !e.end) continue
+    events.set(e.id, { ...e, peak:e.peak ?? old?.peak, report:e.report ?? old?.report })
   }
-  return events.sort((a,b) => b.start.localeCompare(a.start))
+  const active = new Set(rows.filter(e => e.ongoing).map(e => e.id))
+  return [...events.values()].map(e => e.ongoing && !active.has(e.id) ? { ...e, ongoing:false } : e)
+    .filter(e => e.start < to && (e.end || (e.ongoing ? to : e.start)) >= from)
+    .sort((a,b) => b.start.localeCompare(a.start))
 }
 
 // 线索的覆盖时间过长时看最后一次命中前后的读数，避免超出查询窗口。

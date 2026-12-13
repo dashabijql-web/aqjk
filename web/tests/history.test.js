@@ -61,16 +61,35 @@ test('真接口不回退演示，拒绝不同测点响应，会话丢失交回�
   await expect(fetchHistory(false,mine,point,start,end)).rejects.toThrow('503')
 })
 
-test('补点期间报警收到结束时间才写恢复，其他矿同名测点无效', async () => {
+test('补点带回标校、伴生和反复记录，按事件标识核实结束与迟到矿报', async () => {
   const { updateEvents } = await import('../src/utils/history')
-  const event = { type:'001', start, ongoing:true, end:null }
+  const event = { id:'first', type:'001', start, ongoing:true, end:null }
   const view = { mineCode:'A', point, events:[event] }
-  const ended = { ...event, end, ongoing:false, sensorCode:'a', mineCode:'A' }
-  expect(updateEvents(view,[ended],start,end)[0]).toMatchObject({ end,ongoing:false })
-  const interrupted = { ...ended, level:'alarm', closeReason:'REPLAY_END' }
-  expect(updateEvents(view,[interrupted],start,end)[0]).toMatchObject({ end:null,ongoing:false })
-  expect(updateEvents({ ...view,events:[] },[interrupted],start,end)[0]).toMatchObject({ end:null,ongoing:false })
-  expect(updateEvents(view,[{ ...ended,mineCode:'B' }],start,end)[0]).toMatchObject({ end:null,ongoing:false })
+  const snap = (...rows) => ({mineCode:'A',historyEvents:{a:rows}})
+  const ended = { ...event, end, ongoing:false }
+  expect(updateEvents(view,snap(ended),start,end)[0]).toMatchObject({end, ongoing:false})
+  expect(updateEvents(view,snap(),start,end)[0]).toMatchObject({end:null, ongoing:false})
+  expect(updateEvents(view,{...snap(ended),mineCode:'B'},start,end)).toEqual([event])
+  expect(updateEvents(view,{mineCode:'A'},start,end)).toEqual([event])
+  const second = {...event, id:'second', start:stamp(tick(start)+60000)}
+  const cal = {...ended, id:'cal', type:'007'}
+  const cutoff = {...second, id:'cut', type:'002',start:stamp(tick(start)+61000)}
+  const result = updateEvents(view,snap(ended,second,cal,cutoff),start,end)
+  expect(result.map(e=>e.id)).toEqual(['cut','second','first','cal'])
+  expect(result[2].end).toBe(end)
+  const mine = {...second,mergedFrom:event.id}
+  expect(updateEvents(view,snap(mine),start,end).map(e=>e.id)).toEqual(['second'])
+  expect(updateEvents({...view,events:[ended]},snap(event),start,end)).toEqual([ended])
+  expect(updateEvents(view,snap({...ended,end:null}),start,end)[0]).toMatchObject({end:null,ongoing:false})
+  expect(updateEvents(view,snap({...event,start:end,id:'later'}),second.start,end)).toEqual([])
+})
+
+test('只在历史刷新请求所选测点，编码保留，拒绝不同矿的响应', async()=>{
+  const { fetchPoints } = await import('../src/api')
+  const request = vi.fn().mockResolvedValue({status:200,ok:true,json:async()=>({mineCode:'B'})})
+  vi.stubGlobal('fetch',request)
+  await expect(fetchPoints(false,mine,{},null,['a','b+c'])).rejects.toThrow('矿井不一致')
+  expect(request.mock.calls[0][0]).toBe('./api/mine/points?mineCode=A&eventSensor=a&eventSensor=b%2Bc')
 })
 
 test('复核时段保留前后半小时，长时间未更新只看最近一天',()=>{

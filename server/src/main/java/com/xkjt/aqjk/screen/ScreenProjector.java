@@ -22,6 +22,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import com.xkjt.aqjk.auth.scope.AuthorizedMines;
+import com.xkjt.aqjk.auth.scope.MineAccessDeniedException;
 import com.xkjt.aqjk.config.AqjkProperties;
 import com.xkjt.aqjk.config.AqjkProperties.Mine;
 import com.xkjt.aqjk.config.AqjkProperties.Region;
@@ -149,12 +150,27 @@ public class ScreenProjector {
 
     /** 只投影指定矿；不因同库而带出别的矿，也不触发数据库查询。 */
     public MinePoints points(AuthorizedMines am) {
+        return points(am, List.of());
+    }
+
+    public MinePoints points(AuthorizedMines am, List<String> sensors) {
         var scope = single(am);
-        if (scope == null) return new MinePoints(am.codes().iterator().next(), null, null, part(Part.NEVER), part(Part.NEVER), null, null);
+        if (scope == null) return new MinePoints(am.codes().iterator().next(), null, null, part(Part.NEVER), part(Part.NEVER), null, null, null);
         var db = scope.snapshot();
         var m = scope.facts();
+        // 仅历史页按测点带回原始事件。首页会合并反复、伴生和最近恢复，不能用来更新曲线。
+        Map<String, List<HistoryView.Event>> history = null;
+        if (!sensors.isEmpty() && m.points() != null) {
+            if (sensors.size() > 4 || sensors.stream().anyMatch(code -> m.points().stream().noneMatch(p -> p.code().equals(code))))
+                throw new MineAccessDeniedException("历史补点仅限本矿在册的最多四个测点");
+            if (m.events() != null) {
+                var result = new HistoryEvents.Result(m.events(), HistoryEvents.activeKeys(m));
+                history = new HashMap<>();
+                for (String sensor : sensors) history.put(sensor, HistoryEvents.forSensor(result, sensor));
+            }
+        }
         return new MinePoints(m.code(), m.realtimeLoaded() ? DbTime.fmt(db.now()) : null,
-                m.realtimeLoaded() ? m.offline() : null, part(db.realtime()), part(db.alarms()), m.points(), m.stationStatus());
+                m.realtimeLoaded() ? m.offline() : null, part(db.realtime()), part(db.alarms()), m.points(), m.stationStatus(), history);
     }
 
     /** 缓存里的那份（serverTime 是 null）。 */
