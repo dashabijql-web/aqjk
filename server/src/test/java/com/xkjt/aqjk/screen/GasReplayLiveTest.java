@@ -30,7 +30,10 @@ import com.xkjt.aqjk.config.DbSettings;
 import com.xkjt.aqjk.oracle.DbTime;
 import com.xkjt.aqjk.oracle.OracleDb;
 import com.xkjt.aqjk.oracle.OracleProperties;
+import com.xkjt.aqjk.oracle.Table;
+import com.xkjt.aqjk.oracle.TableCatalog;
 import com.xkjt.aqjk.oracle.TableCatalog.Family;
+import com.xkjt.aqjk.screen.Rows.Alarm;
 import com.xkjt.aqjk.screen.Rows.Sensor;
 
 /** 只读离线回放。每次只开一个库，统计每次一小时，日表每次 15 分钟，按天落压缩文件。输出目录在仓库外。 */
@@ -56,6 +59,42 @@ class GasReplayLiveTest {
         if (!Files.readString(marker).trim().equals(end.toLocalDate().toString()))
             throw new IllegalStateException("禁止拼接不同回放日期的缓存");
         return dir;
+    }
+
+    // 单独查离线窗口，不能按运行当天推算年表。起点前还要覆盖原始值的 7 小时和遮挡的 15 分钟。
+    static final String EVENT_SQL = "select /*+ FULL(a) */ " + OracleSource.ALARM_COLS + " from %s a"
+            + " where a.MINE_CODE in (%s) and (a.STARTTIME >= ? or a.ENDTIME is null or a.ENDTIME >= ?)";
+
+    static List<Table> eventTables(TableCatalog tables, LocalDateTime start, LocalDateTime now) {
+        var result = new ArrayList<Table>();
+        // 另向前查一个年表，保留上年开始、本年结束的长事件。窗口所需的年表看不到时停止提取。
+        tables.at(Family.SENSOR_ALARM, start.minusDays(2).minusYears(1)).ifPresent(result::add);
+        for (var part : tables.split(Family.SENSOR_ALARM, start.minusDays(2), now.plusSeconds(1))) {
+            if (!part.exists()) throw new IllegalStateException("缺报警年表 " + part.name());
+            result.add(part.table());
+        }
+        if (now.plusDays(1).getYear() != now.getYear())
+            tables.at(Family.SENSOR_ALARM, now.plusDays(1)).ifPresent(result::add);
+        return result;
+    }
+
+    static Object[] eventParams(List<String> codes, LocalDateTime start) {
+        var params = new ArrayList<>(codes);
+        params.add(DbTime.fmt(start.minusDays(2)));
+        params.add(DbTime.fmt(start.minusHours(7).minusMinutes(15)));
+        return params.toArray();
+    }
+
+    private static List<Alarm> eventRows(OracleDb db, List<Mine> mines, LocalDateTime start, LocalDateTime now) {
+        var tables = eventTables(db.tables(), start, now);
+        var params = eventParams(mines.stream().map(Mine::code).toList(), start);
+        var marks = String.join(",", Collections.nCopies(mines.size(), "?"));
+        return db.online("F0 回放遮挡", session -> {
+            var rows = new ArrayList<Alarm>();
+            for (var table : tables)
+                session.each(EVENT_SQL.formatted(table.name(), marks), OracleSource.alarmInto(rows), params);
+            return rows;
+        });
     }
 
     @Test
@@ -98,14 +137,17 @@ class GasReplayLiveTest {
                             s.address(), s.alarmMax(), s.unit(), rt.now());
                 });
                 var book = new AlarmBook();
-                var load = src.alarmsFull(start.minusDays(2));
-                book.replaceAll(load.rows());
+                book.replaceAll(eventRows(db, mines, start, rt.now()));
                 var events = book.events(sensors::get, rules);
                 var keys = new SnapshotBuilder(rules, cp).mineLive(rt.sensors(), events, rt.now(), null, Map.of(), Set.of()).keys();
                 var closed = SnapshotBuilder.closeOrphans(events, keys, rt.now(), DetectProperties.defaults().calibrateStuck());
                 write(dir, key + "-events", w -> {
-                    for (var e : closed) if (sensors.containsKey(e.sensor())) row(w, e.sensor(), e.type(), e.start(), e.until(rt.now()));
+                    for (var e : closed) {
+                        var point = sensors.get(e.sensor());
+                        if (point != null && point.mine().equals(e.mine())) row(w, e.sensor(), e.type(), e.start(), e.until(rt.now()));
+                    }
                 });
+                if (Boolean.getBoolean("aqjk.gas.eventsOnly")) continue;
                 for (var day = start.minusDays(1); !day.isAfter(end); day = day.plusDays(1)) {
                     var from = day.isBefore(start) ? start.minusHours(8) : day;
                     var to = day.equals(end) ? end.plusHours(1) : day.plusDays(1);
