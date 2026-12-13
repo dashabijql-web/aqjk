@@ -25,7 +25,7 @@
         <div v-else-if="mine.status === 'unknown'" class="r3 dq">{{ mine.dq?.state === 'loading' ? '数据载入中…' : mine.lastTime != null ? '报警数据没取到，有没有报警暂时不知道' : '数据库连接中断，暂时取不到这个矿的数据' }}</div>
         <div v-else-if="mine.status !== 'offline' && gone.length" class="r3 hot alarm"><span class="w">测点已失效，未收到结束：{{ what(gone[0].alarm) }}</span><em>{{ gone[0].alarm.address }}</em></div>
         <div v-else class="r3">今日报警 <b class="num">{{ mine.alarmToday ?? '—' }}</b> 次 · 故障 <b class="num">{{ mine.faultToday ?? '—' }}</b> 次</div>
-        <div class="r4"><span v-if="rtFrozen" class="dq">数据停在 {{ mine.dq.rtP.stop }}（{{ lagText(mine.dq.rtP.lag) }}）</span><span v-else>最后上传 {{ ago(mine.lastTime, serverNow(now) - (mine.dbOffset || 0)) }}</span><span class="act" :class="{ hot: live.length, fault: live.length && live.every((a) => a.level === 'fault') }">{{ actText }}</span></div>
+        <div class="r4"><span v-if="rtFrozen" class="dq">数据停在 {{ mine.dq.rtP.stop }}（{{ lagText(mine.dq.rtP.lag) }}）</span><span v-else>最后上传 {{ ago(mine.lastTime, serverNow(now) - (mine.dbOffset || 0)) }}</span><span class="r4-acts"><button type="button" class="drill-btn" @click.stop="$emit('drill', mine.code, mine.name)">单矿详情 ›</button><span class="act" :class="{ hot: live.length, fault: live.length && live.every((a) => a.level === 'fault') }">{{ actText }}</span></span></div>
       </div>
     </Transition>
   </Teleport>
@@ -49,7 +49,7 @@ const props = defineProps({
   instant: Boolean, // 不要淡入（截图参数 ?tip= 用：无头 Chrome 里过渡动画停在开头，截出来是半透明的）
   left: Boolean, // 标牌在点位左边：提示框往左伸，缩在自己标牌底下，少盖邻矿（新安左边是空的，右边挨着郭家河）
 })
-defineEmits(['enter', 'leave', 'pick'])
+defineEmits(['enter', 'leave', 'pick', 'drill'])
 const now = useNow()
 const box = ref(null)
 const h = ref(96) // 提示框高度，弹出后现量（翻面要用）
@@ -148,7 +148,20 @@ const actText = computed(() => (!live.value.length ? '切至巡视卡 ›' : liv
 .r3 em { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-style: normal; color: #7f9cbd; }
 .r3 .du { flex: none; font-size: 13px; font-weight: 500; color: #a9bdd2; }
 .more { font-size: 12px; line-height: 18px; color: #8fa8c4; }
-.r4 { display: flex; justify-content: space-between; gap: 8px; margin-top: 2px; color: #7f9cbd; }
+.r4 { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 3px; color: #7f9cbd; }
+.r4-acts { display: inline-flex; align-items: center; gap: 8px; }
+.drill-btn {
+  padding: 0 6px;
+  font-family: inherit;
+  font-size: 11.5px;
+  line-height: 18px;
+  color: #8fe9ff;
+  background: rgba(34, 228, 255, 0.14);
+  border: 1px solid rgba(79, 216, 255, 0.42);
+  border-radius: 2px;
+  cursor: pointer;
+}
+.drill-btn:hover { color: #fff; background: rgba(34, 228, 255, 0.28); }
 .r4 .act { color: #8fb0d2; }
 .r4 .act.hot { color: #ff8091; }
 .r4 .act.fault { color: #ffb066; }

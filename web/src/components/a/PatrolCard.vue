@@ -77,7 +77,10 @@
     <div class="ft">
       <span v-if="rtFrozen" class="dqs">数据停于 {{ dq.rtP.stop }}（{{ lagText(dq.rtP.lag) }}）</span>
       <span v-else>最后上传 {{ ago(mine.lastTime, dbNow) }}</span>
-      <span v-if="total > 1">{{ paused ? '巡视已暂停' : `自动巡视 ${index + 1}/${total}` }}</span>
+      <span class="ft-r">
+        <span v-if="total > 1" class="pt-st">{{ paused ? '巡视已暂停' : `自动巡视 ${index + 1}/${total}` }}</span>
+        <button type="button" class="drill-lk" title="打开该矿全景概览与全矿测点" @click.stop="$emit('open-mine', mine.code, mine.name)">全矿详情 ›</button>
+      </span>
     </div>
     <!-- 进度条：走满就换下一个矿（每次重新计时 cycle 加一，进度条从头走）；只看一个矿时不巡视，不画 -->
     <div v-if="total > 1" class="bar"><i :key="cycle" :class="{ run: !paused }" :style="{ animationDuration: period + 'ms' }" /></div>
@@ -105,7 +108,7 @@ const props = defineProps({
   updateTime: { type: String, default: '' }, // 数据更新时间：曲线最后一个点是这一刻所在的整点（不用浏览器自己的钟，跨整点时差 1 分钟会错 1 小时）
   db: { type: Object, default: null }, // 这个矿所在库的状态（useDataHealth 的 dbHealth）：曲线载入了没有
 })
-defineEmits(['pop-hover', 'pop-pin', 'pop-leave'])
+defineEmits(['pop-hover', 'pop-pin', 'pop-leave', 'open-mine'])
 const el = ref(null)
 const now = useNow()
 // 这个矿进行中的报警、故障（和右上、浮框一个取法）
@@ -309,7 +312,20 @@ onIntroAt(T.wing + 2 * T.wingStep, replay)
 .pk b { font-family: var(--num); font-size: 15px; font-weight: 600; color: #cfe6ff; }
 .pk b.over { color: #ff6b7f; }
 .pk.dqs { color: var(--data-light); }
-.ft { display: flex; justify-content: space-between; margin-top: 6px; font-size: 13px; color: #6f8aa8; }
+.ft { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; font-size: 13px; color: #6f8aa8; }
+.ft-r { display: inline-flex; align-items: center; gap: 10px; }
+.drill-lk {
+  padding: 1px 7px;
+  font-family: inherit;
+  font-size: 12px;
+  color: #8fe9ff;
+  background: rgba(34, 228, 255, 0.1);
+  border: 1px solid rgba(79, 216, 255, 0.34);
+  border-radius: 2px;
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s, border-color 0.15s;
+}
+.drill-lk:hover { color: #ffffff; background: rgba(34, 228, 255, 0.24); border-color: #22e4ff; }
 .bar { height: 2px; margin-top: 6px; background: rgba(120, 170, 230, 0.12); overflow: hidden; }
 .bar i { display: block; height: 100%; width: 100%; background: var(--st); transform-origin: left; transform: scaleX(0); }
 .bar i.run { animation: grow linear forwards; }

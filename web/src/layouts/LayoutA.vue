@@ -1,9 +1,10 @@
 <template>
   <!-- 入场动画（⑥）：intro = 入场中（各块的 CSS 动画在下面"入场编排"一节），wait = 还在等地图和数据（动画停在第一帧，都看不见） -->
-  <div ref="rootEl" class="layout-a" :class="{ clear, zoomable, 'is-3d': V3D, intro: intro.phase !== 'done', wait: intro.phase === 'wait', 'keep-top': fromLogin }" :style="introVars">
+  <div ref="rootEl" class="layout-a" :class="{ clear, zoomable, 'is-3d': V3D, 'is-lite': LITE, 'deck-open': deckAnyOpen, intro: intro.phase !== 'done', wait: intro.phase === 'wait', 'keep-top': fromLogin }" :style="introVars">
     <!-- 底层：全屏地图（默认 2D；?v=3d 是 B 版 3D 地图，外围共用） -->
     <component :is="V3D ? MapStage3D : MapStage" class="map" :mines="data ? data.mines : []" :alarms="data ? data.alarms : []" :focus="focus" :paused="hovering"
-      :fx="fx" :cam="cam" :go="intro.phase !== 'wait'" :suppress-tip="!!pop && pop.pinned" @select="select" @hover="(on) => (hoverMap = on)" @ready="mapReady = true" @open-alarms="openFromMap" />
+      :fx="fx" :cam="cam" :go="intro.phase !== 'wait'" :suppress-tip="(!!pop && pop.pinned) || deckAnyOpen" :suspended="deckAnyOpen"
+      @select="select" @hover="(on) => (hoverMap = on)" @ready="mapReady = true" @open-alarms="openFromMap" @drill-mine="drill.openMine" />
     <!-- 暗幕：两侧和顶部压暗，保证文字清楚；地图在下面自然隐去 -->
     <div class="curtain l" /><div class="curtain r" /><div class="curtain t" /><div class="curtain b" />
     <!-- 地图矿点悬停提示挂在这里（MapTip 用 Teleport 送过来）：压在暗幕上面、两翼下面 -->
@@ -11,7 +12,9 @@
 
     <TopBar :zoom="clear ? zoomSwitch.on.value : null" @toggle-zoom="zoomSwitch.toggle" :mock="mock" :sound="sound" :fx="fx" :update-time="data?.updateTime" :refresh-seconds="refreshSeconds"
       :health="H.top.value" :dbs="H.dbs.value" :restricted="restricted()" :link="link"
-      :ringing="snd.ringing.value.length" :snooze-left="snd.snoozeLeft.value" :audio-ready="audioReady && !speechBlocked" :voice-ready="voiceReady" :user="user" @toggle-sound="$emit('toggle-sound')" @snooze="snd.snooze" @logout="$emit('logout')" />
+      :ringing="snd.ringing.value.length" :snooze-left="snd.snoozeLeft.value" :audio-ready="audioReady && !speechBlocked" :voice-ready="voiceReady" :user="user"
+      :deck-open="drill.open.value" :brief-unread="drill.briefUnread.value" :live-alarms-count="liveCount"
+      @toggle-sound="$emit('toggle-sound')" @snooze="snd.snooze" @logout="$emit('logout')" @open-alarms="drill.openAlarms()" @open-brief="drill.openBrief()" />
 
     <!-- 和后端整个连不上（连续 2 次）：顶栏下面一条靛紫虚线细条（第十二轮第 5 题；原来页面中间的红底条去掉了） -->
     <div v-if="link" class="link-down">
@@ -19,7 +22,8 @@
     </div>
 
     <template v-if="data">
-      <KpiRow class="kpi" :kpi="data.kpi" :regions="data.regions" :mines="data.mines" :rt-out="H.notIn('rt')" :al-out="H.notIn('al')" :live-out="H.notIn('live')" :platform-now="platformNow" @open-alarms="(tab) => popPin('kpi', null, tab)" />
+      <KpiRow class="kpi" :kpi="data.kpi" :regions="data.regions" :mines="data.mines" :rt-out="H.notIn('rt')" :al-out="H.notIn('al')" :live-out="H.notIn('live')" :platform-now="platformNow"
+        @open-alarms="(tab) => popPin('kpi', null, tab)" @open-alarm-center="drill.openAlarms()" />
 
       <!-- 左翼：片区概况、近 24 小时趋势、巡视卡 -->
       <aside class="wing left">
@@ -33,7 +37,7 @@
         </section>
         <PatrolCard class="patrol" style="--i: 2" :mine="focusMine" :alarms="data.alarms" :mines="data.mines" :index="focusIndex" :total="data.mines.length" :paused="paused" :period="wait" :cycle="cycle" :update-time="data.updateTime" :db="focusMine && H.byDb.value[focusMine.db]"
           @mouseenter="hoverCard = true" @mouseleave="hoverCard = false"
-          @pop-hover="(ms) => popHover('patrol', focus, ms)" @pop-pin="popPin('patrol', focus)" @pop-leave="popLeave" />
+          @pop-hover="(ms) => popHover('patrol', focus, ms)" @pop-pin="popPin('patrol', focus)" @pop-leave="popLeave" @open-mine="drill.openMine" />
       </aside>
 
       <!-- 地图下方：传感器在线（2026-12-09 领导要） -->
@@ -50,7 +54,7 @@
             </template>
           </WingTitle>
           <AlarmFeed :big="clear" :alarms="data.alarms" :mines="data.mines" :fresh="fx && fx.id" :al-out="H.notIn('live')" :restricted="restricted()" @select="select"
-            @pop-hover="(ms) => popHover('feed', null, ms)" @pop-pin="popPin('feed')" @pop-leave="popLeave" />
+            @pop-hover="(ms) => popHover('feed', null, ms)" @pop-pin="popPin('feed')" @pop-leave="popLeave" @open-history="openAlarmHistory" />
         </section>
         <section style="--i: 1" @mouseenter="hoverRoster = true" @mouseleave="hoverRoster = false">
           <WingTitle :title="`${data.mines.length} 座矿井`">
@@ -62,7 +66,7 @@
               </button>
             </template>
           </WingTitle>
-          <MineRoster :mines="data.mines" :alarms="data.alarms" :focus="focus" :fx="fx" @select="select" />
+          <MineRoster :mines="data.mines" :alarms="data.alarms" :focus="focus" :fx="fx" @select="select" @drill-mine="drill.openMine" />
         </section>
       </aside>
     </template>
@@ -70,16 +74,46 @@
     <!-- 报警浮框（第九轮评审）：全页只有一个，压在两翼、顶栏上面，报警时刻下面 -->
     <div class="pop-layer">
       <Transition name="apop">
-        <AlarmPopover v-if="pop && data" :key="popKey" :alarms="data.alarms" :mines="data.mines" :partial="popPartial" :src="pop.src" :code="pop.code" :pinned="pop.pinned" :tab="pop.tab" :at="pop.at" :banner="bannerOn"
+        <AlarmPopover v-if="pop && data && !deckAnyOpen" :key="popKey" :alarms="data.alarms" :mines="data.mines" :partial="popPartial" :src="pop.src" :code="pop.code" :pinned="pop.pinned" :tab="pop.tab" :at="pop.at" :banner="bannerOn"
           @enter="popEnter" @leave="popLeave" @close="popClose" @pin="(on) => (pop.pinned = on)" @select="popSelect" />
       </Transition>
     </div>
 
-    <!-- 报警时刻（④）：四边红晕 + 横幅（只给甲烷、CO 超限） -->
-    <AlarmMoment :fx="fx" :moment="am.moment.value" :alarm="am.alarm.value" :others="am.others.value"
-      :notice="sn.notice.value" @notice-close="sn.close" @notice-pick="(code) => { sn.close(); select(code) }"
+    <!-- 单层全息指挥舱（D 单矿页 / B 测点历史 / C 报警中心）：z-index 8，顶栏在上保持可点 -->
+    <CommandDeck
+      :open="drill.open.value"
+      :stack="drill.stack.value"
+      :current="drill.current.value"
+      :screen-data="data"
+      :mock="mock"
+      @back="drill.back"
+      @close="drill.close"
+      @go-crumb="drill.goBreadcrumb"
+      @switch-mine="drill.switchMine"
+      @set-mode="drill.setMineMode"
+      @open-mine="drill.openMine"
+      @open-history="drill.openHistory"
+      @open-alarms="drill.openAlarms"
+      @open-brief="drill.openBrief"
+      @auth-lost="(c) => emit('auth-lost', c)"
+    />
+
+    <!-- E 每日安全简报浮层：z-index 10 -->
+    <BriefDeck
+      :open="drill.briefOpen.value"
+      :screen-data="data"
+      :mock="mock"
+      @close="drill.closeBrief"
+      @jump-mine="(code, name) => drill.openMine(code, name)"
+      @jump-history="(opts) => drill.openHistory(opts)"
+      @auth-lost="(c) => emit('auth-lost', c)"
+    />
+
+    <!-- 报警时刻（④）：四边红晕 + 横幅（只给甲烷、CO 超限），z-index 12 始终浮于所有浮层之上 -->
+    <AlarmMoment :fx="fx" :moment="am.moment.value" :alarm="am.alarm.value" :others="am.others.value" :over-deck="deckAnyOpen"
+      :notice="sn.notice.value" @notice-close="sn.close" @notice-pick="(code) => { sn.close(); drill.close(); select(code) }"
       :muteable="sound && audioReady && !!am.alarm.value && snd.isRinging(am.alarm.value.id)"
-      @close="am.close" @locate="locate" @switch="am.switchTo" @hover="am.hover" @snooze="snd.snooze" />
+      @close="am.close" @locate="locate" @switch="am.switchTo" @hover="am.hover" @snooze="snd.snooze" @open-history="openAlarmHistory" />
   </div>
 </template>
 
@@ -87,7 +121,10 @@
 import { ref, computed, watch, provide, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import '../styles/clear.css'
 import '../styles/zoom.css'
+import '../styles/drill-tokens.css'
 import { useZoom, useZoomSwitch } from '../composables/useZoom'
+import { useDrill } from '../composables/useDrill'
+import { LITE } from '../config/lite'
 import MapStage from '../components/a/MapStage.vue'
 // 3D 版用到 three.js，只在 ?v=3d 时才加载，2D 版不多下载
 const MapStage3D = defineAsyncComponent(() => import('../components/a/MapStage3D.vue'))
@@ -103,6 +140,8 @@ import PatrolCard from '../components/a/PatrolCard.vue'
 import SensorBand from '../components/a/SensorBand.vue'
 import AlarmMoment from '../components/a/AlarmMoment.vue'
 import AlarmPopover from '../components/a/AlarmPopover.vue'
+import CommandDeck from '../components/drill/CommandDeck.vue'
+import BriefDeck from '../components/drill/BriefDeck.vue'
 import { liveOf, platformLive } from '../utils/alarmText'
 import { useAlarmMoment } from '../composables/useAlarmMoment'
 import { useStatNotice } from '../composables/useStatNotice'
@@ -122,7 +161,45 @@ const props = defineProps({
   fromLogin: Boolean, // 从登录页切过来（不刷新页面）：登录页的顶栏和这里同一个位置、同一个样子，顶光、光轴、标题不再重放入场
   user: { type: Object, default: null }, // 登录的账号（顶栏左边显示、点开能退出）
 })
-defineEmits(['toggle-sound', 'logout'])
+const emit = defineEmits(['toggle-sound', 'logout', 'auth-lost'])
+
+// ---- 单层全息指挥舱 & 每日简报状态机 ----
+const drill = useDrill()
+const deckAnyOpen = computed(() => drill.open.value || drill.briefOpen.value)
+
+function shiftMinStr(ts, deltaMin) {
+  if (!ts) return null
+  const d = new Date(ts.replace(' ', 'T'))
+  if (Number.isNaN(d.getTime())) return null
+  d.setMinutes(d.getMinutes() + deltaMin)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+}
+
+function openAlarmHistory(a) {
+  if (!a) return
+  const mineCode = a.mineCode || a.mine
+  const mineName = a.mineName || ''
+  const sensor = a.sensorCode || a.sensor || (mineCode ? `${mineCode}01${typeof a.value === 'number' ? 'MN' : 'KG'}${a.sensorType || '0004'}01` : '')
+  if (!sensor) {
+    if (mineCode) drill.openMine(mineCode, mineName)
+    return
+  }
+  const from = shiftMinStr(a.start, -30)
+  const to = a.end ? shiftMinStr(a.end, 30) : shiftMinStr(a.start, 60)
+  drill.openHistory({
+    mineCode,
+    mineName,
+    sensor,
+    address: a.address || sensor,
+    from,
+    to,
+    focusTime: a.start,
+    focusLabel: a.typeName || '报警',
+    alarmWindow: true,
+    preset: 'alarm',
+  })
+}
 
 // 首页默认的样子（2026-12-12 用户定）：A 的排布和大地图，不要毛玻璃、底栏和巡视卡不铺底板，读数放大、多列几条报警、底栏图标、
 // 地图的线到字底下淡掉、报警红光加强（styles/clear.css）。12-12 以前的老样子网址加 ?layout=a 还能打开
@@ -213,14 +290,30 @@ function openFromMap({ code, at }) {
   popPin('map', code, 'all', at)
 }
 const rootEl = ref(null)
-const zoom = useZoom(rootEl, { on: zoomable, blocked: () => intro.phase !== 'done' })
+const zoomActive = computed(() => zoomable.value && !deckAnyOpen.value)
+const zoom = useZoom(rootEl, { on: zoomActive, blocked: () => intro.phase !== 'done' || deckAnyOpen.value })
 provide('popK', computed(() => (zoomable.value ? 1.5 : 1))) // 点开的、悬停弹的框也放大（AlarmPopover、MapTip）
 watch(pop, (p) => p && zoom.close())
+watch(deckAnyOpen, (on) => {
+  if (on) {
+    popClose()
+    zoom.close()
+  }
+})
+watch(() => drill.open.value, (nowOpen, wasOpen) => {
+  if (wasOpen && !nowOpen && drill.lastMineCode.value) {
+    select(drill.lastMineCode.value) // 关闭指挥舱后停留在最后查看的矿并给予 30 秒巡视保护
+  }
+})
 let lastAct = Date.now()
 const onAct = () => (lastAct = Date.now())
 const onKey = (e) => {
   onAct()
-  if (e.key === 'Escape' && pop.value) popClose()
+  if (e.key === 'Escape') {
+    if (drill.briefOpen.value) drill.closeBrief()
+    else if (drill.open.value) drill.back()
+    else if (pop.value) popClose()
+  }
 }
 const onDown = (e) => {
   onAct()
@@ -258,19 +351,43 @@ const hoverRoster = ref(false)
 const userPaused = ref(false) // 点了名册右上的"自动巡视"：一直停着，再点才走
 const holdUntil = ref(0) // 手动点了某个矿：停 30 秒
 const lockUntil = ref(0) // 报警时刻：巡视停在报警的矿上
-const hovering = computed(() => hoverMap.value || hoverCard.value || hoverRoster.value || !!pop.value)
+const hovering = computed(() => hoverMap.value || hoverCard.value || hoverRoster.value || !!pop.value || deckAnyOpen.value)
 const paused = computed(() => hovering.value || userPaused.value)
 const focusIndex = computed(() => Math.max(0, data.value?.mines.findIndex((m) => m.code === focus.value) ?? 0))
 const focusMine = computed(() => data.value?.mines.find((m) => m.code === focus.value) || null)
 
 // 截图用：?focus=矿名或编码 指定先看哪个矿；?still=1 不自动轮换；?popover=all 一打开就钉住全集团的报警浮框，?popover=矿名 钉住这个矿的（从巡视卡打开的位置）
+// 下钻直达参数（便于快捷书签与 1080p 巡检）：?drill=mine:<code|name> | points:<code|name> | alarms | brief | history:<sensor>
 const STILL = Q.has('still')
+const DRILL_Q = Q.get('drill')
+let drillBooted = false
 watch(() => props.data, (d) => {
-  if (!d || focus.value) return
-  const want = Q.get('focus')
-  const pm = POP_Q && POP_Q !== 'all' && d.mines.find((m) => m.name === POP_Q || m.code === POP_Q)
-  focus.value = (pm && pm.code) || (want && d.mines.find((m) => m.name === want || m.code === want)?.code) || d.mines[0]?.code || null
-  if (POP_Q) pop.value = { src: pm ? 'patrol' : 'feed', code: pm ? pm.code : null, pinned: true, tab: 'all', at: null }
+  if (!d) return
+  if (!focus.value) {
+    const want = Q.get('focus')
+    const pm = POP_Q && POP_Q !== 'all' && d.mines.find((m) => m.name === POP_Q || m.code === POP_Q)
+    focus.value = (pm && pm.code) || (want && d.mines.find((m) => m.name === want || m.code === want)?.code) || d.mines[0]?.code || null
+    if (POP_Q) pop.value = { src: pm ? 'patrol' : 'feed', code: pm ? pm.code : null, pinned: true, tab: 'all', at: null }
+  }
+  if (DRILL_Q && !drillBooted) {
+    drillBooted = true
+    const [kind, arg] = DRILL_Q.split(':')
+    const findMine = (k) => d.mines.find((m) => m.code === k || m.name === k) || d.mines[0]
+    if (kind === 'mine') {
+      const m = findMine(arg)
+      if (m) drill.openMine(m.code, m.name, { mode: 'overview' })
+    } else if (kind === 'points') {
+      const m = findMine(arg)
+      if (m) drill.openMine(m.code, m.name, { mode: 'points' })
+    } else if (kind === 'alarms') {
+      drill.openAlarms({ tab: arg === 'analytics' ? 'analytics' : 'list' })
+    } else if (kind === 'brief') {
+      drill.openBrief()
+    } else if (kind === 'history' && arg) {
+      const m = findMine(arg.slice(0, 12))
+      drill.openHistory({ mineCode: m?.code || arg.slice(0, 12), mineName: m?.name || '', sensor: arg, address: arg, preset: '24h' })
+    }
+  }
 }, { immediate: true })
 
 const wait = ref(PATROL_MS.other) // 这一轮要停多久（毫秒），巡视卡进度条用
@@ -335,10 +452,11 @@ function lockOn(code) {
   focus.value = code
   schedule()
 }
-// 横幅上的"定位查看"（用户在操作时没抢）：当成用户点了这个矿
+// 横幅上的"定位查看 / 回大屏定位"（用户在操作时没抢）：当成用户点了这个矿
 function locate() {
   const m = am.moment.value
   if (!m) return
+  if (deckAnyOpen.value) drill.close()
   am.locate()
   select(m.code)
 }
@@ -363,6 +481,7 @@ const cam = computed(() => {
     radial-gradient(ellipse 55% 50% at 52% 46%, rgba(20, 70, 140, 0.28), transparent 72%),
     linear-gradient(180deg, #050f22 0%, #030916 55%, #02060f 100%);
 }
+.layout-a.deck-open .top { z-index: 9; }
 .map { position: absolute; inset: 0; z-index: 0; }
 
 .curtain { position: absolute; pointer-events: none; z-index: 1; }

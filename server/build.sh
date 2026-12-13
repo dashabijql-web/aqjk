@@ -14,8 +14,13 @@ fi
 # npm、Maven 都走国内镜像，不走代理
 export NO_PROXY='*' no_proxy='*'
 
-(cd web && npm run build)
-(cd server && mvn -q -B package)
+MVN_BIN="${MVN_BIN:-mvn}"
+if ! command -v "$MVN_BIN" >/dev/null 2>&1 && [ -x "$HOME/.local/opt/apache-maven-3.9.9/bin/mvn" ]; then
+  MVN_BIN="$HOME/.local/opt/apache-maven-3.9.9/bin/mvn"
+fi
+
+(cd web && npm run check)
+(cd server && "$MVN_BIN" -q -B package)
 ls -la server/target/aqjk.jar
 
 if [ "${1:-}" = "run" ]; then

@@ -15,6 +15,7 @@
         <span v-if="srcTag(a)" class="src-tag">{{ srcTag(a).text }}</span>
         <span class="mine">{{ a.mineName }}</span>
         <span class="dur">已持续 <b class="num">{{ duration(liveSeconds(a)) }}</b></span>
+        <button type="button" class="cv-btn" title="查看该测点历史曲线" @click.stop="openCurve(a)">曲线 ›</button>
       </div>
       <!-- 大读数（2026-12-12，以 A 为底一样一样加的第 1 样）：数字占右边两行高，卡片大小基本不变 -->
       <div v-if="big" class="bd">
@@ -70,9 +71,9 @@
     </div>
 
     <!-- 最近恢复：一律冷灰，不再挂红橙标签。平台判的写来源；不是读数恢复才结束的写明（3.11） -->
-    <div class="sub-t">最近恢复</div>
+    <div class="sub-t">最近恢复<span class="sub-tip">点击直查曲线</span></div>
     <TransitionGroup name="row" tag="div" class="ended">
-      <div v-for="a in ended" :key="rootId(a)" class="row">
+      <div v-for="a in ended" :key="rootId(a)" class="row clickable" @click="openCurve(a)">
         <span class="t num">{{ hhmmss(a.end).slice(0, 5) }}</span>
         <span class="m">{{ a.mineName }}</span>
         <span class="a" :title="full(a)"><i v-if="srcTag(a)" class="src-tag off">{{ srcTag(a).text }}</i><i v-if="notRecovered(a)" class="src-tag off">{{ notRecovered(a).text }}</i>{{ what(a) }}<u v-if="repeatText(a)">{{ repeatText(a) }}</u><em>{{ a.address }}</em></span>
@@ -98,7 +99,10 @@ const props = defineProps({
   alOut: { type: Array, default: () => [] }, // 进行中的报警没取到 / 停住的片区（A5；useDataHealth.notIn('live')，实时、报警两张表都要有）
   restricted: Boolean, // 受限账号：不写库名、片区名
 })
-defineEmits(['select', 'pop-hover', 'pop-pin', 'pop-leave'])
+const emit = defineEmits(['select', 'pop-hover', 'pop-pin', 'pop-leave', 'open-history'])
+function openCurve(a) {
+  emit('open-history', a)
+}
 const MAX_LIVE = 2
 const now = useNow()
 
@@ -273,7 +277,24 @@ const outTitle = computed(() => (props.restricted || !props.alOut.length ? null 
 .more .go { flex: none; font-size: 13px; color: #ffb3bd; white-space: nowrap; }
 .more.fault .go { color: #ffc47e; }
 .more .go .num { font-family: var(--num); font-size: 15px; }
-.sub-t { margin: 6px 0 2px; font-size: 13px; color: #7f9cbd; letter-spacing: 1px; }
+.sub-t { display: flex; align-items: center; justify-content: space-between; margin: 6px 0 2px; font-size: 13px; color: #7f9cbd; letter-spacing: 1px; }
+.sub-tip { font-size: 11px; color: #5b799c; letter-spacing: 0; }
+.cv-btn {
+  padding: 0 6px;
+  font-family: inherit;
+  font-size: 11.5px;
+  line-height: 17px;
+  color: #9fe9ff;
+  background: rgba(34, 228, 255, 0.14);
+  border: 1px solid rgba(79, 216, 255, 0.42);
+  border-radius: 2px;
+  cursor: pointer;
+  opacity: 0.72;
+  transition: opacity 0.15s, background 0.15s, color 0.15s;
+}
+.card:hover .cv-btn, .cv-btn:hover { opacity: 1; color: #fff; background: rgba(34, 228, 255, 0.28); }
+.row.clickable { cursor: pointer; transition: background 0.15s; }
+.row.clickable:hover { background: rgba(34, 228, 255, 0.08); }
 .ended { display: flex; flex-direction: column; }
 .row {
   display: grid;

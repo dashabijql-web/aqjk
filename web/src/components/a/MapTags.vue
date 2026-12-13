@@ -10,14 +10,14 @@
     </svg>
     <div v-for="t in tags" :key="t.key + (fx && fx.code === t.key ? '/' + fx.key : '')" class="tag" :class="{ tipped: popK > 1 && t.key === tipCode, off: off.has(t.key), bump: fx && fx.code === t.key }" :data-k="t.key" :style="{ left: t.x + 'px', top: t.y + 'px' }">
       <div class="box" :class="[t.cls, { plain: t.plain }]" :style="t.style"
-        @click="t.code && $emit('select', t.code)" @mouseenter="t.code && (tagHover = t.code)" @mouseleave="tagHover = null">
+        @click="t.code && $emit('select', t.code)" @dblclick="t.code && $emit('drill-mine', t.code, t.name)" @mouseenter="t.code && (tagHover = t.code)" @mouseleave="tagHover = null">
         <span class="nm">{{ t.name }}</span>
         <span v-if="t.badge" class="bd">{{ t.badge }}<b v-if="t.count != null">{{ t.count }}</b></span>
       </div>
     </div>
     <!-- 悬停提示（⑤f）：悬停矿点或标牌 150ms 后弹出 -->
     <MapTip :mine="tipMine" :alarms="alarms" :at="tipCode && anchors ? anchors[tipCode] : null" :instant="!!pinCode && tipCode === pinCode" :left="tipDir === 'left'" :gap="tipGap"
-      @enter="tipHover = true" @leave="tipHover = false" @pick="pick" />
+      @enter="tipHover = true" @leave="tipHover = false" @pick="pick" @drill="drillFromTip" />
   </div>
 </template>
 
@@ -44,7 +44,7 @@ const props = defineProps({
 const popK = inject('popK', ref(1))
 const fxAt = computed(() => (props.fx && props.anchors ? props.anchors[props.fx.code] : null))
 const off = computed(() => new Set(props.hidden))
-const emit = defineEmits(['select', 'hover', 'open-alarms'])
+const emit = defineEmits(['select', 'hover', 'open-alarms', 'drill-mine'])
 
 // ---- 悬停：标牌、矿点、提示框本身三个来源合起来算（鼠标从点移到标牌、再移进提示框，进出事件先后不定，分开记就不会错） ----
 // 截图用 ?tip=矿名：一直弹着这个矿的提示
@@ -77,6 +77,12 @@ function pick(hasLive) {
   tipCode.value = pinCode || null
   emit('select', c)
   if (hasLive) emit('open-alarms', { code: c, at: props.anchors ? props.anchors[c] : null })
+}
+function drillFromTip(code, name) {
+  tipHover.value = false
+  clearTimeout(tipTimer)
+  tipCode.value = pinCode || null
+  emit('drill-mine', code, name)
 }
 // 该矿标牌在点位哪一边：在下方的（夏阔坦、郭家河）提示框再往下让开标牌——往上放会盖住北边挨着的矿（新疆 5 个矿、新安、百贯沟）
 const tipDir = computed(() => (MINES.find((m) => m.code === tipCode.value) || {}).label)

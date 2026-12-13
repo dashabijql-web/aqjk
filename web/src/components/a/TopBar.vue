@@ -40,6 +40,15 @@
           </span>
         </Transition>
       </span>
+      <!-- 下钻快捷入口：报警中心 / 每日简报（深空青微光风格，与账号区自然衔接） -->
+      <span class="nav-acts">
+        <button type="button" class="nav-btn" :class="{ hot: deckOpen && liveAlarmsCount > 0 }" title="打开全集团报警中心与统计分析" @click="$emit('open-alarms')">
+          <i v-if="deckOpen && liveAlarmsCount > 0" class="al-dot" />报警中心
+        </button>
+        <button type="button" class="nav-btn" title="查看每日 07:30 安全简报" @click="$emit('open-brief')">
+          每日简报<i v-if="briefUnread" class="un-dot" />
+        </button>
+      </span>
       </template>
     </div>
 
@@ -80,8 +89,11 @@ const props = defineProps({
   restricted: Boolean, // 受限账号：不写库名
   link: { type: Object, default: null }, // 和后端连不上
   zoom: { type: Boolean, default: null }, // 指到哪块哪块放大的开关；null = 这个版式没有，不显示
+  deckOpen: Boolean, // 指挥舱浮层打开中
+  briefUnread: Boolean, // 今日简报尚未阅读：轻呼吸青点提醒
+  liveAlarmsCount: { type: Number, default: 0 }, // 进行中报警数（浮层内红点提醒）
 })
-defineEmits(['toggle-zoom', 'toggle-sound', 'snooze', 'logout'])
+defineEmits(['toggle-zoom', 'toggle-sound', 'snooze', 'logout', 'open-alarms', 'open-brief'])
 
 // 账号菜单：点外面、按 Esc 收起
 const menu = ref(false)
@@ -286,4 +298,48 @@ h1 {
 .out:hover { background: rgba(255, 61, 87, 0.28); color: #fff; }
 .menu-enter-active, .menu-leave-active { transition: opacity 0.15s, transform 0.15s; }
 .menu-enter-from, .menu-leave-to { opacity: 0; transform: translateY(-4px); }
+
+/* 顶栏下钻入口：报警中心 / 每日简报 */
+.nav-acts { display: inline-flex; align-items: center; gap: 6px; margin-left: 2px; }
+.nav-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  font-family: inherit;
+  font-size: 13px;
+  color: #a9cce8;
+  background: rgba(10, 34, 68, 0.42);
+  border: 1px solid rgba(79, 216, 255, 0.28);
+  border-radius: 2px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.18s, border-color 0.18s, background 0.18s, box-shadow 0.18s;
+}
+.nav-btn:hover {
+  color: #ffffff;
+  border-color: rgba(79, 216, 255, 0.72);
+  background: rgba(20, 62, 114, 0.65);
+  box-shadow: 0 0 12px rgba(34, 228, 255, 0.22);
+}
+.nav-btn.hot { border-color: rgba(255, 80, 102, 0.68); color: #ffd6dc; }
+.al-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ff3d57;
+  box-shadow: 0 0 7px #ff3d57;
+  animation: navPulse 1.4s ease-in-out infinite;
+}
+.un-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #22e4ff;
+  box-shadow: 0 0 7px #22e4ff;
+  animation: navPulse 2.2s ease-in-out infinite;
+}
+@keyframes navPulse { 50% { opacity: 0.35; } }
 </style>

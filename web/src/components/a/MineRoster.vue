@@ -9,7 +9,7 @@
     </div>
     <template v-for="g in groups" :key="g.key">
       <div class="group">{{ g.name }}</div>
-      <div v-for="m in g.mines" :key="m.code" class="row" :class="[m.status, { focus: m.code === focus, frozen: m.dq?.rtFrozen }]" :title="dqTitle(m)" @click="$emit('select', m.code)">
+      <div v-for="m in g.mines" :key="m.code" class="row" :class="[m.status, { focus: m.code === focus, frozen: m.dq?.rtFrozen }]" :title="rowTitle(m)" @click="$emit('select', m.code)" @dblclick="$emit('drill-mine', m.code, m.name)">
         <i v-if="fx && fx.code === m.code" :key="fx.key" class="flash" />
         <!-- 状态变坏（正常→报警/故障/离线，或报警、故障条数增加）时整行泛一下；恢复不闪（每天两三百条开关量恢复，闪起来右翼会花）。报警时刻那一行已经在闪，不重复 -->
         <i v-else-if="worse[m.code]" :key="'w' + worse[m.code].key" class="worse" :class="worse[m.code].st" />
@@ -29,7 +29,7 @@ import { REGIONS } from '../../config/mines'
 import { platformLive } from '../../utils/alarmText'
 
 const props = defineProps({ mines: { type: Array, required: true }, alarms: { type: Array, default: () => [] }, focus: String, fx: { type: Object, default: null } })
-defineEmits(['select'])
+defineEmits(['select', 'drill-mine'])
 const GAS_TIP = '井下环境测点此刻的最高值（不含抽采管道、正在标校和故障的测点）；超过该测点自己的报警值才变红'
 
 // 各矿有几条是实时读数判出、矿上没有记录的：状态后面一个"实"（3.11e）。故障、滞后、实三样一起时放不下，"实"让位（悬停、浮框里有）
@@ -51,6 +51,10 @@ const dqTitle = (m) => {
   if (!d) return null
   if (frozen(m)) return [d.rtFrozen && partTitle('实时数据', d.rtP), d.alFrozen && partTitle('报警数据', d.alP)].filter(Boolean).join('；')
   return d.state === 'loading' ? '数据载入中' : m.lastTime != null ? '报警数据没取到' : '数据库连接中断，取不到这个矿的数据'
+}
+const rowTitle = (m) => {
+  const dq = dqTitle(m)
+  return dq ? `${dq}\n双击进入 ${m.name} 单矿详情` : `单击聚焦巡视 · 双击进入 ${m.name} 单矿详情`
 }
 const over = (g) => g && g.alarm > 0 && g.value >= g.alarm // 报警值是 0 或空的不判（库里个别测点 ALARM_MAX 填 0）
 

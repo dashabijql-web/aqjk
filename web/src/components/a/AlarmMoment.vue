@@ -5,7 +5,7 @@
     <i v-if="fx" :key="fx.key" class="edge" :class="{ light: fx.light }" />
 
     <Transition name="bn">
-      <div v-if="moment && alarm" :key="moment.key" class="banner" @mouseenter="$emit('hover', true)" @mouseleave="$emit('hover', false)">
+      <div v-if="moment && alarm" :key="moment.key" class="banner" :class="{ 'over-deck': overDeck }" @mouseenter="$emit('hover', true)" @mouseleave="$emit('hover', false)">
         <!-- 断电、馈电异常也出（12-10 用户定）：小标按真实类型写，一起报的连着写"甲烷超限·断电"（第十二轮 #21） -->
         <span class="chip">{{ gasName }}{{ typeText(alarm) }}</span>
         <span v-if="srcTag(alarm)" class="src-tag" :title="srcTag(alarm).title">{{ srcTag(alarm).text }}</span>
@@ -19,14 +19,15 @@
           另有 {{ others.length }} 矿报警
         </button>
         <button v-if="muteable" class="mute" title="当前在响的气体报警静音 10 分钟，期间新来的照常响；到时还没恢复就接着响" @click="$emit('snooze')">静音 10 分钟</button>
-        <button v-if="!moment.steal" class="loc" @click="$emit('locate')">定位查看</button>
+        <button class="cv-go" title="在指挥舱内直查该报警测点历史曲线" @click="$emit('open-history', alarm)">查曲线</button>
+        <button v-if="!moment.steal || overDeck" class="loc" @click="$emit('locate')">{{ overDeck ? '回大屏定位' : '定位查看' }}</button>
         <button class="x" title="关闭" @click="$emit('close')">×</button>
       </div>
     </Transition>
 
     <!-- 统计补检（3.11f）：5 分钟统计判出、矿上没传的甲烷 / CO 超限，判出来时早过去了。短横幅 8 秒，没有红晕；点一下看这个矿 -->
     <Transition name="bn">
-      <div v-if="notice && !(moment && alarm)" :key="'s' + notice.key" class="notice" :title="notice.list.map((a) => `${a.mineName} ${full(a)}`).join('\n\n')" @click="$emit('notice-pick', past.mineCode)">
+      <div v-if="notice && !(moment && alarm)" :key="'s' + notice.key" class="notice" :class="{ 'over-deck': overDeck }" :title="notice.list.map((a) => `${a.mineName} ${full(a)}`).join('\n\n')" @click="$emit('notice-pick', past.mineCode)">
         <span class="src-tag">统计补检</span>
         <span class="mine">{{ past.mineName }}</span>
         <span class="addr">{{ placeOf(past) }}</span>
@@ -51,8 +52,9 @@ const props = defineProps({
   others: { type: Array, default: () => [] },
   muteable: Boolean, // 这条在响：给"静音 10 分钟"
   notice: { type: Object, default: null }, // 统计补检的短横幅 { key, list }（useStatNotice）
+  overDeck: Boolean, // 指挥舱/简报浮层打开时，横幅优雅悬停在顶栏正下方，不强关浮层
 })
-defineEmits(['close', 'locate', 'switch', 'hover', 'snooze', 'notice-close', 'notice-pick'])
+defineEmits(['close', 'locate', 'switch', 'hover', 'snooze', 'notice-close', 'notice-pick', 'open-history'])
 
 const gasName = computed(() => (props.alarm && gasOf(props.alarm) === 'co' ? 'CO' : '甲烷'))
 const unit = computed(() => (props.alarm?.unit === '%CH4' ? '%' : props.alarm?.unit || ''))
@@ -63,7 +65,7 @@ const past = computed(() => props.notice?.list[0])
 </script>
 
 <style scoped>
-.am { position: absolute; inset: 0; pointer-events: none; z-index: 6; }
+.am { position: absolute; inset: 0; pointer-events: none; z-index: 12; }
 
 /* 四边红晕：呼吸两次（1.8 秒一次）后留一点余光，4.4 秒起 0.8 秒退掉。每秒远不到 3 次，大面积的红也只是慢慢明暗（WCAG 2.3.1） */
 .edge {
@@ -141,6 +143,9 @@ button { font-family: inherit; cursor: pointer; background: transparent; border:
 }
 .cap:hover { background: rgba(255, 61, 87, 0.26); }
 .loc { padding: 3px 9px; font-size: 13px; color: #021022; background: #ff8a99; border-radius: 2px; }
+.cv-go { padding: 2px 8px; font-size: 13px; color: #dff8ff; background: rgba(34, 228, 255, 0.22); border: 1px solid rgba(79, 216, 255, 0.65); border-radius: 2px; }
+.cv-go:hover { background: rgba(34, 228, 255, 0.36); color: #fff; }
+.banner.over-deck, .notice.over-deck { top: 72px; }
 .mute { padding: 2px 8px; font-size: 13px; color: #ffb3bd; background: transparent; border: 1px solid rgba(255, 138, 153, 0.6); border-radius: 2px; }
 .mute:hover { color: #fff; border-color: #ff8a99; }
 .x { width: 26px; height: 26px; font-size: 20px; line-height: 24px; color: #c9a0a8; }

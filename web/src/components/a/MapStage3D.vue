@@ -3,7 +3,7 @@
        标牌、南海诸岛小框、图例和 2D 版共用同一套网页元素：3D 坐标投影成屏幕像素传给 MapTags -->
   <div class="stage">
     <div ref="el" class="gl" />
-    <MapTags class="in3d" :mines="mines" :alarms="alarms" :anchors="anchors" :hidden="hiddenTags" :point-hover="pointHover" :pad="8" :fx="fx" @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" />
+    <MapTags class="in3d" :mines="mines" :alarms="alarms" :anchors="anchors" :hidden="hiddenTags" :point-hover="pointHover" :pad="8" :fx="fx" :suppress-tip="suppressTip" @select="(c) => emit('select', c)" @hover="(on) => emit('hover', on)" @open-alarms="(e) => emit('open-alarms', e)" @drill-mine="(c, n) => emit('drill-mine', c, n)" />
     <ScsInset />
     <MapLegend />
   </div>
@@ -40,9 +40,11 @@ const props = defineProps({
   fx: { type: Object, default: null }, // 报警时刻（④）：{ key, code }——雷达波、红色双环、飞线提亮
   cam: { type: Object, default: null }, // 报警时刻要推近的矿：{ key, code }；横幅退了变回 null，镜头跟着退回
   go: Boolean, // 入场动画（⑥）开始了：开场推近从这一刻算起，和外围的错开出场对上
+  suppressTip: Boolean, // 钉住了报警浮框或打开指挥舱时不弹地图悬停框
+  suspended: Boolean, // 指挥舱/简报浮层打开时彻底暂停 3D 渲染循环，省电降 GPU 占用
 })
 // ready：场景建好了（入场动画以"地图和数据都到了"为第 0 秒，LayoutA 收到后把 go 设成 true）
-const emit = defineEmits(['select', 'hover', 'ready'])
+const emit = defineEmits(['select', 'hover', 'ready', 'open-alarms', 'drill-mine'])
 const el = ref(null)
 const anchors = ref(null)
 const hiddenTags = ref([])
@@ -844,6 +846,13 @@ function onClick(e) {
   onPointerMove(e)
   if (pointHover.value) emit('select', pointHover.value)
 }
+function onDblClick(e) {
+  onPointerMove(e)
+  if (pointHover.value) {
+    const m = props.mines.find((x) => x.code === pointHover.value)
+    emit('drill-mine', pointHover.value, m?.name || '')
+  }
+}
 
 function render(t) {
   clock = t
@@ -866,6 +875,7 @@ onMounted(async () => {
   el.value.addEventListener('pointermove', onPointerMove)
   el.value.addEventListener('pointerleave', onPointerLeave)
   el.value.addEventListener('click', onClick)
+  el.value.addEventListener('dblclick', onDblClick)
 
   scene = new THREE.Scene()
   scene.background = backgroundTexture()
@@ -922,20 +932,32 @@ onMounted(async () => {
 let built = false
 let started = false
 let liteTimer
+let t0 = 0
+let loopFn = null
 function start() {
   if (STILL || !built || started) return
   started = true
-  const t0 = performance.now()
+  t0 = performance.now()
   // 低功耗模式：约 30 帧/秒（笔记本屏幕 120Hz 时平时每秒画 120 帧）。下一帧用定时器约，不能每帧都要 requestAnimationFrame
   // 再跳过——只要每帧都约了，浏览器每帧都要走一遍样式、布局、合成（12-09 实测：这样限帧后显卡轻了，CPU 一点没少）
-  const loop = (now) => {
-    if (LITE) liteTimer = setTimeout(() => (raf = requestAnimationFrame(loop)), Math.max(0, 1000 / 30 - 4 - (performance.now() - now)))
-    else raf = requestAnimationFrame(loop)
+  loopFn = (now) => {
+    if (props.suspended) return
+    if (LITE) liteTimer = setTimeout(() => (!props.suspended && (raf = requestAnimationFrame(loopFn))), Math.max(0, 1000 / 30 - 4 - (performance.now() - now)))
+    else raf = requestAnimationFrame(loopFn)
     render((now - t0) / 1000)
   }
-  raf = requestAnimationFrame(loop)
+  if (!props.suspended) raf = requestAnimationFrame(loopFn)
 }
 watch(() => props.go, (g) => g && start())
+watch(() => props.suspended, (s) => {
+  if (!started || STILL) return
+  if (s) {
+    cancelAnimationFrame(raf)
+    clearTimeout(liteTimer)
+  } else if (loopFn) {
+    raf = requestAnimationFrame(loopFn)
+  }
+})
 
 watch(() => props.focus, patrolTo)
 // 有矿的状态变了，标牌宽窄跟着变：等标牌重画完，按新宽度再核一次巡视位置（没变就不动）

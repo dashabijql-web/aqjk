@@ -40,7 +40,7 @@
         <div v-else class="sub" :class="{ link: kpi.faultNow > 0 }" @click.stop="kpi.faultNow > 0 ? $emit('open-alarms', 'fault') : live && $emit('open-alarms', 'all')">另有故障 <span class="num">{{ kpi.faultNow }}</span> 条进行中</div>
       </div>
     </div>
-    <div class="k" :class="{ data: kpi.alarmToday == null || allOut(alOut) }" :title="todayTitle">
+    <div class="k link" :class="{ data: kpi.alarmToday == null || allOut(alOut) }" :title="todayTitle" @click="$emit('open-alarm-center')">
       <svg class="ico" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" class="ring" /><g transform="translate(4 4)"><circle cx="12" cy="12" r="7" /><path d="M12 8 V12 L14.8 13.8" /></g></svg>
       <div class="body">
         <div class="label">今日报警<i v-if="kpi.alarmTodayPlatform > 0" class="rt-dot" /></div>
@@ -72,7 +72,7 @@ const props = defineProps({
   platformNow: { type: Number, default: 0 }, // 进行中的报警里，实时读数判出、矿上没有记录的几条
   liveOut: { type: Array, default: () => [] }, // 进行中的报警没算进来 / 停住的片区（当前报警：实时、报警两张表都要有，notIn('live')）
 })
-defineEmits(['open-alarms'])
+defineEmits(['open-alarms', 'open-alarm-center'])
 // 3.11e：平台判出、矿上没有记录的写在副行（当前）、悬停（今日）；短时间反复报的合成一次，悬停写矿上原始报了几条
 const liveTitle = computed(() => (live.value ? `点击列出全部进行中的报警和故障${props.platformNow ? `\n其中 ${props.platformNow} 条由实时读数判出，暂未收到矿上的报警记录` : ''}` : null))
 const todayTitle = computed(() => {
@@ -81,7 +81,8 @@ const todayTitle = computed(() => {
   const own = k.alarmTodayPlatform || 0
   return [`报警 ${k.alarmToday} 次（同一测点短时间内反复报的算一次），矿上原始上报 ${k.alarmTodayRaw - own} 条`,
     own ? `另有 ${own} 条由实时读数、5 分钟统计判出，矿上没有报警记录` : null,
-    k.faultToday != null && k.faultTodayRaw != null ? `故障 ${k.faultToday} 次，矿上原始上报 ${k.faultTodayRaw} 条` : null].filter(Boolean).join('\n')
+    k.faultToday != null && k.faultTodayRaw != null ? `故障 ${k.faultToday} 次，矿上原始上报 ${k.faultTodayRaw} 条` : null,
+    '点击打开全集团报警中心与统计分析'].filter(Boolean).join('\n')
 })
 const live = computed(() => (props.kpi.alarmNow ?? 0) + (props.kpi.faultNow ?? 0) > 0)
 // 入场（⑥）：第 i 项上浮出来后 0.1 秒开始滚（上浮的时间表在 LayoutA 的 CSS 里，同一个 T）
