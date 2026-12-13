@@ -1,6 +1,7 @@
-import { createRenderer, nextTick, ref } from 'vue'
+import { createRenderer, nextTick, ref, shallowRef } from 'vue'
 import { afterAll, afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { alarmTone, speakAlarm, speakStat, stopSpeak } from '../src/utils/sound'
+import { useAlarmMoment } from '../src/composables/useAlarmMoment'
 import { keyOf, makeBaseline } from '../src/composables/alarmBaseline'
 
 vi.mock('../src/utils/sound', () => ({
@@ -19,7 +20,7 @@ const snapshot = (alarms, loaded = true) => ({ mines, alarms, health: [{ key: 's
 const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode() {}, nextSibling() {} })
 let app
 function mount(alarms = []) {
-  const data = ref(snapshot(alarms))
+  const data = shallowRef(snapshot(alarms))
   const enabled = ref(true)
   let sound
   app = renderer.createApp({ setup() {
@@ -127,4 +128,29 @@ test('补检只念一次；总开关能取消正在等待的播报', async () =>
   expect(stopSpeak).toHaveBeenCalledOnce()
   await vi.advanceTimersByTimeAsync(10000)
   expect(speakAlarm).not.toHaveBeenCalled()
+})
+
+test('整包替换刷新横幅读数，矿报接替不重弹，恢复后关闭', async () => {
+  const data = shallowRef(null)
+  const onStart = vi.fn()
+  let banner
+  app = renderer.createApp({ setup() {
+    banner = useAlarmMoment(data, { seconds: () => 8, operating: () => false, onStart })
+    return () => null
+  } })
+  app.mount({})
+  async function publish(...alarms) {
+    data.value = Object.freeze(snapshot(alarms))
+    await nextTick()
+  }
+  await publish()
+  await publish(Object.freeze(alarm))
+  const first = banner.moment.value
+  expect(first.id).toBe(alarm.id)
+  await publish({ ...alarm, id: 'A|001|later', mergedFromId: alarm.id, value: 144 })
+  expect(banner.moment.value).toBe(first)
+  expect(banner.alarm.value).toMatchObject({ id: 'A|001|later', value: 144 })
+  expect(onStart).toHaveBeenCalledOnce()
+  await publish()
+  expect(banner.moment.value).toBeNull()
 })

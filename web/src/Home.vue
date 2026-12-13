@@ -8,7 +8,7 @@
 
 <script setup>
 import { preference, remember } from './utils/preferences'
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { fetchScreen, useMock, mockFireAt, AuthLost } from './api'
 import { state, Offline } from './api/auth'
 import { stopSpeak } from './utils/sound'
@@ -29,7 +29,8 @@ const REFRESH = 10000 // 协议规定实时数据最多 20 秒传一次，10 秒
 const MOCK = useMock(props.auth)
 
 // ---- 数据 ----
-const data = ref(null)
+// 每轮整体替换快照。子组件只读，避免为每个测点、报警和趋势点反复建立响应式代理。
+const data = shallowRef(null)
 // 和后端连不上（第十二轮第 4、5 题）：第 1 次失败先不吭声（换 jar 重启那几秒），连续失败 2 次、而且离第一次失败已经 8 秒以上
 // 才出提示（第十三轮 #9：切回标签页时会马上补取一次，两次失败可能只隔 1 秒，不能就这样算"连不上"）；
 // 提示是顶栏下面一条靛紫虚线细条（原来页面中间那条红底条去掉了：红色只留给安全报警）
