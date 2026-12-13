@@ -26,9 +26,9 @@ class LocalSchemaTest {
     void 新库直接是最新版_全部表和索引都在() {
         try (LocalDb db = LocalDb.open(dir.resolve("aqjk.db"))) {
             JdbcTemplate j = db.jdbc();
-            assertThat(j.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(LocalSchema.LATEST).isEqualTo(5);
+            assertThat(j.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(LocalSchema.LATEST).isEqualTo(6);
             assertThat(names(j, "table")).contains("derived_alarm", "collect_watermark", "mine_recovery_task",
-                    "anomaly_finding", "gas_mutation_batch", "gas_mutation_hit", "sys_user", "sys_audit_log");
+                    "anomaly_finding", "gas_mutation_batch", "gas_mutation_hit", "daily_brief", "sys_user", "sys_audit_log");
             assertThat(names(j, "index")).contains("ix_da_mine_start", "ix_da_state", "ix_da_sensor_start", "ix_da_end",
                     "ix_pl_session", "ix_recovery_db", "ix_af_mine_active", "ix_gmh_mine_time");
         }

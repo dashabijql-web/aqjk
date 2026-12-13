@@ -289,8 +289,25 @@ final class LocalSchema {
             "CREATE INDEX ix_gmh_mine_time ON gas_mutation_hit(mine_code, event_time)",
             "CREATE INDEX ix_gmh_type ON gas_mutation_hit(mutation_type, stat_unreliable)");
 
+    /**
+     * 第 6 版（E 每日安全简报持久化）：
+     * 存储每日 07:30 生成的事实包 JSON 与经四层防幻觉校验后的结构化简报，按日幂等落盘。
+     */
+    private static final List<String> V6 = List.of(
+            """
+            CREATE TABLE daily_brief (
+              report_date   TEXT    PRIMARY KEY CHECK (length(report_date) = 10),
+              facts_json    TEXT    NOT NULL,
+              brief_json    TEXT    NOT NULL,
+              ai_generated  INTEGER NOT NULL DEFAULT 0 CHECK (ai_generated IN (0, 1)),
+              model_name    TEXT,
+              missing_mines TEXT    NOT NULL DEFAULT '',
+              published_at  INTEGER NOT NULL,
+              created_at    INTEGER NOT NULL
+            )""");
+
     /** 现在的版本 */
-    static final int LATEST = 5;
+    static final int LATEST = 6;
 
     /** 每一版在一个事务里建完（SQLite 的建表也能回滚），半途出错不会留下半套表。 */
     static void apply(JdbcTemplate jdbc, TransactionTemplate tx) {
@@ -299,7 +316,7 @@ final class LocalSchema {
 
     /** 升到 target 版为止（测试用它先造一个旧版本的库，再看升级）。 */
     static void apply(JdbcTemplate jdbc, TransactionTemplate tx, int target) {
-        List<List<String>> all = List.of(V1, V2, V3, V4, V5);
+        List<List<String>> all = List.of(V1, V2, V3, V4, V5, V6);
         tx.executeWithoutResult(s -> {
             Integer v = jdbc.queryForObject("PRAGMA user_version", Integer.class);
             int version = v == null ? 0 : v;
