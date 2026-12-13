@@ -1,7 +1,5 @@
 <template>
   <div class="card" v-if="mine" :class="[mine.status, { dim: rtFrozen }]">
-    <!-- 融合版：标题行写"第几座"，底下就不再写"自动巡视 1/11"；停着时在这里写 -->
-    <WingTitle v-if="fusion" title="矿井巡视"><template v-if="total > 1" #sub><template v-if="paused">已暂停 · </template><span class="nth num">{{ String(index + 1).padStart(2, '0') }} / {{ total }}</span></template></WingTitle>
     <div class="hd">
       <div class="name">{{ mine.name }}<span class="full">{{ mine.fullName }}</span></div>
       <span class="st">{{ stText }}<em v-if="badge" class="dqt" :title="badge.title">{{ badge.text }}</em></span>
@@ -79,7 +77,7 @@
     <div class="ft">
       <span v-if="rtFrozen" class="dqs">数据停于 {{ dq.rtP.stop }}（{{ lagText(dq.rtP.lag) }}）</span>
       <span v-else>最后上传 {{ ago(mine.lastTime, dbNow) }}</span>
-      <span v-if="total > 1 && !fusion">{{ paused ? '巡视已暂停' : `自动巡视 ${index + 1}/${total}` }}</span>
+      <span v-if="total > 1">{{ paused ? '巡视已暂停' : `自动巡视 ${index + 1}/${total}` }}</span>
     </div>
     <!-- 进度条：走满就换下一个矿（每次重新计时 cycle 加一，进度条从头走）；只看一个矿时不巡视，不画 -->
     <div v-if="total > 1" class="bar"><i :key="cycle" :class="{ run: !paused }" :style="{ animationDuration: period + 'ms' }" /></div>
@@ -94,10 +92,8 @@ import { lagText } from '../../composables/useDataHealth'
 import { ago, parseTime, hhmmss } from '../../utils/format'
 import { what, full, valueText, liveOf, isFaultLevel, srcTag, isLost } from '../../utils/alarmText'
 import { T, onIntroAt } from '../../composables/useIntro'
-import WingTitle from './WingTitle.vue'
 
 const props = defineProps({
-  fusion: Boolean,
   mine: { type: Object, default: null },
   alarms: { type: Array, default: () => [] }, // 摘要行、单矿报警浮框要用（第九轮评审）
   mines: { type: Array, default: () => [] },

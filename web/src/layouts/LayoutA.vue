@@ -1,16 +1,15 @@
 <template>
   <!-- 入场动画（⑥）：intro = 入场中（各块的 CSS 动画在下面"入场编排"一节），wait = 还在等地图和数据（动画停在第一帧，都看不见） -->
-  <div ref="rootEl" class="layout-a" :class="{ fusion, clear, zoomable, 'is-3d': V3D, intro: intro.phase !== 'done', wait: intro.phase === 'wait', 'keep-top': fromLogin }" :style="introVars">
-    <MapTools v-if="fusion" v-model:routes="routes" />
+  <div ref="rootEl" class="layout-a" :class="{ clear, zoomable, 'is-3d': V3D, intro: intro.phase !== 'done', wait: intro.phase === 'wait', 'keep-top': fromLogin }" :style="introVars">
     <!-- 底层：全屏地图（默认 2D；?v=3d 是 B 版 3D 地图，外围共用） -->
-    <component :is="V3D ? MapStage3D : MapStage" class="map" v-bind="fusion ? { fusion, routes } : {}" :mines="data ? data.mines : []" :alarms="data ? data.alarms : []" :focus="focus" :paused="hovering"
+    <component :is="V3D ? MapStage3D : MapStage" class="map" :mines="data ? data.mines : []" :alarms="data ? data.alarms : []" :focus="focus" :paused="hovering"
       :fx="fx" :cam="cam" :go="intro.phase !== 'wait'" :suppress-tip="!!pop && pop.pinned" @select="select" @hover="(on) => (hoverMap = on)" @ready="mapReady = true" @open-alarms="openFromMap" />
     <!-- 暗幕：两侧和顶部压暗，保证文字清楚；地图在下面自然隐去 -->
     <div class="curtain l" /><div class="curtain r" /><div class="curtain t" /><div class="curtain b" />
     <!-- 地图矿点悬停提示挂在这里（MapTip 用 Teleport 送过来）：压在暗幕上面、两翼下面 -->
     <div id="map-tip-layer" class="tip-layer" />
 
-    <TopBar :fusion="fusion" :zoom="clear ? zoomSwitch.on.value : null" @toggle-zoom="zoomSwitch.toggle" :mock="mock" :sound="sound" :fx="fx" :update-time="data?.updateTime" :refresh-seconds="refreshSeconds"
+    <TopBar :zoom="clear ? zoomSwitch.on.value : null" @toggle-zoom="zoomSwitch.toggle" :mock="mock" :sound="sound" :fx="fx" :update-time="data?.updateTime" :refresh-seconds="refreshSeconds"
       :health="H.top.value" :dbs="H.dbs.value" :restricted="restricted()" :link="link"
       :ringing="snd.ringing.value.length" :snooze-left="snd.snoozeLeft.value" :audio-ready="audioReady && !speechBlocked" :voice-ready="voiceReady" :user="user" @toggle-sound="$emit('toggle-sound')" @snooze="snd.snooze" @logout="$emit('logout')" />
 
@@ -26,19 +25,19 @@
       <aside class="wing left">
         <section style="--i: 0">
           <WingTitle title="片区概况" />
-          <RegionRows :fusion="fusion" :regions="data.regions" />
+          <RegionRows :regions="data.regions" />
         </section>
         <section style="--i: 1">
           <WingTitle title="近 24 小时报警" :sub="trendSub.text" :sub-class="trendSub.cls" :sub-title="trendSub.title" />
-          <component :is="fusion ? FusionTrend : TrendChart" :trend="data.trend24h" />
+          <TrendChart :trend="data.trend24h" />
         </section>
-        <PatrolCard :fusion="fusion" class="patrol" style="--i: 2" :mine="focusMine" :alarms="data.alarms" :mines="data.mines" :index="focusIndex" :total="data.mines.length" :paused="paused" :period="wait" :cycle="cycle" :update-time="data.updateTime" :db="focusMine && H.byDb.value[focusMine.db]"
+        <PatrolCard class="patrol" style="--i: 2" :mine="focusMine" :alarms="data.alarms" :mines="data.mines" :index="focusIndex" :total="data.mines.length" :paused="paused" :period="wait" :cycle="cycle" :update-time="data.updateTime" :db="focusMine && H.byDb.value[focusMine.db]"
           @mouseenter="hoverCard = true" @mouseleave="hoverCard = false"
           @pop-hover="(ms) => popHover('patrol', focus, ms)" @pop-pin="popPin('patrol', focus)" @pop-leave="popLeave" />
       </aside>
 
       <!-- 地图下方：传感器在线（2026-12-09 领导要） -->
-      <SensorBand :fusion="fusion" :icons="clear" v-if="data.sensorKinds" class="sband" :kinds="data.sensorKinds" :mines="data.mines" />
+      <SensorBand :icons="clear" v-if="data.sensorKinds" class="sband" :kinds="data.sensorKinds" :mines="data.mines" />
 
       <!-- 右翼：实时报警、11 矿名册 -->
       <aside class="wing right">
@@ -47,10 +46,10 @@
             <!-- 标题右边的计数（第九轮评审）：超过 2 条时悬停 150ms 弹出全部；有进行中就能点（钉住） -->
             <template #sub>
               <button class="live-btn" :class="{ on: liveCount > 0 }" data-pop-trigger :title="liveCount ? '点击列出全部进行中的报警和故障' : ''"
-                @mouseenter="liveCount > (fusion || clear ? 4 : 2) && popHover('feed', null, 150)" @mouseleave="popLeave" @click="liveCount && popPin('feed')">{{ liveSub }}<span v-if="liveNote" class="dqn">{{ liveNote }}</span></button>
+                @mouseenter="liveCount > (clear ? 4 : 2) && popHover('feed', null, 150)" @mouseleave="popLeave" @click="liveCount && popPin('feed')">{{ liveSub }}<span v-if="liveNote" class="dqn">{{ liveNote }}</span></button>
             </template>
           </WingTitle>
-          <AlarmFeed :fusion="fusion" :big="clear" :alarms="data.alarms" :mines="data.mines" :fresh="fx && fx.id" :al-out="H.notIn('live')" :restricted="restricted()" @select="select"
+          <AlarmFeed :big="clear" :alarms="data.alarms" :mines="data.mines" :fresh="fx && fx.id" :al-out="H.notIn('live')" :restricted="restricted()" @select="select"
             @pop-hover="(ms) => popHover('feed', null, ms)" @pop-pin="popPin('feed')" @pop-leave="popLeave" />
         </section>
         <section style="--i: 1" @mouseenter="hoverRoster = true" @mouseleave="hoverRoster = false">
@@ -59,7 +58,7 @@
                  只看一个矿的账号不巡视（第十二轮 #24） -->
             <template v-if="data.mines.length > 1" #sub>
               <button class="patrol-btn" :class="{ on: userPaused }" :title="userPaused ? '点击继续自动巡视' : '点击暂停自动巡视（鼠标移开也不再轮换）'" @click="userPaused = !userPaused">
-                {{ userPaused ? '巡视已暂停' : '自动巡视' }}<template v-if="!fusion"> {{ focusIndex + 1 }}/{{ data.mines.length }}</template> · {{ userPaused ? '点击继续' : '点击暂停' }}
+                {{ userPaused ? '巡视已暂停' : '自动巡视' }} {{ focusIndex + 1 }}/{{ data.mines.length }} · {{ userPaused ? '点击继续' : '点击暂停' }}
               </button>
             </template>
           </WingTitle>
@@ -86,9 +85,6 @@
 
 <script setup>
 import { ref, computed, watch, provide, onBeforeUnmount, defineAsyncComponent } from 'vue'
-import MapTools from '../components/a/MapTools.vue'
-import FusionTrend from '../components/a/FusionTrend.vue'
-import '../styles/fusion.css'
 import '../styles/clear.css'
 import '../styles/zoom.css'
 import { useZoom, useZoomSwitch } from '../composables/useZoom'
@@ -128,16 +124,12 @@ const props = defineProps({
 })
 defineEmits(['toggle-sound', 'logout'])
 
-// 首页融合版（第十六轮，2026-12-12）：B（GPT 那版）的排布 + A（现在线上）的气质，网址加 ?layout=fusion 打开，真数据、演示数据都行；
-// 用户点头前默认还是 A。两版共用数据、巡视、报警和声音，只换排布和样式（styles/fusion.css，都在 .fusion 下面）
-const fusion = !V3D && Q.get('layout') === 'fusion'
 // 首页默认的样子（2026-12-12 用户定）：A 的排布和大地图，不要毛玻璃、底栏和巡视卡不铺底板，读数放大、多列几条报警、底栏图标、
 // 地图的线到字底下淡掉、报警红光加强（styles/clear.css）。12-12 以前的老样子网址加 ?layout=a 还能打开
-const clear = !V3D && !fusion && Q.get('layout') !== 'a'
-// 鼠标指到哪一块哪一块放大：顶栏右边的开关，默认开（composables/useZoom.js、styles/zoom.css）；只有现在这版首页有，老样子、融合版、3D 没有
+const clear = !V3D && Q.get('layout') !== 'a'
+// 鼠标指到哪一块哪一块放大：顶栏右边的开关，默认开（composables/useZoom.js、styles/zoom.css）；只有现在这版首页有，老样子、3D 没有
 const zoomSwitch = useZoomSwitch()
 const zoomable = computed(() => clear && zoomSwitch.on.value)
-const routes = ref(true)
 
 // ---- 数据新鲜度（A5）：按库判滞后 / 中断，给每个矿、片区挂上 dq；页面各处都用 data（加了 dq 的那份） ----
 const restricted = () => !!props.user && props.user.scope !== 'ALL' // 受限账号：不直接写库名（第十二轮 #3）

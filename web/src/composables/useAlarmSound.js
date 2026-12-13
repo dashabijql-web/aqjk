@@ -21,7 +21,7 @@ import { isCh4, num } from '../utils/voiceText'
 //   - 顶栏总开关关着时一律不响；关的那一刻正在响的提示音、正在念的话都马上停
 //   - 打开页面时：入场动画走完才允许第一次响（不然面板还没滑出来就先响了）
 // ?sndtest=1：提醒间隔 10 秒、静音 20 秒，检查用
-const TEST = new URLSearchParams(location.search).has('sndtest')
+const TEST = typeof location !== 'undefined' && new URLSearchParams(location.search).has('sndtest')
 export const REPEAT_MS = TEST ? 10000 : 3 * 60000
 export const SNOOZE_MS = TEST ? 20000 : 10 * 60000
 const SAY_DELAY_MS = 1800 // 提示音约 1.34 秒响完，留半秒再开口

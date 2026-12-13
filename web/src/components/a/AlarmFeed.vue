@@ -1,8 +1,5 @@
 <template>
-  <FusionFeed v-if="fusion" :live="live" :recent="recent" :removed="removed" :fresh="fresh" :seconds="liveSeconds"
-    :out-text="outText" :out-title="outTitle" :all-unknown="allUnknown" :all-loading="allLoading"
-    @select="$emit('select', $event)" @pop-hover="$emit('pop-hover', $event)" @pop-pin="$emit('pop-pin')" @pop-leave="$emit('pop-leave')" />
-  <div v-else class="feed" :class="{ lite: LITE }">
+  <div class="feed" :class="{ lite: LITE }">
     <!-- 进行中：报警红、故障橙，置顶 -->
     <!-- 没有已知的进行中报警，但有库的报警没取到 / 停住了：不能写"没有报警"，用靛紫虚线写清楚（A5，第十二轮第 6 题 7） -->
     <div v-if="!live.length && allUnknown" class="calm dq"><i />{{ allLoading ? '报警数据载入中…' : '报警数据未载入' }}</div>
@@ -87,7 +84,6 @@
 
 <script setup>
 import { computed } from 'vue'
-import FusionFeed from './FusionFeed.vue'
 import { useNow, serverNow } from '../../composables/useNow'
 import { parseTime, duration, hhmmss } from '../../utils/format'
 import { what, full, valueText, unitText, liveOf, isFaultLevel, typeText, srcTag, limitText, startText, repeatText, backText, isLost, endedDur, notRecovered } from '../../utils/alarmText'
@@ -95,7 +91,6 @@ import { rootId } from '../../composables/alarmBaseline'
 import { LITE } from '../../config/lite'
 
 const props = defineProps({
-  fusion: Boolean, // 融合版（?layout=fusion，第十六轮）：换成 FusionFeed 的排布，数和说法还是这里算
   big: Boolean, // 大读数（首页默认）
   alarms: { type: Array, required: true },
   mines: { type: Array, default: () => [] }, // 离线的矿不算进行中（和 KPI、名册一个口径）

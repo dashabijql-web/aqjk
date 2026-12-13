@@ -81,9 +81,12 @@ export function stopTone() {
 // 每台电脑听到的都是同一个声音）；语音包取不到、缺某一段时，这一次整句退回浏览器的本机语音念。
 // 12-09 晚起不再用微软在线语音"晓晓"：领导那台内网电脑上不了外网，接真实数据后矿名、读数也不能发到外网
 // 网址加 ?voice=local 只用本机语音（对比、检查用；记在 localStorage，?voice=pack 改回来）
-const vp = new URLSearchParams(location.search).get('voice')
-if (vp === 'pack' || vp === 'local') localStorage.setItem('aqjk-voice', vp)
-const wantPack = localStorage.getItem('aqjk-voice') !== 'local'
+const vp = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('voice') : null
+let wantPack = true
+try {
+  if (vp === 'pack' || vp === 'local') localStorage.setItem('aqjk-voice', vp)
+  wantPack = localStorage.getItem('aqjk-voice') !== 'local'
+} catch {}
 
 // 语音包：放在页面旁边的 voice/<版本>/，文件名是这段字的哈希（clipId）；换了声音或重新生成就换版本目录，免得浏览器用旧缓存
 const PACK = 'voice/v1/'
@@ -162,7 +165,7 @@ function pickVoice() {
   localVoice = localVoice || local[0] || null
   syncVoiceReady()
 }
-if ('speechSynthesis' in window) {
+if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
   pickVoice()
   window.speechSynthesis.addEventListener?.('voiceschanged', pickVoice)
 }
