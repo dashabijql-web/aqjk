@@ -92,6 +92,8 @@ npm run build      # 产物在 web/dist（入口是登录页，首页和演示�
 
 后端 `errors` 兼容原报告，等于 `sqlErrors`，只统计执行过的 SQL。另看 `collectorErrors`（实时、增量、全量、统计和启动补曲线失败）和 `hasErrors`。`slowTransactions` 含连接等待，可能与失败重叠，不要把三项相加。`collectorFailures` 只记库、阶段、次数和时间。`laterSuccessBatch` 跳过覆盖失败时段的首个汇总，列出随后相应查询无错误的批次时间，无法精确定位恢复秒数。`completedReplays` 按库和截止时刻配对停机日表、统计补算完成记录，`statsAt` 为空需继续核实。日志时间带时区，回放区间按北京时间。`covered24h` 只验时长和连续性，满时仍需复核异常。
 
+`processingIssues` 将单矿补算登记、排队、重试、超窗、停机补算和判定等异常按库和阶段列出。`completedMineReplays` 只记库、回放区间、读取行数和完成时间。没有矿号，不能据此将同库的重试和完成自动配成一对。`errorLogLines` 单列 ERROR 日志行数，与已有分项可能重叠。`hasErrors` 也包含上述处理异常与 ERROR 日志。查单矿任务是否还在队列里时，另核对对应实例的 `mine_recovery` 表。
+
 ## A7 轮次复核
 
 在项目根目录运行 `python3 -B tools/a7_report.py docs/对账 --first '2026-12-12 22:30'`。`--first` 填本轮第一个正式计划时刻（北京时间）。只读结果和进度，不登录、不运行对账、不写原目录。

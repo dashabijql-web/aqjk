@@ -88,6 +88,30 @@ REPLAY = re.compile(r'(新疆库|托管库|陕甘库) 停机补算完：([0-9: -
 STATS_DONE = re.compile(r'(新疆库|托管库|陕甘库) 停机那段的 5 分钟统计补判完（到 ([0-9: -]{19})）')
 
 
+# 只输出固定类别。保留重试、放弃和人工核查的区别，日志正文可能包含矿号或连接信息。
+ISSUES = {
+    '单矿登记': r'单矿补算登记失败',
+    '单矿排队': r'单矿补算读取或排队失败',
+    '单矿重试': r'单矿补算失败，保留任务',
+    '单矿超窗': r'单矿补算超出矿报窗口',
+    '单矿截短': r'单矿补算只回看最近',
+    '停机截短': r'平台判定从 .+ 就停了，超过',
+    '停机回放': r'停机补算(?:出错|没排上)',
+    '停机放弃': r'停机补算连着 \d+ 次出错，放弃',
+    '停机统计': r'(?:补判|取)停机那段的 5 分钟统计(?:出错|没排上)',
+    '停机统计放弃': r'停机那段的 5 分钟统计连着 \d+ 次出错',
+    '判定进度': r'记平台判定做到哪了失败',
+    '实时判定': r'实时值判报警出错',
+    '统计判定': r'统计判报警(?:查本机库)?出错',
+    '标校查询': r'的标校起点失败',
+    '判定对账': r'平台判出的报警对账出错',
+    '曲线补取': r'补 24 小时统计(?:出错|没排上)',
+    '分站取数': r'分站状态未载入',
+    '本机写入': r'平台判出的这条写不进本机库',
+}
+MINE_DONE = re.compile(r'(新疆库|托管库|陕甘库) \S+ 单矿补传回放完成 ([0-9T:.-]+) 至 ([0-9T:.-]+)，日表 (\d+) 行')
+
+
 def log_time(line):
     match = LOG_TIME.match(line)
     return match[0] if match else None
@@ -97,11 +121,20 @@ def backend(lines):
     samples, totals = [], defaultdict(lambda: [0, 0, 0, 0])
     groups = set()
     incidents, slow, pending = {}, {}, {}
-    replayed = []
+    replayed, mine_replays, issues = [], [], {}
+    error_lines = 0
     batch_time = None
     missing = 0
     for line in lines:
-        if 'DbCollector ' in line and (failure := FAILURE.search(line)):
+        if ' ERROR ' in line:
+            error_lines += 1
+        if 'DbCollector ' in line and '单矿补传回放完成' in line:
+            finish = MINE_DONE.search(line)
+            if not finish:
+                raise ValueError('单矿回放记录不完整')
+            mine_replays.append(dict(db=DB_NAMES[finish[1]], fromBeijing=finish[2], toBeijing=finish[3],
+                                     rows=int(finish[4]), completedAt=log_time(line)))
+        elif 'DbCollector ' in line and (failure := FAILURE.search(line)):
             db = DB_NAMES[failure[1]]
             stage = failure[2].split('（')[0]
             at = log_time(line)
@@ -119,6 +152,13 @@ def backend(lines):
                 if event['db'] == DB_NAMES[finish[1]] and event['toBeijing'] == finish[2] and event['statsAt'] is None:
                     event['statsAt'] = log_time(line)
                     break
+        elif any(name in line for name in ('DbCollector ', 'OracleSource ', 'DerivedAlarmStore ')) and (
+                ' WARN ' in line or ' ERROR ' in line):
+            stage = next((name for name, pattern in ISSUES.items() if re.search(pattern, line)), None)
+            if stage:
+                db = next((key for name, key in DB_NAMES.items() if name+' ' in line), None)
+                row = issues.setdefault((db, stage), dict(db=db, stage=stage, first=log_time(line), count=0))
+                row.update(last=log_time(line), count=row['count']+1)
         elif 'OracleDb ' in line and ' 慢查询「' in line:
             found = SLOW.search(line)
             if not found:
@@ -166,7 +206,8 @@ def backend(lines):
     collector_errors = sum(v['count'] for v in incidents.values())
     return dict(**stats, covered24h=covered, startMs=samples[0]['start'], incompleteBatches=missing,
                 errors=sql_errors, sqlErrors=sql_errors, collectorErrors=collector_errors,
-                hasErrors=bool(sql_errors or collector_errors),
+                hasErrors=bool(sql_errors or collector_errors or issues or error_lines),
+                errorLogLines=error_lines, processingIssues=list(issues.values()), completedMineReplays=mine_replays,
                 completedReplays=replayed, collectorFailures=[incidents[k] for k in sorted(incidents)],
                 slowTransactions=sum(v['count'] for v in slow.values()), slowQueries=[slow[k] for k in sorted(slow)],
                 heapMiB=profile(samples, 'heap', 2**20), committedMiB=profile(samples, 'committed', 2**20),

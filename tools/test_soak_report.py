@@ -130,3 +130,34 @@ class ReportTest(unittest.TestCase):
             b.write_bytes(b'broken')
             with self.assertRaises(gzip.BadGzipFile):
                 backend(log_lines([a,b,current]))
+
+    def test_recovery_and_processing_are_separate_from_successful_sql(self):
+        rows = [r.replace('errors=1','errors=0') for r in self.batch(60000)]
+        prefix = '2026-12-12T19:16:34.101-08:00 WARN DbCollector : 新疆库 '
+        rows += [prefix+'hidden 单矿补算失败，保留任务稍后重试 secret'] * 2
+        rows += [prefix+'单矿补算登记失败，下轮重试 hidden', prefix+'统计判报警查本机库出错 hidden',
+                 prefix+'停机那段的 5 分钟统计连着 3 次出错，hidden',
+                 prefix.replace('WARN','INFO')+'hidden 单矿补传回放完成 2026-12-13T10:01 至 2026-12-13T11:01:56，日表 1200 行']
+        report = backend(rows)
+        self.assertEqual((report['sqlErrors'],report['collectorErrors'],report['errorLogLines']), (0,0,0))
+        self.assertTrue(report['hasErrors'])
+        self.assertEqual({r['stage']:r['count'] for r in report['processingIssues']},
+                         {'单矿重试':2,'单矿登记':1,'统计判定':1,'停机统计放弃':1})
+        self.assertEqual(report['completedMineReplays'],[dict(db='xj',fromBeijing='2026-12-13T10:01',
+            toBeijing='2026-12-13T11:01:56',rows=1200,completedAt=prefix.split()[0])])
+        for token in ('hidden', 'secret'):
+            self.assertNotIn(token,json.dumps(report))
+        with self.assertRaises(ValueError):
+            backend(rows+[prefix+'hidden 单矿补传回放完成'])
+
+    def test_error_lines_without_sql_failure_and_non_failure_warnings(self):
+        rows = [r.replace('errors=1','errors=0') for r in self.batch(60000)]
+        rows.append('log WARN DbCollector : 托管库 hidden 的时钟和库差 77 秒')
+        self.assertFalse(backend(rows)['hasErrors'])
+        rows += ['log ERROR DerivedAlarmStore : 平台判出的这条写不进本机库，跳过 secret',
+                 'log ERROR BriefJob : 简报生成中断 secret']
+        report = backend(rows)
+        self.assertEqual(report['errorLogLines'],2)
+        self.assertTrue(report['hasErrors'])
+        self.assertIsNone(report['processingIssues'][0]['db'])
+        self.assertNotIn('secret',json.dumps(report))
