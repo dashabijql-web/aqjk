@@ -35,7 +35,7 @@
     </div>
     <div class="empty" v-if="!view">{{ failure || '正在查询报警记录…' }}</div>
     <AlarmAnalysis v-else-if="analysis && !paused && visible" :stats="stats" @history="history"/>
-    <div class="records" v-else-if="!analysis">
+    <div class="records" v-else-if="!analysis" :style="{ '--rows': pageSize }">
       <div class="line headings"><span>矿井</span><span>测点位置 / 传感器</span><span>报警类型</span><span>开始时间</span><span>状态 / 时长</span><span>矿方原因 / 处置</span><span>曲线</span></div>
       <div v-for="(r,i) in pageRows" :key="i" class="line" :class="{ current:r.ongoing, fault:r.level==='FAULT' }">
         <span>{{ r.mine }}</span>
@@ -94,8 +94,14 @@ const filtered = computed(() => selectRows(rows.value,filter))
 const detail = computed(() => filtered.value.filter(r => level.value==='ALL' || r.level===level.value))
 const counts = computed(() => summary(filtered.value,detail.value))
 const stats = computed(() => analyze(filtered.value,detail.value,props.data.mines.filter(m=>!filter.area || [m.code,m.region].includes(filter.area)),view.value.from,view.value.to))
-const pages = computed(() => Math.max(1,Math.ceil(detail.value.length/9)))
-const pageRows = computed(() => detail.value.slice((page.value-1)*9,page.value*9))
+// 简报最多四条，展开后给每行留出位置、来源和填报的两行文字。
+const pageSize = computed(() => expanded.value && briefReport.value ? 7 : 9)
+const pages = computed(() => Math.max(1,Math.ceil(detail.value.length/pageSize.value)))
+const pageRows = computed(() => detail.value.slice((page.value-1)*pageSize.value,page.value*pageSize.value))
+watch(pageSize, (size, previous) => {
+  const first = (page.value-1)*previous
+  page.value = Math.min(pages.value, Math.floor(first/size)+1)
+})
 const rule = computed(() => view.value?.gapSeconds ? `同日间隔 < ${view.value.gapSeconds} 秒合并${view.value.excludeGas ? '，气体报警除外':''}` : '同测点同级同刻算一次')
 watch([filter,level], () => page.value=1)
 watch(pages, n => page.value=Math.min(n,page.value))
@@ -165,7 +171,7 @@ nav button[aria-pressed=true] {color:#edfcff;text-shadow:0 0 20px #27acf9;box-sh
 .filters {font-size:17px;gap:12px}.lower {padding-bottom:14px}.spacer {flex:1}.switches {gap:0}.switches button {border-radius:0;margin-right:-1px}
 .filters [aria-pressed=true] {color:#92f1ff;background:#0d3855;border-color:#237599;z-index:1}
 .search{width:250px;cursor:text}select{max-width:205px}.range,.hint,footer{color:#87a7c6;font-size:16px}.range{margin-left:8px;font-variant-numeric:tabular-nums}
-.records {display:grid;grid-template-rows:44px repeat(9,minmax(0,1fr));min-height:0}
+.records {display:grid;grid-template-rows:44px repeat(var(--rows),minmax(0,1fr));min-height:0}
 .line {display:grid;align-items:center;grid-template-columns:125px 390px 180px 173px 162px 1fr 106px;gap:16px;padding:0 16px;border-bottom:1px solid #142e45;font-size:18px;min-height:0}
 .line span,.line small {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.line div{min-width:0}.line small {margin-top:3px;color:#8eacc9;font-size:15px}.line time{font-variant-numeric:tabular-nums;color:#b5cde4}
 .line button {background:none;color:#60dcff;border:none;padding:7px 0}.line:not(.headings):hover{background:#102c47}
