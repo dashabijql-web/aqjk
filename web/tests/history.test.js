@@ -256,3 +256,38 @@ test('未完整覆盖的矿报、统计、开关量与平台补检均不判断�
   expect(unsampledAlarms({...view,from:e.end})).toEqual([])
   expect(unsampledAlarms({...view,to:e.end})).toEqual([])
 })
+
+const reviewSample = async rule => {
+  const m = {code:'A', sensors:4, sensorsOnline:4, stations:1}
+  const data = {sensorKinds:[{key:'ch4',name:'甲烷',mines:[{code:m.code,total:4}]}],updateTime:end,alarms:[]}
+  const r = (await fetchReviews(true,m,data)).find(x=>x.rule===rule)
+  const sensor = {...point, code:r.sensorCode, alarmMax:1, value:.13}
+  const history = (...times)=>fetchHistory(true,m,sensor,...times,null,null,r,end)
+  return {r,history,view:await history(...reviewPeriod(r))}
+}
+
+test('演示测点未更新期间断开读数，不虚构断线矿报',async()=>{
+  const {r,view}=await reviewSample('POINT_GAP')
+  expect(view.events).toHaveLength(0)
+  const rows=view.series.rows
+  const i=rows.findIndex(p=>p.time===r.start)
+  expect(i).toBeGreaterThan(0)
+  expect(rows[i+1].time>r.observed).toBe(true)
+  expect(rows[i+1].segment).not.toBe(rows[i].segment)
+})
+
+test.each([['BREAKS',6,'004'],['OVERS',5,'001']])('演示 %s 矿报与复核次数、读数和时段相符',async(rule,count,type)=>{
+  const {r,view,history}=await reviewSample(rule)
+  expect(view.events).toHaveLength(count)
+  const starts=view.events.map(e=>e.start).sort()
+  expect(starts[0]).toBe(r.start)
+  expect(starts.at(-1)).toBe(r.observed)
+  for(const e of view.events){
+    expect(e.type).toBe(type)
+    const samples=view.series.rows.filter(p=>p.time>=e.start&&p.time<e.end)
+    if(rule==='BREAKS') expect(samples).toHaveLength(0)
+    else expect(samples.some(p=>p.value===e.peak&&p.value>view.point.alarmMax)).toBe(true)
+  }
+  expect((await history(r.start,r.observed)).events).toHaveLength(count-1)
+  expect((await history(stamp(tick(r.observed)+600000),end)).events).toHaveLength(0)
+})

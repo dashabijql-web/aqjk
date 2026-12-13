@@ -104,11 +104,11 @@ export async function fetchReviews(mock, mine, data, signal) {
     const { tick, stamp, HOUR } = await import('../utils/history')
     const time = tick(data.updateTime)
     const points = mockPoints(mine,data).points || []
-    const rows = points.filter(p=>p.analog).slice(0,4).map((p,i)=>({
-      mineCode:mine.code, sensorCode:p.code, address:p.address, stableValue:i===3 ? p.value || 0.1 : null, rule:['BREAKS','POINT_GAP','OVERS','STABLE'][i],
+    const rows = points.filter(p=>p.analog && !p.level).slice(0,4).flatMap((p,i)=>i===2 && !(p.alarmMax>0) ? [] : [{
+      mineCode:mine.code, sensorCode:p.code, address:p.address, stableValue:i===3 ? p.value || 0.1 : null, magnitude:[6,45,5,1440][i], rule:['BREAKS','POINT_GAP','OVERS','STABLE'][i],
       start:stamp(time-(i*25+(i===3?25.25:2))*HOUR), observed:stamp(time-(i*25+1.25)*HOUR),
       evidence:['1 小时内矿报断线 6 次，按开始时间去重','测点时间未更新 45 分钟','1 小时内矿报模拟量超限 5 次，按开始时间去重',`连续采样 1440 分钟均为 ${p.value || 0.1}${p.unit}，请核对原始读数`][i],
-    }))
+    }])
     const gas = points.find(p=>p.kind==='ch4' && !p.level)
     if (gas && points.some(p=>p.kind==='fanLocal')) {
       const at = time-4*HOUR
