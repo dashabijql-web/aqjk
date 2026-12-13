@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { appendLive, canAdd, csvCell, downsample, period, reviewPeriod, rangeError, stamp, tick } from '../src/utils/history'
+import { appendLive, canAdd, csvCell, downsample, period, reviewPeriod, reviewSegments, rangeError, stamp, tick } from '../src/utils/history'
 import { fetchHistory, fetchReviews, AuthLost } from '../src/api'
 
 const end = '2026-12-01 00:00:00'
@@ -92,9 +92,34 @@ test('只在历史刷新请求所选测点，编码保留，拒绝不同矿的�
   expect(request.mock.calls[0][0]).toBe('./api/mine/points?mineCode=A&eventSensor=a&eventSensor=b%2Bc')
 })
 
-test('复核时段保留前后半小时，长时间未更新只看最近一天',()=>{
+test('复核时段保留前后半小时，长时间未更新默认看最近一天',()=>{
   expect(reviewPeriod({start,observed:'2026-11-01 00:30:00'})).toEqual(['2026-10-31 23:30:00','2026-11-01 01:00:00'])
   expect(reviewPeriod({start,observed:end})).toEqual(['2026-11-30 00:30:00','2026-12-01 00:30:00'])
+})
+test('恒值持续一整天时能查到开头半小时，分段衔接处不漏读也不重复', () => {
+  const row = {rule:'STABLE',start,observed:'2026-11-02 00:00:00'}
+  const latest = reviewPeriod(row)
+  expect(reviewSegments(row)).toBe(2)
+  const earlier = reviewPeriod(row,1)
+  expect(earlier).toEqual(['2026-10-31 23:30:00', '2026-11-01 00:30:00'])
+  expect(earlier[1]).toBe(latest[0])
+  expect(latest[1]).toBe('2026-11-02 00:30:00')
+})
+test('复核时段连同余量正好一天仍为一段，多一秒才翻页', () => {
+  expect(reviewSegments({start,observed:'2026-11-01 23:00:00'})).toBe(1)
+  expect(reviewSegments({start,observed:'2026-11-01 23:00:01'})).toBe(2)
+})
+test('跨月的长线索每段最多 24 小时，首尾都有半小时余量', () => {
+  const row = {rule:'POINT_GAP',start,observed:end}
+  expect(reviewSegments(row)).toBe(31)
+  const parts = Array.from({length:reviewSegments(row)},(_,i)=>reviewPeriod(row,i)).reverse()
+  expect(parts[0][0]).toBe('2026-10-31 23:30:00')
+  expect(parts.at(-1)[1]).toBe('2026-12-01 00:30:00')
+  parts.forEach(([from,to],i) => {
+    if (i) expect(from).toBe(parts[i-1][1])
+    expect(tick(to) - tick(from)).toBeGreaterThan(0)
+    expect(tick(to) - tick(from)).toBeLessThanOrEqual(86400000)
+  })
 })
 test('复核结果混入其他矿拒绝显示',async()=>{
   vi.stubGlobal('fetch',async()=>({status:200,ok:true,json:async()=>[{mineCode:'B'}]}))

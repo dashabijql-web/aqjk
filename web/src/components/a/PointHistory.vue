@@ -4,6 +4,11 @@
       <div class="identity"><h2 :title="primary?.address">{{ primary?.address || target.address || '测点历史' }}</h2>
         <small>{{ primary?.name }} {{ primary?.code }} {{ mock ? '模拟数据' : '北京时间' }}</small></div>
       <div class="ranges">
+        <div v-if="segments > 1" class="segments" aria-label="复核分段">
+          <button :disabled="loading || offset === segments - 1" @click="pick(-2, offset + 1)">‹ 上一段</button>
+          <span>{{ segments - offset }} / {{ segments }}</span>
+          <button :disabled="loading || !offset" @click="pick(-2, offset - 1)">下一段 ›</button>
+        </div>
         <button v-if="target.review" :aria-pressed="hours === -2" @click="pick(-2)">复核时段</button>
         <button v-if="target.alarm" :aria-pressed="hours === 0" @click="pick(0)">报警时段</button>
         <button v-for="[h, label] in ranges" :key="h" :aria-pressed="h === hours" @click="pick(h)">{{ label }}</button>
@@ -79,12 +84,14 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { AuthLost, fetchHistory, fetchPoints } from '../../api'
 import { unitText } from '../../utils/alarmText'
-import { loadHistoryPoints, canAdd, canZoomHistory, unsampledAlarms, historyPlot, downloadCsv, period, reviewPeriod, rangeError, ranges, statusText, tick, HOUR, appendLive, updateEvents } from '../../utils/history'
+import { loadHistoryPoints, canAdd, canZoomHistory, unsampledAlarms, historyPlot, downloadCsv, period, reviewPeriod, reviewSegments, rangeError, ranges, statusText, tick, HOUR, appendLive, updateEvents } from '../../utils/history'
 import HistoryChart from './HistoryChart.vue'
 const props = defineProps({ target: Object, data: Object, mine: Object, mock: Boolean, link: Object })
 const emit = defineEmits(['lost'])
 const colors = ['#43e5ff','#ffcc76','#bf99ff','#66f0a3']
 const hours = ref(props.target.review ? -2 : props.target.alarm ? 0 : 24)
+const offset = ref(0)
+const segments = computed(() => hours.value === -2 ? reviewSegments(props.target.review) : 0)
 const trial = computed(()=>hours.value===-2 && props.target.review?.rule==='GAS_TRIAL' ? props.target.review : null)
 const marker = computed(() => {
   const r = props.target.review
@@ -181,9 +188,10 @@ async function load(keep = false) {
     if (current === job) { current = null; loading.value = false }
   }
 }
-function pick(h) {
+function pick(h, part = 0) {
   hours.value = h
-  const [a,b] = h === -2 ? reviewPeriod(props.target.review) : period(h, props.data.updateTime, props.target.alarm)
+  offset.value = part
+  const [a,b] = h === -2 ? reviewPeriod(props.target.review, part) : period(h, props.data.updateTime, props.target.alarm)
   from.value = a; to.value = b
   begin.value = a.replace(' ','T'); finish.value = b.replace(' ','T')
   load()
@@ -242,6 +250,8 @@ button {height:38px;padding:0 16px;white-space:nowrap}
 button:hover:not(:disabled),button[aria-pressed=true] {color:#82efff;background:#0d2c49;box-shadow:inset 0 -2px #4cdbff}
 button:disabled {cursor:default;opacity:.48} input,select {background:#091e36;border:1px solid #254866;color-scheme:dark;padding:6px 9px}
 .ranges,.compare {position:relative;flex:none}.ranges {border-bottom:1px solid #204261}
+.segments {display:flex;align-items:center;font-size:16px;color:#9bbdda;border-right:1px solid #204261;margin-right:12px}
+.segments button {padding:0 12px;color:#74dbff}
 .custom,.options {position:absolute;top:44px;z-index:4;padding:16px;background:#07172c;box-shadow:0 12px 44px #000b;border:1px solid #31658c}
 .custom {right:0;gap:18px}.custom input {margin-left:10px}.options {width:435px;left:0;max-height:440px;overflow:auto}
 .options button {height:61px;text-align:left;width:100%;gap:12px;border-bottom:1px solid #183453}.options span,.key span,.warn {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
