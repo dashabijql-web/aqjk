@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -65,6 +66,66 @@ class GasTrialTest {
             assertThat(db.jdbc().queryForObject("SELECT count(*) FROM anomaly_review",Integer.class)).isZero();
             assertThat(db.jdbc().queryForObject("SELECT count(*) FROM derived_alarm",Integer.class)).isZero();
         }
+    }
+
+    @Test void 每日试算与离线清单隔离_失败保留整批_重启不重复查库(@TempDir Path dir) throws Exception {
+        var end = LocalDate.parse("2026-12-13");
+        assertThat(GasTrial.dailyEnd(Fx.t("2026-12-13 01:14:59"))).isEqualTo(end.minusDays(1));
+        assertThat(GasTrial.dailyEnd(Fx.t("2026-12-13 01:15:00"))).isEqualTo(end);
+        var scope = new MineAccessGuard(props).require(user(A),A);
+        var a = new Batch(A,"2026-12-12",end.toString(),true,1,0,3,0,0,List.of(jump(A,5)));
+        var b = new Batch(B,"2026-12-12",end.toString(),true,0,0,0,0,0,List.of());
+        try (var db = LocalDb.open(dir.resolve("daily.db"))) {
+            assertThatThrownBy(()->new GasTrial(db,json,props,"file","",true)).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(()->new GasTrial(db,json,props,"","dir",true)).isInstanceOf(IllegalArgumentException.class);
+            var daily = new GasTrial(db,json,props,"","",true);
+            var offline = new GasTrial(db,json,props,"");
+            assertThat(daily.read(scope).batch()).isNull();
+            assertThat(daily.read(scope).dailyTarget()).isNotNull();
+            assertThatThrownBy(()->offline.replace(List.of(a,b))).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(()->daily.replace(List.of(batch(A),batch(B)))).isInstanceOf(IllegalArgumentException.class);
+            offline.replace(List.of(batch(A),batch(B)));
+            daily.replace(List.of(a,b));
+            assertThat(offline.read(scope).batch()).isNull();
+            assertThat(daily.read(scope).batch()).isEqualTo(a);
+            var restarted = new GasTrial(db,json,props,"","",true);
+            assertThat(restarted.hasDaily(end)).isTrue();
+            assertThat(restarted.hasDaily(end.plusDays(1))).isFalse();
+            var job = new GasDailyJob(restarted,null,props,CollectProperties.defaults(),DetectProperties.defaults());
+            job.run(Fx.t(AS_OF)); // 没有连接也不能重查
+            assertThatThrownBy(()->daily.replace(List.of(a))).isInstanceOf(IllegalArgumentException.class);
+            var next = List.of(A,B).stream().map(m -> new Batch(m,"2026-12-13","2026-12-14",true,1,0,0,0,0,List.of())).toList();
+            db.jdbc().execute("CREATE TRIGGER abort_b BEFORE INSERT ON gas_trial_daily WHEN NEW.mine_code='"+B+"' BEGIN SELECT RAISE(ABORT,'test'); END");
+            assertThatThrownBy(()->daily.replace(next)).isInstanceOf(org.springframework.dao.DataAccessException.class);
+            assertThat(daily.read(scope).batch()).isEqualTo(a);
+            assertThat(daily.hasDaily(end)).isTrue();
+            db.jdbc().execute("DROP TRIGGER abort_b");
+            daily.replace(next);
+            assertThatThrownBy(()->daily.replace(List.of(a,b))).isInstanceOf(IllegalArgumentException.class);
+            assertThat(daily.read(scope).batch()).isEqualTo(next.get(0));
+            assertThat(db.jdbc().queryForObject("SELECT COUNT(*) FROM gas_trial",Integer.class)).isEqualTo(2);
+            assertThat(db.jdbc().queryForObject("SELECT COUNT(*) FROM derived_alarm",Integer.class)).isZero();
+            assertThat(db.jdbc().queryForObject("SELECT COUNT(*) FROM anomaly_review",Integer.class)).isZero();
+        }
+    }
+
+    @Test void 单日未知状态断开_前后沿不算覆盖_跨日突升算当日() {
+        var window = new GasWindow(LocalDate.parse("2026-12-13"),1,props.mines());
+        for (var m : List.of(A,B)) window.point(m,m+"A","CO","回风",24d,"ppm",AS_OF);
+        window.sample(A+"A",-60,"0",1d);
+        window.sample(A+"A",0,"0",6d);
+        window.sample(A+"A",20,null,0d);
+        window.sample(A+"A",30,"0",12d);
+        window.sample(B+"A",-10,"0",0d);
+        window.statistic(B+"A",86400,300,0d,1d,1d,86410,AS_OF);
+        for (int h=-8;h<=25;h++) window.fedHour(h);
+        var batches = window.finish();
+        var a = batches.stream().filter(b -> b.mineCode().equals(A)).findFirst().orElseThrow();
+        assertThat(a.rows()).singleElement().matches(r -> r.time().endsWith("00:00:00"));
+        assertThat(a.pairs()).isEqualTo(1);
+        assertThat(a.rawDays()).isEqualTo(1);
+        var b = batches.stream().filter(q -> q.mineCode().equals(B)).findFirst().orElseThrow();
+        assertThat(b.statDays()+b.rawDays()).isZero();
     }
 
     @Test @EnabledIfSystemProperty(named="aqjk.trial.sample",matches=".+")

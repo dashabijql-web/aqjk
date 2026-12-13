@@ -27,7 +27,7 @@ class LocalSchemaTest {
         try (LocalDb db = LocalDb.open(dir.resolve("aqjk.db"))) {
             JdbcTemplate j = db.jdbc();
             assertThat(j.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(LocalSchema.LATEST);
-            assertThat(names(j, "table")).contains("mine_recovery", "gas_trial", "daily_brief", "brief_mine_day", "anomaly_review", "derived_alarm", "collect_watermark", "sys_user", "sys_audit_log");
+            assertThat(names(j, "table")).contains("gas_trial_daily", "mine_recovery", "gas_trial", "daily_brief", "brief_mine_day", "anomaly_review", "derived_alarm", "collect_watermark", "sys_user", "sys_audit_log");
             assertThat(names(j, "index")).contains("ix_review_mine_time", "ix_da_mine_start", "ix_da_state", "ix_da_sensor_start", "ix_da_end");
         }
     }

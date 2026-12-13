@@ -30,16 +30,14 @@ import com.xkjt.aqjk.config.DbSettings;
 import com.xkjt.aqjk.oracle.DbTime;
 import com.xkjt.aqjk.oracle.OracleDb;
 import com.xkjt.aqjk.oracle.OracleProperties;
-import com.xkjt.aqjk.oracle.Table;
 import com.xkjt.aqjk.oracle.TableCatalog;
 import com.xkjt.aqjk.oracle.TableCatalog.Family;
-import com.xkjt.aqjk.screen.Rows.Alarm;
 import com.xkjt.aqjk.screen.Rows.Sensor;
 
 /** 只读离线回放。每次只开一个库，统计每次一小时，日表每次 15 分钟，按天落压缩文件。输出目录在仓库外。 */
 @EnabledIfSystemProperty(named = "aqjk.gas.replay", matches = "true")
 class GasReplayLiveTest {
-    private static AqjkProperties properties() {
+    static AqjkProperties properties() {
         return new AqjkProperties("../../../项目交接-服务器及源码信息.md", Map.of(
                 "xj", new Db("新疆库", null, null, null, "新疆联网（新疆库，aqjk 只读）", "XJLW"),
                 "sg", new Db("陕甘库", null, null, null, "新疆联网（陕甘库，aqjk 只读）", "XKJT"),
@@ -59,42 +57,6 @@ class GasReplayLiveTest {
         if (!Files.readString(marker).trim().equals(end.toLocalDate().toString()))
             throw new IllegalStateException("禁止拼接不同回放日期的缓存");
         return dir;
-    }
-
-    // 单独查离线窗口，不能按运行当天推算年表。起点前还要覆盖原始值的 7 小时和遮挡的 15 分钟。
-    static final String EVENT_SQL = "select /*+ FULL(a) */ " + OracleSource.ALARM_COLS + " from %s a"
-            + " where a.MINE_CODE in (%s) and (a.STARTTIME >= ? or a.ENDTIME is null or a.ENDTIME >= ?)";
-
-    static List<Table> eventTables(TableCatalog tables, LocalDateTime start, LocalDateTime now) {
-        var result = new ArrayList<Table>();
-        // 另向前查一个年表，保留上年开始、本年结束的长事件。窗口所需的年表看不到时停止提取。
-        tables.at(Family.SENSOR_ALARM, start.minusDays(2).minusYears(1)).ifPresent(result::add);
-        for (var part : tables.split(Family.SENSOR_ALARM, start.minusDays(2), now.plusSeconds(1))) {
-            if (!part.exists()) throw new IllegalStateException("缺报警年表 " + part.name());
-            result.add(part.table());
-        }
-        if (now.plusDays(1).getYear() != now.getYear())
-            tables.at(Family.SENSOR_ALARM, now.plusDays(1)).ifPresent(result::add);
-        return result;
-    }
-
-    static Object[] eventParams(List<String> codes, LocalDateTime start) {
-        var params = new ArrayList<>(codes);
-        params.add(DbTime.fmt(start.minusDays(2)));
-        params.add(DbTime.fmt(start.minusHours(7).minusMinutes(15)));
-        return params.toArray();
-    }
-
-    private static List<Alarm> eventRows(OracleDb db, List<Mine> mines, LocalDateTime start, LocalDateTime now) {
-        var tables = eventTables(db.tables(), start, now);
-        var params = eventParams(mines.stream().map(Mine::code).toList(), start);
-        var marks = String.join(",", Collections.nCopies(mines.size(), "?"));
-        return db.online("F0 回放遮挡", session -> {
-            var rows = new ArrayList<Alarm>();
-            for (var table : tables)
-                session.each(EVENT_SQL.formatted(table.name(), marks), OracleSource.alarmInto(rows), params);
-            return rows;
-        });
     }
 
     @Test
@@ -137,7 +99,7 @@ class GasReplayLiveTest {
                             s.address(), s.alarmMax(), s.unit(), rt.now());
                 });
                 var book = new AlarmBook();
-                book.replaceAll(eventRows(db, mines, start, rt.now()));
+                book.replaceAll(GasInputs.eventRows(db, mines, start, rt.now()));
                 var events = book.events(sensors::get, rules);
                 var keys = new SnapshotBuilder(rules, cp).mineLive(rt.sensors(), events, rt.now(), null, Map.of(), Set.of()).keys();
                 var closed = SnapshotBuilder.closeOrphans(events, keys, rt.now(), DetectProperties.defaults().calibrateStuck());
@@ -210,30 +172,6 @@ class GasReplayLiveTest {
         return new BufferedReader(new InputStreamReader(new GZIPInputStream(Files.newInputStream(file)), StandardCharsets.UTF_8));
     }
 
-    static final String RAW = "select /*+ INDEX(m (UPDATETIME)) */ m.SENSOR_CODE, m.UPDATETIME, m.STATUS, m.SENSOR_VALUE from %s m"
-            + " where m.MINE_CODE in (%s) and substr(m.SENSOR_CODE,17,4) in (%s) and m.UPDATETIME >= ? and m.UPDATETIME < ?";
-
-    private record Sample(String sensor, String time, String status, String value) {}
-
-    /** 郭家河同一时段会散落在前后日表。单独取相邻表，按原始时刻放入本日的 15 分钟段。 */
-    private static List<Sample> adjacentGas(OracleDb db, com.xkjt.aqjk.oracle.TableCatalog.Part part,
-            Set<String> sensors) {
-        var rows = new ArrayList<Sample>();
-        if (sensors.stream().noneMatch(code -> code.startsWith(MonitorDays.MINE))) return rows;
-        for (var other : MonitorDays.neighbors(db.tables(), part)) {
-            var sql = OracleSource.MONITOR_SQL.formatted(other.table().name(), "?");
-            db.online("F0 郭家河相邻日表", s -> {
-                s.each(sql, rs -> {
-                    String code=rs.getString(1);
-                    if (code!=null && code.startsWith(MonitorDays.MINE) && sensors.contains(code))
-                        rows.add(new Sample(code,rs.getString(2),rs.getString(3),rs.getString(4)));
-                },other.from(),other.to(),MonitorDays.MINE);
-                return null;
-            });
-        }
-        return rows;
-    }
-
     /** 以已落盘的测点清单为准。前后扩展，供首尾小时的台阶比较及 15 分钟遮挡。保留空值和非零状态，离线筛选时必须断开。 */
     @Test
     @EnabledIfSystemProperty(named = "aqjk.gas.raw", matches = "true")
@@ -268,29 +206,24 @@ class GasReplayLiveTest {
                     var sensors = Set.copyOf(points.values().stream().flatMap(List::stream).toList());
                     if (Boolean.getBoolean("aqjk.gas.neighborsOnly")) {
                         if (points.containsKey(MonitorDays.MINE)) write(dir, key+"-neighbors-"+date, w -> {
-                            for (var r : adjacentGas(db,part,sensors)) row(w,r.sensor(),r.time(),r.status(),r.value());
+                            for (var r : GasInputs.adjacentGas(db,part,sensors)) row(w,r.sensor(),r.time(),r.status(),r.value());
                         });
                         continue;
                     }
                     write(dir, key + (edge ? "-edge-" : "-raw-") + date, w -> {
                         var types = new SensorRules(props.rules()).gasTypes(List.copyOf(points.keySet()));
-                        var extra = adjacentGas(db,part,sensors);
-                        String sql = RAW.formatted(part.table().name(), String.join(",", Collections.nCopies(points.size(), "?")),
+                        var extra = GasInputs.adjacentGas(db,part,sensors);
+                        String sql = GasInputs.RAW.formatted(part.table().name(), String.join(",", Collections.nCopies(points.size(), "?")),
                                 String.join(",", Collections.nCopies(types.size(), "?")));
                         var stop = DbTime.parse(part.to());
                         for (var t = DbTime.parse(part.from()); t.isBefore(stop); t = t.plusMinutes(15)) {
                             var until = t.plusMinutes(15).isAfter(stop) ? stop : t.plusMinutes(15);
-                            List<String> params = new ArrayList<>(points.keySet());
-                            params.addAll(types);
-                            params.add(DbTime.fmt(t));
-                            params.add(DbTime.fmt(until));
-                            var rows = db.online("F0 原始读数", s -> s.list(sql, rs -> new Sample(rs.getString(1),
-                                    rs.getString(2), rs.getString(3), rs.getString(4)), params.toArray()));
+                            var rows = GasInputs.samples(db,sql,List.copyOf(points.keySet()),types,t,until);
                             if (!extra.isEmpty()) {
                                 String a=DbTime.fmt(t), b=DbTime.fmt(until);
                                 for (var r : extra) if (r.time().compareTo(a)>=0 && r.time().compareTo(b)<0) rows.add(r);
                             }
-                            rows.sort(Comparator.comparing(Sample::sensor).thenComparing(Sample::time));
+                            rows.sort(Comparator.comparing(GasInputs.Sample::sensor).thenComparing(GasInputs.Sample::time));
                             for (var r : rows) if (sensors.contains(r.sensor())) row(w, r.sensor(), r.time(), r.status(), r.value());
                             Thread.sleep(220);
                         }

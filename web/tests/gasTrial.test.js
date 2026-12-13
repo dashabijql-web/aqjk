@@ -34,3 +34,14 @@ test('演示三类明细与时段内的原始曲线逐点对应',()=>{
     }
   }
 })
+test('每日试算独立核对自然日，允许旧批，并拒绝混入月度窗口和未来日',()=>{
+  const batch={...view.batch,start:'2026-12-12',rawDays:1,statDays:1,rows:view.batch.rows.slice(0,3)}
+  const daily={...view,batch,dailyTarget:'2026-12-12'}
+  expect(checkTrial(daily,mine.code)).toBe(batch)
+  expect(checkTrial({...daily,dailyTarget:'2026-12-13'},mine.code)).toBe(batch)
+  expect(checkTrial({...daily,batch:null},mine.code)).toBeNull()
+  for (const patch of [{dailyTarget:null},{dailyTarget:'2026-12-11'},{dailyTarget:'2026-02-30'},
+    {batch:view.batch},{batch:{...batch,rawDays:2}},{batch:{...batch,windows:-1}}]) {
+    expect(()=>checkTrial({...daily,...patch},mine.code)).toThrow()
+  }
+})

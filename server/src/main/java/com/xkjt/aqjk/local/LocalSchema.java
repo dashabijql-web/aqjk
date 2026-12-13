@@ -238,8 +238,14 @@ final class LocalSchema {
               PRIMARY KEY(db_key,mine_code,to_time), CHECK (from_time < to_time)
             )""");
 
+    // 每日试算与手工导入的 30 天核实清单分开留存，切换模式不覆盖原清单。
+    private static final List<String> V9 = List.of("""
+            CREATE TABLE gas_trial_daily (
+              mine_code TEXT PRIMARY KEY, end_day TEXT NOT NULL, batch TEXT NOT NULL
+            )""");
+
     /** 现在的版本 */
-    static final int LATEST = 8;
+    static final int LATEST = 9;
 
     /** 每一版在一个事务里建完（SQLite 的建表也能回滚），半途出错不会留下半套表。 */
     static void apply(JdbcTemplate jdbc, TransactionTemplate tx) {
@@ -248,7 +254,7 @@ final class LocalSchema {
 
     /** 升到 target 版为止（测试用它先造一个旧版本的库，再看升级）。 */
     static void apply(JdbcTemplate jdbc, TransactionTemplate tx, int target) {
-        List<List<String>> all = List.of(V1, V2, V3, V4, V5, V6, V7, V8);
+        List<List<String>> all = List.of(V1, V2, V3, V4, V5, V6, V7, V8, V9);
         tx.executeWithoutResult(s -> {
             Integer v = jdbc.queryForObject("PRAGMA user_version", Integer.class);
             int version = v == null ? 0 : v;

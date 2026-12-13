@@ -30,8 +30,8 @@ class GasReplayWindowTest {
         when(tables.at(Family.SENSOR_ALARM, start.minusDays(2).minusYears(1))).thenReturn(Optional.of(previous));
         when(tables.split(Family.SENSOR_ALARM, start.minusDays(2), now.plusSeconds(1)))
                 .thenReturn(List.of(first, second)).thenReturn(List.of(missing, second));
-        assertThat(GasReplayLiveTest.eventTables(tables, start, now)).containsExactly(previous, first.table(), second.table());
-        assertThatThrownBy(() -> GasReplayLiveTest.eventTables(tables, start, now))
+        assertThat(GasInputs.eventTables(tables, start, now)).containsExactly(previous, first.table(), second.table());
+        assertThatThrownBy(() -> GasInputs.eventTables(tables, start, now))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining(first.name());
     }
 
@@ -49,8 +49,8 @@ class GasReplayWindowTest {
                     ('d','P3','B','005','2027-01-01 12:00:00','2027-01-01 12:10:00'),
                     ('e','P4','C','006','2026-12-01 00:00:00','2027-01-02 15:00:00')
                     """);
-            try (var ps = c.prepareStatement(GasReplayLiveTest.EVENT_SQL.formatted("events", "?,?"))) {
-                var params = GasReplayLiveTest.eventParams(List.of("A", "B"), start);
+            try (var ps = c.prepareStatement(GasInputs.EVENT_SQL.formatted("events", "?,?"))) {
+                var params = GasInputs.eventParams(List.of("A", "B"), start);
                 for (int i = 0; i < params.length; i++) ps.setObject(i + 1, params[i]);
                 try (var rs = ps.executeQuery()) {
                     var read = OracleSource.alarmInto(rows);
