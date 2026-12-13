@@ -77,7 +77,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { AuthLost, fetchHistory, fetchPoints } from '../../api'
 import { unitText } from '../../utils/alarmText'
-import { canAdd, canZoomHistory, historyPlot, downloadCsv, period, reviewPeriod, rangeError, ranges, statusText, tick, HOUR, appendLive, updateEvents } from '../../utils/history'
+import { loadHistoryPoints, canAdd, canZoomHistory, historyPlot, downloadCsv, period, reviewPeriod, rangeError, ranges, statusText, tick, HOUR, appendLive, updateEvents } from '../../utils/history'
 import HistoryChart from './HistoryChart.vue'
 const props = defineProps({ target: Object, data: Object, mine: Object, mock: Boolean, link: Object })
 const emit = defineEmits(['lost'])
@@ -163,8 +163,8 @@ async function load(keep = false) {
     }
     failure.value = rangeError(from.value, to.value)
     if (failure.value) return
-    const loaded = await Promise.all(chosen.value.map((p,i) => cached.find(v => v.point.code === p.code) ||
-      fetchHistory(props.mock, props.mine, p, from.value, to.value, !i && props.target.alarm, job.signal, !i && props.target.review, props.data.updateTime)))
+    const loaded = await loadHistoryPoints(chosen.value, cached, job.signal, (p,i) =>
+      fetchHistory(props.mock, props.mine, p, from.value, to.value, !i && props.target.alarm, job.signal, !i && props.target.review, props.data.updateTime))
     if (current === job) { views.value = loaded; stale.value = false }
   } catch (e) {
     if (current !== job) return

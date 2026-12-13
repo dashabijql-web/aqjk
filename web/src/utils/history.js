@@ -16,6 +16,17 @@ export function rangeError(from, to) {
   return !Number.isFinite(span) || span <= 0 ? '请检查起止时间' : span > 720 * HOUR ? '时段超过 30 天，请缩短后查询' : ''
 }
 export const unitKey = p => p.unit || `无单位 · ${p.type}`
+// 四点同矿共用一个查询池。每批最多两个，给同库其他页面留出默认第三个名额。
+export async function loadHistoryPoints(points, cached, signal, fetchPoint) {
+  const results = []
+  for (let i = 0; i < points.length; i += 2) {
+    signal.throwIfAborted()
+    const pair = await Promise.all(points.slice(i,i+2).map((p,j) =>
+      cached.find(v => v.point.code === p.code) || fetchPoint(p,i+j)))
+    results.push(...pair)
+  }
+  return results
+}
 export function canAdd(points, point) {
   if (points.some(p => p.code === point.code)) return '已添加'
   if (points.length >= 4) return '最多 4 个测点'

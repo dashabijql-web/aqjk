@@ -202,3 +202,27 @@ test('自动放大不掩盖低限、断电或已有报警，标校隐藏不改�
   expect(canZoomHistory(view)).toBe(false)
   expect(canZoomHistory({...view,series:{rows:[]}})).toBe(false)
 })
+
+test('四点查询最多并发两个，顺序、主点和缓存保持不变，取消后不再出队',async()=>{
+  const { loadHistoryPoints } = await import('../src/utils/history')
+  const points = ['a','b','c','d'].map(code=>({code}))
+  const controller=new AbortController()
+  let active=0, max=0
+  const run=vi.fn(async(p,i)=>{
+    max=Math.max(max,++active)
+    await Promise.resolve()
+    active--
+    return {point:p,index:i}
+  })
+  const all=await loadHistoryPoints(points,[],controller.signal,run)
+  expect(all.map(v=>v.index)).toEqual([0,1,2,3])
+  expect(max).toBe(2)
+  run.mockClear()
+  expect(await loadHistoryPoints(points,all.slice(0,3),controller.signal,run)).toEqual(all)
+  expect(run).toHaveBeenCalledExactlyOnceWith(points[3],3)
+  run.mockClear()
+  const pending=loadHistoryPoints(points,[],controller.signal,run)
+  controller.abort()
+  await expect(pending).rejects.toMatchObject({name:'AbortError'})
+  expect(run).toHaveBeenCalledTimes(2)
+})
