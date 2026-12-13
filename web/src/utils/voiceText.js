@@ -1,15 +1,14 @@
 // 报警播报念什么（2026-12-09 从 useAlarmSound.js 抽出来）：页面念（拼离线语音包、退回本机语音）和生成语音包的脚本
-// （tools/voice/build-list.mjs，用 Node 直接 import 这个文件）共用，所以语音包里每段的字和页面拼出来的字一定一样。
+// （tools/voice/build-list.mjs，用 Node 直接 import 这个文件）共用。旧包矿名兼容只在 sayParts 中处理。
 // 这里不能引用 Vue 和浏览器的东西
 import { gasOf } from '../config/dict.js'
 
 export const isCh4 = (a) => gasOf(a) === 'ch4' // 认后端给的 a.gas（玉华的 0044 是甲烷、别的矿的 0044 是氨气）
 export const num = (v) => (v == null || v === '' || isNaN(Number(v)) ? null : Number(v))
-// 矿名后面加"矿"：光说"新安""玉华"容易听成地名。
-// 12-10 用户把"哈密""赛尔红山"改名为"哈密能源""红山能源"；语音包是 12-09 按旧名生成的，重新生成之前先念旧名（才拼得上语音包）。
-// 重新生成语音包时删掉 SPOKEN 这两项：新名不会听成地名，也不用再加"矿"（那时把 mineSpoken 改成以"能源"结尾的不加）
-const SPOKEN = { 哈密能源: '哈密矿', 红山能源: '赛尔红山矿' }
-export const mineSpoken = (name) => SPOKEN[name] || (name.endsWith('矿') ? name : `${name}矿`)
+// 普通矿名后面加"矿"，能源公司名直接念公司名，避免把改名后的矿井叫回旧名。
+export const mineSpoken = (name) => name.endsWith('能源') || name.endsWith('矿') ? name : `${name}矿`
+// 现有 v1 离线包仍含旧矿名录音。新录音补齐前只让离线包继续匹配旧片段；本机语音始终读新名。
+const legacyNames = { 哈密能源: '哈密矿', 红山能源: '赛尔红山矿' }
 const gasWord = (ch4) => (ch4 ? '甲烷' : '一氧化碳')
 
 // 念给人听的地址（第七轮评审拿真实测点名试出来的坑）：
@@ -103,7 +102,10 @@ export function sayParts(list, demo = false) {
     const t = typeWord(a)
     // 断电、馈电异常：语音包（12-09 生成）里没有这类句子，直接整句退回本机语音，不去白取两段（第十三轮 #7）
     if (t !== '超限') out.push({ key: null, gap: i ? GAP_LONG : GAP_SHORT })
-    else out.push({ key: placeLine(a.mineName, a.address, ch4, t), alt: genericLine(a.mineName, ch4, t), gap: i ? GAP_LONG : GAP_SHORT })
+    else {
+      const name = legacyNames[a.mineName] || a.mineName
+      out.push({ key: placeLine(name, a.address, ch4), alt: genericLine(name, ch4), gap: i ? GAP_LONG : GAP_SHORT })
+    }
     const r = a.readingLost ? null : readingLine(a.value, ch4) // 断线了不念读数
     if (r !== null) out.push({ key: r || null, gap: GAP_SHORT }) // key 为 null：语音包里没有这个读数，整句退回本机语音
   })

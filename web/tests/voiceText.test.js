@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { isGasAlert } from '../src/config/dict'
-import { rank, readingLine, sayParts, sayText, spoken, statText } from '../src/utils/voiceText'
+import { mineSpoken, rank, readingLine, sayParts, sayText, spoken, statText } from '../src/utils/voiceText'
 
 const co = { mineName: '新安', address: '井下其他-一采区回风CO', gas: 'co', type: '001', value: 35 }
 
@@ -20,6 +20,17 @@ test('断线前峰值不能念成当前读数，演示数据两种播法都声�
   const lost = { ...co, readingLost: true }
   expect(sayText([lost], true)).toBe('演示数据，注意，新安矿，一采区回风，一氧化碳超限。')
   expect(sayParts([lost], true).map(p => p.key)).toEqual(['演示数据', '注意', '新安矿，一采区回风，一氧化碳超限'])
+})
+
+test.each([
+  ['哈密能源', '哈密矿', '220储煤井'],
+  ['红山能源', '赛尔红山矿', '地面东煤仓'],
+])('%s 本机语音、统计补检读新名，离线包的位置和通用句仍命中旧录音', (mineName, old, address) => {
+  const alarms = [{ ...co, gas: 'ch4', mineName, address: `${address}甲烷`, value: 1.1 }]
+  expect(mineSpoken(mineName)).toBe(mineName)
+  expect(sayText(alarms)).toContain(`${mineName}，${address}，甲烷超限`)
+  expect(statText(alarms)).toContain(`${mineName}，${address}，甲烷曾超限`)
+  expect(sayParts(alarms)[1]).toMatchObject({ key: `${old}，${address}，甲烷超限`, alt: `${old}，一处甲烷测点超限` })
 })
 
 test.each([['002', '断电'], ['003', '馈电异常']])('%s 不能降级成语音包里的超限', (type, typeName) => {

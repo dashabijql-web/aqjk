@@ -2,7 +2,8 @@
 // 每行：id（文件名，= 页面算的 clipId）、类别、key（页面拼出来的字，找文件用）、tts（交给 Qwen3-TTS 念的字：数字写成汉字等）
 // 念法直接 import 页面的 web/src/utils/voiceText.js，清单里的字和页面拼的一定一样。
 // 测点来自 sensors.tsv（三个库只读查 SENSOR_INFO 有效的甲烷、CO 测点，查法见 README.md）+ 演示数据里用到的测点
-import { readFileSync, writeFileSync } from 'node:fs'
+// 只输出本机 v1 还没有的句子：node tools/voice/build-list.mjs --missing > /tmp/补录.tsv
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { placeLine, genericLine, readingLine, moreLine, MORE_MAX, clipId } from '../../web/src/utils/voiceText.js'
@@ -88,7 +89,13 @@ for (const [kind, key] of rows) {
   ids.set(id, key)
   out.push([id, kind, key, tts(key)].join('\t'))
 }
-writeFileSync(join(here, 'list.tsv'), out.join('\n') + '\n')
+if (process.argv.length === 3 && process.argv[2] === '--missing') {
+  const files = new Set(readdirSync(join(here, '../../web/public/voice/v1')))
+  const missing = out.filter((line, i) => i === 0 || !files.has(line.split('\t')[0] + '.ogg'))
+  process.stdout.write(missing.join('\n') + '\n')
+} else if (process.argv.length === 2) {
+  writeFileSync(join(here, 'list.tsv'), out.join('\n') + '\n')
+} else throw new Error('用法：node tools/voice/build-list.mjs [--missing]')
 const count = {}
 for (const l of out.slice(1)) { const k = l.split('\t')[1]; count[k] = (count[k] || 0) + 1 }
-console.log(`共 ${out.length - 1} 句`, count, `位置句里只在演示数据出现的 ${fromDemo} 句`)
+console.error(`共 ${out.length - 1} 句`, count, `位置句里只在演示数据出现的 ${fromDemo} 句`)
