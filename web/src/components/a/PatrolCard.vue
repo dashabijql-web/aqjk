@@ -90,7 +90,7 @@ import { ref, computed } from 'vue'
 import { useChart, tooltipStyle } from '../../utils/echarts'
 import { useNow, serverNow } from '../../composables/useNow'
 import { lagText } from '../../composables/useDataHealth'
-import { ago, parseTime, hhmmss } from '../../utils/format'
+import { ago, trendHour, hhmmss } from '../../utils/format'
 import { what, full, valueText, liveOf, isFaultLevel, srcTag, isLost } from '../../utils/alarmText'
 import { T, onIntroAt } from '../../composables/useIntro'
 
@@ -173,9 +173,7 @@ const curve = computed(() => {
 
 // 第 i 个点是几点（最后一个是当前这个小时）；不是今天的写"昨天"
 function hourOf(i, len) {
-  const base = props.updateTime ? parseTime(props.updateTime) : Date.now()
-  const t = new Date(new Date(base).setMinutes(0, 0, 0) - (len - 1 - i) * 3600000)
-  return (t.getDate() === new Date(base).getDate() ? '' : '昨天 ') + String(t.getHours()).padStart(2, '0')
+  return trendHour(props.updateTime, len - 1 - i)
 }
 
 const CYAN = '#4fd8ff'

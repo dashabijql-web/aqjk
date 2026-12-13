@@ -211,8 +211,8 @@ h3 button svg { width: 46px; height: 46px; flex: none; color: #77dfff; }
 .gas-info strong { font-size: 40px; }
 .where { margin-left: auto; max-width: 246px; font-size: 16px; line-height: 1.6; color: #98b2d0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .chart { height: 257px; }
-.sensor-head { position: relative; }
-.view-all { position: absolute; right: 6px; top: 5px; color: #70eaff; height: 38px; }
+.sensor-head { display: grid; grid-template-columns: 1fr auto; gap: 26px; }
+.view-all { color: #70eaff; height: 46px; padding: 0 6px; }
 button.kind:disabled { cursor: default; background: none; }
 button.kind { text-align: left; color: #daebff; }
 button.kind.fault { color: #ffb261; }

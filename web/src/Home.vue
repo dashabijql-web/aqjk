@@ -59,7 +59,8 @@ async function load() {
     data.value = d
     lastOk.value = d.serverTime || d.updateTime || null
     lastOkAt.value = Date.now()
-    if (d.serverTime) clockSkew.value = parseTime(d.serverTime) - Date.now() // 后端的钟和浏览器差多少（"已持续"用）
+    const server = parseTime(d.serverTime)
+    if (Number.isFinite(server)) clockSkew.value = server - lastOkAt.value
     fails.value = 0
     down.value = false
   } catch (e) {

@@ -49,8 +49,8 @@
     </div>
 
     <div class="side right">
-      <span class="date">{{ dateText }}</span>
-      <b class="time num">{{ timeText }}</b>
+      <span class="date" :title="mock ? '演示时间' : '北京时间'">{{ clock.date }}</span>
+      <b class="time num">{{ clock.time }}</b>
       <!-- 声音（2026-12-09）：有超限在响时给"静音 10 分钟"；都静音着时写还剩几分钟；总开关关着又有超限，开关变红；浏览器还不让出声时提示点一下 -->
       <template v-if="!bare">
       <span v-if="sound && !audioReady" class="hint">点击页面启用声音</span>
@@ -67,7 +67,8 @@
 
 <script setup>
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
-import { useNow } from '../../composables/useNow'
+import { useNow, clockSkew } from '../../composables/useNow'
+import { screenClock } from '../../utils/format'
 import { voiceName } from '../../utils/sound'
 
 const props = defineProps({
@@ -104,16 +105,8 @@ onBeforeUnmount(() => {
 const dotCls = computed(() => (props.link || (props.health && props.health.state !== 'loading') ? 'bad' : props.health ? 'loading' : ''))
 
 const now = useNow()
-const p = (n) => String(n).padStart(2, '0')
-const WEEK = '日一二三四五六'
-const dateText = computed(() => {
-  const d = new Date(now.value)
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} 星期${WEEK[d.getDay()]}`
-})
-const timeText = computed(() => {
-  const d = new Date(now.value)
-  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
-})
+// 使用接口校时，但时钟本身不随断连冻结。演示数据按其模拟的 serverTime 走时。
+const clock = computed(() => screenClock(now.value + (props.bare ? 0 : clockSkew.value)))
 </script>
 
 <style scoped>

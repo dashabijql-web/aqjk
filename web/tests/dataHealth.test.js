@@ -3,7 +3,7 @@ import { expect, test } from 'vitest'
 import { partState, dbHealth, useDataHealth } from '../src/composables/useDataHealth'
 
 const at = time => `2026-12-12 ${time}`
-const now = new Date('2026-12-12T12:00:00').getTime()
+const now = new Date('2026-12-12T12:00:00+08:00').getTime()
 const loaded = (time, failsInRow = 0) => ({ loaded: true, okAt: at(time), failsInRow })
 
 test.each([

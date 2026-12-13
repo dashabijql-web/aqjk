@@ -2,6 +2,7 @@
 
 <script setup>
 import { computed, ref } from 'vue'
+import { trendHour } from '../../utils/format'
 import { useChart, tooltipStyle } from '../../utils/echarts'
 
 const props = defineProps({ gas: { type: Object, required: true }, data: { type: Object, required: true } })
@@ -10,11 +11,7 @@ const series = computed(() => props.gas)
 useChart(chart, () => {
   const { trend = [], unit, name } = series.value
   // 按接口时间标整点，不让大屏电脑的时区或夏令时改变横轴。
-  const hour = Number((props.data.updateTime || props.data.serverTime).slice(11, 13))
-  const hours = trend.map((_, i) => {
-    const h = hour - (trend.length - 1 - i)
-    return `${h < 0 ? '昨日 ' : ''}${String((h + 24) % 24).padStart(2, '0')}:00`
-  })
+  const hours = trend.map((_, i) => `${trendHour(props.data.updateTime || props.data.serverTime, trend.length - 1 - i)}:00`)
   const vals = trend.filter(v => v != null)
   const peak = vals.length ? Math.max(...vals) : null
   const at = trend.lastIndexOf(peak)

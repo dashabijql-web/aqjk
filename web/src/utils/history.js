@@ -1,8 +1,8 @@
 import { notRecovered } from './alarmText'
 
-// 业务时间由后端提供。用固定偏移做运算，避免大屏系统的时区 / 夏令时改变所查时段。
-export const tick = s => s ? Date.parse(s.replace(' ', 'T') + '+08:00') : NaN
-export const stamp = ms => new Date(ms + 28800000).toISOString().slice(0, 19).replace('T', ' ')
+import { parseTime as tick, stamp } from './format'
+
+export { tick, stamp }
 export const HOUR = 3600000
 export const ranges = [[1, '1 小时'], [6, '6 小时'], [24, '24 小时'], [168, '7 天'], [720, '30 天']]
 export function period(hours, now, alarm) {
