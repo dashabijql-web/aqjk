@@ -29,14 +29,23 @@ import com.xkjt.aqjk.oracle.OracleProperties;
 class MineRecoveryLiveTest {
     @Test void 玉华五十分钟历史补算(@TempDir Path dir) throws Exception {
         var start=DbTime.parse("2026-12-12 10:46:00");
-        replay(dir,start,start.plusMinutes(50),false);
+        replay(dir,start,start.plusMinutes(50),null);
     }
 
     @Test void 玉华实测缺口按起报时间复核补传(@TempDir Path dir) throws Exception {
-        replay(dir,DbTime.parse("2026-12-13 11:04:55"),DbTime.parse("2026-12-13 12:12:59"),true);
+        replay(dir,DbTime.parse("2026-12-13 11:04:55"),DbTime.parse("2026-12-13 12:12:59"),
+                new Observed(253662,6370,21,3,11,7,0,0));
     }
 
-    private void replay(Path dir, LocalDateTime start, LocalDateTime end, boolean observed) throws Exception {
+    @Test void 玉华第二次实测缺口区分断线和超限(@TempDir Path dir) throws Exception {
+        replay(dir,DbTime.parse("2026-12-13 12:19:47"),DbTime.parse("2026-12-13 13:24:23"),
+                new Observed(237256,5915,10,0,3,2,7,7));
+    }
+
+    private record Observed(long daily, int stats, int reports, int minLater,
+                            int rawAlarms, int alarms, int rawFaults, int faults) {}
+
+    private void replay(Path dir, LocalDateTime start, LocalDateTime end, Observed observed) throws Exception {
         var mines=ScreenLiveTest.MINES.stream().filter(m -> m.db().equals("tg")).toList();
         var code=mines.stream().filter(m -> m.name().equals("玉华")).findFirst().orElseThrow().code();
         var props=new AqjkProperties("../../../项目交接-服务器及源码信息.md",Map.of(
@@ -79,17 +88,17 @@ class MineRecoveryLiveTest {
             assertThat(events).allMatch(r -> r.mine.equals(code) && !r.active);
             assertThat(n).isPositive();
             assertThat(stats).isNotEmpty();
-            if (observed) {
-                assertThat(n).isEqualTo(253662);
-                assertThat(stats.size()).isEqualTo(6370);
+            if (observed != null) {
+                assertThat(n).isEqualTo(observed.daily());
+                assertThat(stats.size()).isEqualTo(observed.stats());
                 assertThat(events.size()).isZero();
-                checkReports(src,collector,snap.get(),code,start,end);
+                checkReports(src,collector,snap.get(),code,start,end,observed);
             }
         }
     }
 
     private void checkReports(OracleSource src, DbCollector collector, DbSnapshot snap, String code,
-                              LocalDateTime start, LocalDateTime end) {
+                              LocalDateTime start, LocalDateTime end, Observed observed) {
         // 按起报取原表，保留结束时间。避开 AlarmBook 的去重过程，另外检查区间外更新的行。
         record Entry(String sensor, String type, LocalDateTime start, LocalDateTime end) {}
         var expected=new HashSet<Entry>();
@@ -100,8 +109,10 @@ class MineRecoveryLiveTest {
             var update=DbTime.parse(row.updated());
             if (update!=null && !update.isBefore(end)) later++;
         }
-        assertThat(expected.size()).isEqualTo(21);
-        assertThat(later).isEqualTo(3);
+        assertThat(expected.size()).isEqualTo(observed.reports());
+        // 文件更新时间会随矿方补报而前移。初次核对已有的区间外更新数只作下界，
+        // 矿报总数、事件起止、合并前后计数仍须严格相等。
+        assertThat(later).isGreaterThanOrEqualTo(observed.minLater());
         var reports=collector.mineEvents().stream().filter(e -> code.equals(e.mine())
                 && !e.start().isBefore(start) && e.start().isBefore(end)).toList();
         var actual=new HashSet<Entry>();
@@ -116,8 +127,10 @@ class MineRecoveryLiveTest {
             assertThat(visible.containsAll(reports)).as("快照能查到全部补传矿报").isTrue();
         }
         var day=AlarmTally.day(reports,end,new AlarmTally.Merge(Duration.ofMinutes(3),false));
-        assertThat(day.alarmTodayRaw()).isEqualTo(11);
-        assertThat(day.alarmToday()).isEqualTo(7);
+        assertThat(day.alarmTodayRaw()).isEqualTo(observed.rawAlarms());
+        assertThat(day.alarmToday()).isEqualTo(observed.alarms());
+        assertThat(day.faultTodayRaw()).isEqualTo(observed.rawFaults());
+        assertThat(day.faultToday()).isEqualTo(observed.faults());
         System.out.printf("RECOVERY verified reports=%d updatedLater=%d starts=%d merged=%d%n",
                 reports.size(),later,day.alarmTodayRaw(),day.alarmToday());
     }
