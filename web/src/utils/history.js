@@ -61,9 +61,29 @@ export function downsample(rows, from, to, masked) {
   })
   return [...buckets.values()].flatMap(([a, b]) => a === b ? [a] : [Math.min(a, b), Math.max(a, b)])
 }
+// 在完整明细中查找矿报期间的原始读数，不能用抽稀结果或五分钟统计判断采样空白。
+export function unsampledAlarms(view) {
+  const { rows, mode } = view.series
+  if (mode !== 'RAW') return []
+  return view.events.filter(e => {
+    if (e.level !== 'ALARM' || e.source !== 'MINE' || e.ongoing || !e.end || e.end < e.start ||
+        e.start < view.from || e.end >= view.to) return false
+    let lo = 0, hi = rows.length
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2)
+      if (rows[mid].time < e.start) lo = mid + 1
+      else hi = mid
+    }
+    for (let i = lo; i < rows.length && rows[i].time <= e.end; i++) {
+      if (!rows[i].missing && rows[i].value != null) return false
+    }
+    return true
+  })
+}
 // 开关跳变压缩后，一条记录本身可能横跨多次故障。只切绘图线段，不改原始读数和导出。
-export function historyPlot(src, spans, hideCal, from, to) {
+export function historyPlot(src, spans, hideCal, from, to, gaps = []) {
   const blocks = spans.filter(e => e.level === 'FAULT' || (hideCal && e.type === '007'))
+  for (const e of gaps) blocks.push({ a:tick(e.start), b:tick(e.end) })
   // 没有 007 矿报也可能只有标校状态位。先记下断口，再选每个时间段的可见极值。
   if (hideCal && src.plot) for (const r of src.rows) {
     if (r.calibration) blocks.push({ a:tick(r.time), b:tick(r.until || r.time) })

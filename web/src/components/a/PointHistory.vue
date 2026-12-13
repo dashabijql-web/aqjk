@@ -42,7 +42,8 @@
         <HistoryChart v-if="hasData" :views="plotted" :colors="colors" :recover="recover" :zoomed="zoomed" :full="full" :trial="marker" />
         <p v-else class="empty">{{ hideCal ? '隐藏标校后没有可用读数' : '此时段没有可用读数' }}</p>
         <div class="foot"><span>{{ from }} 至 {{ to }} · {{ mode }}</span>
-          <span v-if="marker?.kind==='STAT'">统计极值 {{ marker.value ?? '—' }} {{ unitText(primary.unit) }}，原始采样可能未记录该时刻的读数</span>
+          <span v-if="gap" class="gap">矿报{{ gap.low ? '最低' : '峰值' }} {{ gap.peak }} {{ unitText(primary.unit) }} · 报警期间无有效原始读数</span>
+          <span v-else-if="marker?.kind==='STAT'">统计极值 {{ marker.value ?? '—' }} {{ unitText(primary.unit) }}，原始采样可能未记录该时刻的读数</span>
           <span v-if="marker?.kind==='FAN_GAS'">虚线为局扇矿报时刻，前后各 5 分钟用于比较</span>
           <span v-if="trial?.kind==='B'">五分钟统计峰值 {{ trial.value }} {{ trial.gas==='CO' ? 'ppm' : '%' }}，原始采样可能未记录该峰值</span>
           <span v-if="warning" class="warn" :title="warning">{{ warning }}</span>
@@ -63,7 +64,8 @@
             <article v-for="(a,i) in table.events" :key="i" :class="a.level">
               <div><b>{{ a.name }}</b><time v-if="a.estimated">{{ a.start.slice(5) }} · 统计极值时刻</time><time v-else>{{ a.start.slice(5) }} — {{ a.end?.slice(5) || (a.ongoing ? '进行中' : '未收结束') }}</time>
                 <span v-if="a.peak != null">{{ a.low ? '最低' : '峰值' }} {{ a.peak }} {{ unitText(table.point.unit) }}</span></div>
-              <small v-if="a.source !== 'MINE'">{{ a.source === 'STAT' ? '平台统计补检' : '平台实时判定' }}</small>
+              <small v-if="gaps[tab]?.includes(a)" class="gap">矿上上报 · 报警期间无有效原始读数</small>
+              <small v-else-if="a.source !== 'MINE'">{{ a.source === 'STAT' ? '平台统计补检' : '平台实时判定' }}</small>
               <p v-if="a.report?.reason">原因 {{ a.report.reason }}</p><p v-if="a.report?.handle">处置 {{ a.report.handle }}</p>
             </article>
             <p v-if="!table.events.length" class="empty">{{ table.alarmsLoaded ? '所选时段没有记录' : '报警快照尚未载入' }}</p>
@@ -77,7 +79,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { AuthLost, fetchHistory, fetchPoints } from '../../api'
 import { unitText } from '../../utils/alarmText'
-import { loadHistoryPoints, canAdd, canZoomHistory, historyPlot, downloadCsv, period, reviewPeriod, rangeError, ranges, statusText, tick, HOUR, appendLive, updateEvents } from '../../utils/history'
+import { loadHistoryPoints, canAdd, canZoomHistory, unsampledAlarms, historyPlot, downloadCsv, period, reviewPeriod, rangeError, ranges, statusText, tick, HOUR, appendLive, updateEvents } from '../../utils/history'
 import HistoryChart from './HistoryChart.vue'
 const props = defineProps({ target: Object, data: Object, mine: Object, mock: Boolean, link: Object })
 const emit = defineEmits(['lost'])
@@ -118,9 +120,12 @@ const pages = computed(() => Math.max(1,Math.ceil((table.value?.series.rows.leng
 const visible = computed(() => table.value.series.rows.slice().reverse().slice((page.value-1)*6,page.value*6))
 watch(tab, () => { page.value = 1 })
 watch(pages, n => { if (page.value > n) page.value = n })
-const plotted = computed(() => views.value.map(v => {
+const gaps = computed(() => views.value.map(unsampledAlarms))
+const gap = computed(() => hours.value === 0 && gaps.value[0]?.find(e =>
+  e.start === props.target.alarm?.start && e.type === props.target.alarm?.type && e.peak != null))
+const plotted = computed(() => views.value.map((v, i) => {
   const spans = v.events.map(e => ({ ...e, a:tick(e.start), b:tick(e.end || (e.ongoing ? v.to : e.start)) }))
-  return { ...v, spans, data:historyPlot(v.series, spans, hideCal.value, v.from, v.to) }
+  return { ...v, spans, data:historyPlot(v.series, spans, hideCal.value, v.from, v.to, gaps.value[i]) }
 }))
 const hasData = computed(() => plotted.value.some(v => v.data.some(p => p.value[1] != null)))
 const zoomed = computed(() => canZoomHistory(main.value))
@@ -245,7 +250,7 @@ button:disabled {cursor:default;opacity:.48} input,select {background:#091e36;bo
 .checks {margin-left:auto;gap:20px;flex:none}.checks label {display:flex;align-items:center;gap:8px;cursor:pointer}.checks input {width:16px;height:16px;accent-color:#28cbe9}
 .add,.custom button,.waiting button,.export,.checks button {color:#6ee4ff}.add,.waiting button {border:1px solid #235777}.checks button {color:#ffb47a}
 .plot {position:relative;background:linear-gradient(180deg,#06172e,#050e1d);border-top:1px solid #183a57;display:grid;grid-template-rows:1fr 38px;min-width:0}.history-chart {min-height:0;min-width:0}
-.foot {padding:0 24px;color:#92b2d3;font-size:16px;gap:26px}.legend {gap:8px;flex:none}.legend i {height:11px;width:11px;background:#ed6779;margin-left:12px}.legend i:nth-child(2) {background:#9baecc}.legend i:last-child {background:#f4ab5a}.warn {color:#ffc889}
+.foot {padding:0 24px;color:#92b2d3;font-size:16px;gap:26px}.legend {gap:8px;flex:none}.legend i {height:11px;width:11px;background:#ed6779;margin-left:12px}.legend i:nth-child(2) {background:#9baecc}.legend i:last-child {background:#f4ab5a}.warn {color:#ffc889}.gap {color:#ffb590}.foot .gap {white-space:nowrap}
 .panels {display:grid;grid-template-columns:1.35fr 1fr;gap:48px;min-height:0;margin-top:7px}.panels section {min-height:0;display:flex;flex-direction:column}
 h3 {font:500 21px var(--cn);color:#ecfaff;height:46px;gap:14px;flex:none;border-bottom:1px solid #1b3d5a}h3:before {content:'';width:6px;height:16px;background:#4be4fc;box-shadow:0 0 10px #28d9ef99}
 h3 button {font-size:18px;padding:0 10px}h3 select {font-size:16px;padding:3px 6px}.export {margin-left:auto;font-size:16px}

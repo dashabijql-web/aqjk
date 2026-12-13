@@ -226,3 +226,33 @@ test('四点查询最多并发两个，顺序、主点和缓存保持不变，�
   await expect(pending).rejects.toMatchObject({name:'AbortError'})
   expect(run).toHaveBeenCalledTimes(2)
 })
+
+test('短时低氧在两次采样之间，断开连线，保留矿报极值和实际读数', async()=>{
+  const { unsampledAlarms, historyPlot } = await import('../src/utils/history')
+  const time = i => stamp(tick(start)+i*1000)
+  const e = {level:'ALARM',source:'MINE',low:true,peak:18,start:time(7),end:time(42)}
+  const rows = [{time:start,value:18.8},{time:time(60),value:19.4}]
+  const view = {from:start,to:end,events:[e],series:{mode:'RAW',rows}}
+  const gaps = unsampledAlarms(view)
+  expect(gaps).toEqual([e])
+  expect(historyPlot(view.series,[],false,start,end,gaps).map(p=>p.value[1])).toEqual([18.8,null,19.4])
+  expect(rows).toHaveLength(2)
+  for (const at of [7,30,42]) {
+    const series = {mode:'RAW',plot:[0,2],rows:[rows[0],{time:time(at),value:0},rows[1]]}
+    expect(unsampledAlarms({...view,series})).toEqual([])
+    series.rows[1].missing = true
+    expect(unsampledAlarms({...view,series})).toEqual([e])
+  }
+})
+
+test('未完整覆盖的矿报、统计、开关量与平台补检均不判断为采样空白', async()=>{
+  const { unsampledAlarms } = await import('../src/utils/history')
+  const e = {level:'ALARM',source:'MINE',start:'2026-11-10 00:00:00',end:'2026-11-10 00:00:05'}
+  const view = {from:start,to:end,events:[e],series:{mode:'RAW',rows:[]}}
+  for (const changed of [{source:'STAT'},{source:'REALTIME'},{ongoing:true},{end:null},{level:'FAULT'},{end:start}]) {
+    expect(unsampledAlarms({...view,events:[{...e,...changed}]})).toEqual([])
+  }
+  for (const mode of ['STATS','SWITCH']) expect(unsampledAlarms({...view,series:{mode,rows:[]}})).toEqual([])
+  expect(unsampledAlarms({...view,from:e.end})).toEqual([])
+  expect(unsampledAlarms({...view,to:e.end})).toEqual([])
+})
