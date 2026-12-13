@@ -159,6 +159,8 @@ const clock = computed(() => screenClock(now.value + (props.bare ? 0 : clockSkew
 }
 @keyframes beamRed { 0% { opacity: 0; } 8% { opacity: 1; } 85% { opacity: 1; } 100% { opacity: 0; } }
 .title {
+  /* 居中的标题框比文字宽，两侧留白不能挡住账号菜单。 */
+  pointer-events: none;
   position: absolute;
   left: 50%;
   top: 8px;
