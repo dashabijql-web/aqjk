@@ -12,12 +12,22 @@ public class CurveCheck extends Reconcile {
     }
     record Slot(String sensor, LocalDateTime start, LocalDateTime end, double value) {}
     static LocalDateTime time(String s) {
-        try { return LocalDateTime.parse(s.trim(), F); } catch (RuntimeException e) { return null; }
+        if (s == null || s.trim().length() != 19) return null;
+        try {
+            var parsed = LocalDateTime.parse(s.trim(), F);
+            return parsed.format(F).equals(s.trim()) ? parsed : null;
+        } catch (DateTimeException e) { return null; }
     }
     static Map<String,List<Span>> masks(Facts facts, Map<String,Sensor> sensors, LocalDateTime now) {
-        var events = uniq(Stream.of(facts.alarms, facts.ended, facts.open).flatMap(Collection::stream)
-                .filter(a -> sensors.containsKey(a.sensor()) && (a.type().equals("004") || a.type().equals("007"))
-                        && time(a.start()) != null).toList());
+        // 同刻重传先取有效且较晚的结束。填过但无法解析的结束优先于空值，仅遮到开始时刻。
+        var best = Comparator.comparing((Alarm a) -> a.end() != null)
+                .thenComparing(a -> time(a.end()), Comparator.nullsFirst(Comparator.naturalOrder()));
+        Map<String,Alarm> unique = new LinkedHashMap<>();
+        Stream.of(facts.alarms, facts.ended, facts.open).flatMap(Collection::stream)
+                .filter(a -> sensors.containsKey(a.sensor()) && sensors.get(a.sensor()).mine().equals(a.mine())
+                        && (a.type().equals("004") || a.type().equals("007")) && time(a.start()) != null)
+                .forEach(a -> unique.merge(a.id(), a, java.util.function.BinaryOperator.maxBy(best)));
+        var events = unique.values();
         Map<String,String> newest = new HashMap<>();
         for (var a : events) newest.merge(a.sensor()+a.type(),a.start(),(x,y) -> x.compareTo(y)>0?x:y);
         Map<String,List<Span>> result = new HashMap<>();
@@ -27,7 +37,7 @@ public class CurveCheck extends Reconcile {
             int bits = s.status()==null ? 0 : s.status();
             var start = time(a.start());
             var stop = time(a.end());
-            if (stop != null) stop = stop.plusSeconds(cal ? 120 : 0);
+            if (a.end() != null) stop = (stop == null ? start : stop).plusSeconds(cal ? 120 : 0);
             else {
                 boolean current = a.start().equals(newest.get(a.sensor()+a.type())) && (cal
                         ? (bits & 4) != 0 || !start.isBefore(now.minusHours(2))
@@ -66,13 +76,19 @@ public class CurveCheck extends Reconcile {
                         },m.code(),lo.format(F),hi.format(F));
             }
         }
+        return compareSlots(m, row, first, sensors, spans, slots.values());
+    }
+
+    static int compareSlots(Mine m, Map<String,Object> row, LocalDateTime first, Map<String,Sensor> sensors,
+            Map<String,List<Span>> spans, Collection<Slot> slots) {
         int errors=0;
         for (String kind : List.of("ch4","co")) {
             var series=list(row.get(kind+"Trend"));
             if (series.size()!=24) throw new IllegalArgumentException("曲线不是 24 个时刻");
             Double[] highs=new Double[24];
             int masked=0;
-            for (var s : slots.values()) {
+            for (var s : slots) {
+                if (s.start().isBefore(first)) continue;
                 if (!kindOf(m.code(),sensors.get(s.sensor())).equals(kind)) continue;
                 int index=(int)Duration.between(first,s.start()).toHours();
                 if (index>=24) continue;
@@ -81,7 +97,7 @@ public class CurveCheck extends Reconcile {
             }
             int missing=0, mismatch=0;
             for (int i=0;i<23;i++) {
-                if (highs[i]==null) missing++;
+                if (highs[i]==null && series.get(i)==null) missing++;
                 if (Objects.equals(dbl(series.get(i)),highs[i])) continue;
                 System.out.printf("差异 %s %s %s 接口=%s SQL=%s%n",m.name(),kind,first.plusHours(i),series.get(i),highs[i]);
                 mismatch++;
@@ -100,8 +116,10 @@ public class CurveCheck extends Reconcile {
         for (String arg : args) {
             var json=map(new Json(Files.readString(Path.of(arg))).value());
             var now=time(str(json.get("updateTime")));
-            var rows=byCode(list(json.get("mines")));
-            if (now==null || rows.isEmpty() || rows.size()>3) throw new IllegalArgumentException("每份快照选 1 至 3 个矿，须含 updateTime");
+            var input=list(json.get("mines"));
+            var rows=byCode(input);
+            if (now==null || rows.isEmpty() || rows.size()>3 || rows.size()!=input.size())
+                throw new IllegalArgumentException("每份快照选 1 至 3 个不同矿，须含有效 updateTime");
             for (var code : rows.keySet()) {
                 var mine=MINES.stream().filter(m->m.code().equals(code)).findFirst().orElseThrow();
                 errors+=compare(mine,rows.get(code),now);

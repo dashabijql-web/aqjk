@@ -102,7 +102,7 @@ npm run build      # 产物在 web/dist（入口是登录页，首页和演示�
 
 ## A7 C 档曲线抽查
 
-`tools/CurveCheck.java` 复用 `Reconcile.java` 的只读连接和分类，另查统计月表，按测点和标注起点去重，排除与断线、标校重叠的时段。核对 23 个完整小时。当前小时还有实时与报警补值，只查是否低于统计下界。最新一小时若有新统计到达，或未结束的断线刚恢复，需回看原始记录辨明差异。快照与库查询时间应尽量接近。
+`tools/CurveCheck.java` 复用 `Reconcile.java` 的只读连接和分类，另查统计月表，按测点和标注起点去重，排除与断线、标校重叠的时段。无效开始时间忽略，已填结束但无法解析时按开始时刻收尾。重传时优先取有效且更晚的结束。核对 23 个完整小时。当前小时还有实时与报警补值，只查是否低于统计下界。最新一小时若有新统计到达，或未结束的断线刚恢复，需回看原始记录辨明差异。快照与库查询时间应尽量接近。
 
 在已配置只读连接的开发机可按下列方式取样。样本保存在仓库外，仅含数据时刻、所选矿编码和两条曲线。每库用一个归属该库的配置矿编码，不传该库参数就跳过对应样本。也可传入已经授权取得的首页 JSON，只保留 1 至 3 座待查矿，保留原 `updateTime`。使用与 A7 相同的 JDK 17 和 ojdbc8，设 `OJDBC` 为 jar 路径。
 
@@ -111,7 +111,8 @@ umask 077
 out=$(mktemp -d)
 (cd server && mvn -q -B test -Dtest=PointHistoryLiveTest -Daqjk.history.live=true -Daqjk.curve.live=true \
   -Daqjk.curve.out="$out" -Daqjk.curve.xj=652923021507 -Daqjk.curve.sg=620823009201 -Daqjk.curve.tg=141026014453)
-javac -encoding UTF-8 -d "$out" tools/Reconcile.java tools/CurveCheck.java
+javac -encoding UTF-8 -d "$out" tools/Reconcile.java tools/CurveCheck.java tools/CurveCheckTest.java
+java -cp "$out" CurveCheckTest  # 合成用例，第二组刻意制造 3 处差异，不连库
 java -cp "$out:$OJDBC" CurveCheck "$out"/*.json
 ```
 
