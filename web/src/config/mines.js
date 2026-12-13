@@ -16,7 +16,7 @@ export const REGIONS = {
 // callout：标签挪开多少像素（相对默认位置），用细引线连回点位。徐州一带点挤、飞线又都汇在这里，标签放到东边海面上
 export const HQ = { name: '集团调度中心', lon: 117.18, lat: 34.26, located: true, callout: [34, 30] }
 
-// 12-10 用户改名：哈密 → 哈密能源、赛尔红山 → 红山能源（全名没变）；语音包按旧名生成，念法见 utils/voiceText.js 的 SPOKEN
+// 12-10 用户改名：哈密 → 哈密能源、赛尔红山 → 红山能源（全名没变）；离线语音包于 12-13 补录新名称
 export const MINES = [
   // 新疆片区（新疆库）
   { code: '652201028630', name: '哈密能源', fullName: '徐矿集团哈密能源有限公司', region: 'xj', db: 'xj', lon: 93.4, lat: 42.6, label: 'right', located: true },

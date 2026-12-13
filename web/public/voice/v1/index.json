@@ -1,1 +1,1 @@
-{"voice": "Serena 播报", "instruct": "用沉稳、清晰、语速适中的广播播报语气说。", "model": "Qwen3-TTS-12Hz-1.7B-CustomVoice", "bitrate": "24k", "count": 3182, "bytes": 30837796, "generated": "2026-12-09 21:37"}
+{"voice": "Serena 播报", "instruct": "用沉稳、清晰、语速适中的广播播报语气说。", "model": "Qwen3-TTS-12Hz-1.7B-CustomVoice", "bitrate": "24k", "count": 3347, "bytes": 33568948, "generated": "2026-12-13 19:17"}

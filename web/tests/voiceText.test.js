@@ -23,14 +23,14 @@ test('断线前峰值不能念成当前读数，演示数据两种播法都声�
 })
 
 test.each([
-  ['哈密能源', '哈密矿', '220储煤井'],
-  ['红山能源', '赛尔红山矿', '地面东煤仓'],
-])('%s 本机语音、统计补检读新名，离线包的位置和通用句仍命中旧录音', (mineName, old, address) => {
+  ['哈密能源', '220储煤井'],
+  ['红山能源', '地面东煤仓'],
+])('%s 的本机语音、统计补检和离线包都读新名', (mineName, address) => {
   const alarms = [{ ...co, gas: 'ch4', mineName, address: `${address}甲烷`, value: 1.1 }]
   expect(mineSpoken(mineName)).toBe(mineName)
   expect(sayText(alarms)).toContain(`${mineName}，${address}，甲烷超限`)
   expect(statText(alarms)).toContain(`${mineName}，${address}，甲烷曾超限`)
-  expect(sayParts(alarms)[1]).toMatchObject({ key: `${old}，${address}，甲烷超限`, alt: `${old}，一处甲烷测点超限` })
+  expect(sayParts(alarms)[1]).toMatchObject({ key: `${mineName}，${address}，甲烷超限`, alt: `${mineName}，一处甲烷测点超限` })
 })
 
 test.each([['002', '断电'], ['003', '馈电异常']])('%s 不能降级成语音包里的超限', (type, typeName) => {
