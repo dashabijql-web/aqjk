@@ -118,6 +118,20 @@ final class DerivedAlarmStore {
                 (rs, i) -> row(rs, rules), sensor, ms(to), ms(from));
     }
 
+    /** 一批矿在 [from, to] 里有过的、未对上矿上记录（PENDING / UNREPORTED）的平台判出报警，供 B/C/E/F 查询。 */
+    List<Derived> loadUnmatchedRange(java.util.Collection<String> mines, LocalDateTime from, LocalDateTime to, SensorRules rules) {
+        if (mines == null || mines.isEmpty()) return List.of();
+        String marks = mines.stream().map(x -> "?").collect(java.util.stream.Collectors.joining(","));
+        java.util.List<Object> params = new java.util.ArrayList<>(mines.size() + 2);
+        params.addAll(mines);
+        params.add(ms(to));
+        params.add(ms(from));
+        return jdbc.query("SELECT * FROM derived_alarm WHERE mine_code IN (" + marks + ")"
+                + " AND ycbj_match_state IN ('PENDING', 'UNREPORTED')"
+                + " AND start_ms <= ? AND (end_ms IS NULL OR end_ms >= ?) ORDER BY start_ms DESC",
+                (rs, i) -> row(rs, rules), params.toArray());
+    }
+
     /** 重启时接回来：这个库的实时判出的、还没结束的，结束了但还在等矿上报警记录的，和 endedSince 以后才结束的。 */
     List<Derived> loadOpen(String dbKey, LocalDateTime endedSince, SensorRules rules) {
         return jdbc.query("SELECT * FROM derived_alarm WHERE db_key = ? AND source_kind IN ('REALTIME_VALUE', 'REALTIME_STATUS')"

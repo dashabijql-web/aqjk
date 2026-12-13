@@ -24,6 +24,7 @@ import com.xkjt.aqjk.screen.MineFacts.GasRemoved;
 import com.xkjt.aqjk.screen.MineFacts.KindCount;
 import com.xkjt.aqjk.screen.MineFacts.LiveAlarm;
 import com.xkjt.aqjk.screen.Rows.Sensor;
+import com.xkjt.aqjk.screen.Rows.Station;
 
 /**
  * 把一个库采到的东西算成快照（纯计算，不查库）。口径见改版计划第二阶段"4 件数据口径"、A3"做了什么"，
@@ -67,15 +68,23 @@ final class SnapshotBuilder {
      * @param gasRemoved  报着甲烷 / CO 被删的测点（采集器记的，30 分钟内的；3.10d）
      */
     record Input(String db, String name, long version, Instant builtAt, LocalDateTime now, List<Mine> mines,
-            List<Sensor> sensors, Map<String, LocalDateTime> lastUpload, Map<String, LocalDateTime> lastSeen,
+            List<Sensor> sensors, List<Station> stations, Map<String, LocalDateTime> lastUpload, Map<String, LocalDateTime> lastSeen,
             List<AlarmEvent> events, StatBook stats, Part realtime, Part alarms, Part reconcile, Part statsPart, Set<String> prevLive,
             Map<String, LocalDateTime> normalSince, Set<String> confirmed, List<GasRemoved> gasRemoved) {
 
         Input(String db, String name, long version, Instant builtAt, LocalDateTime now, List<Mine> mines, List<Sensor> sensors,
                 Map<String, LocalDateTime> lastUpload, Map<String, LocalDateTime> lastSeen, List<AlarmEvent> events, StatBook stats,
+                Part realtime, Part alarms, Part reconcile, Part statsPart, Set<String> prevLive,
+                Map<String, LocalDateTime> normalSince, Set<String> confirmed, List<GasRemoved> gasRemoved) {
+            this(db, name, version, builtAt, now, mines, sensors, List.of(), lastUpload, lastSeen, events, stats, realtime, alarms, reconcile,
+                    statsPart, prevLive, normalSince, confirmed, gasRemoved);
+        }
+
+        Input(String db, String name, long version, Instant builtAt, LocalDateTime now, List<Mine> mines, List<Sensor> sensors,
+                Map<String, LocalDateTime> lastUpload, Map<String, LocalDateTime> lastSeen, List<AlarmEvent> events, StatBook stats,
                 Part realtime, Part alarms, Part reconcile, Part statsPart) {
-            this(db, name, version, builtAt, now, mines, sensors, lastUpload, lastSeen, events, stats, realtime, alarms, reconcile, statsPart,
-                    null, Map.of(), Set.of(), List.of());
+            this(db, name, version, builtAt, now, mines, sensors, List.of(), lastUpload, lastSeen, events, stats, realtime, alarms, reconcile,
+                    statsPart, null, Map.of(), Set.of(), List.of());
         }
     }
 
@@ -107,6 +116,9 @@ final class SnapshotBuilder {
         Map<String, List<Sensor>> sensorsByMine = new HashMap<>();
         if (in.sensors() != null)
             for (Sensor s : in.sensors()) sensorsByMine.computeIfAbsent(s.mine(), k -> new ArrayList<>()).add(s);
+        Map<String, List<Station>> stationsByMine = new HashMap<>();
+        if (in.stations() != null)
+            for (Station st : in.stations()) stationsByMine.computeIfAbsent(st.mine(), k -> new ArrayList<>()).add(st);
         Map<String, List<AlarmEvent>> eventsByMine = new HashMap<>();
         if (in.events() != null)
             for (AlarmEvent e : in.events()) eventsByMine.computeIfAbsent(e.mine(), k -> new ArrayList<>()).add(e);
@@ -119,7 +131,8 @@ final class SnapshotBuilder {
             LocalDateTime seen = in.lastSeen() == null ? null : in.lastSeen().get(m.code());
             LocalDateTime up = in.lastUpload() == null ? null : in.lastUpload().get(m.code());
             mines.put(m.code(), mine(m, in.now(), in.sensors() != null, in.events() != null,
-                    sensorsByMine.getOrDefault(m.code(), List.of()), up, seen, eventsByMine.getOrDefault(m.code(), List.of()),
+                    sensorsByMine.getOrDefault(m.code(), List.of()), stationsByMine.getOrDefault(m.code(), List.of()),
+                    up, seen, eventsByMine.getOrDefault(m.code(), List.of()),
                     in.stats(), latest, ml == null ? Map.of() : ml.bySensor(),
                     in.gasRemoved().stream().filter(r -> r.alarm().event().mine().equals(m.code())).toList()));
         }
@@ -181,7 +194,7 @@ final class SnapshotBuilder {
         return out;
     }
 
-    private MineFacts mine(Mine m, LocalDateTime now, boolean rtLoaded, boolean alLoaded, List<Sensor> sensors,
+    private MineFacts mine(Mine m, LocalDateTime now, boolean rtLoaded, boolean alLoaded, List<Sensor> sensors, List<Station> stationRows,
             LocalDateTime lastUpload, LocalDateTime lastSeen, List<AlarmEvent> events, StatBook stats,
             Map<String, Map<String, AlarmEvent>> latest, Map<String, LiveAlarm> mineLive, List<GasRemoved> removed) {
         // 离线：库连得上（now 是最后一次实时成功时库的时钟），但 mineOfflineMinutes 内没看到这个矿有新数据。
@@ -269,7 +282,7 @@ final class SnapshotBuilder {
 
         return new MineFacts(m.code(), m.name(), m.fullName(), m.region(), rtLoaded, alLoaded, lastUpload, lastSeen, offline,
                 sensors.size(), online, stations.size(), List.copyOf(kinds), ch4At, coAt, ch4Trend, coTrend, recent, ongoing, gasBefore,
-                rtLoaded && alLoaded ? removed : null);
+                rtLoaded && alLoaded ? removed : null, List.copyOf(sensors), List.copyOf(stationRows));
     }
 
     /**

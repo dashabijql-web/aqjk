@@ -2,11 +2,13 @@ package com.xkjt.aqjk.screen;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.slf4j.Logger;
@@ -16,10 +18,12 @@ import org.springframework.context.event.EventListener;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
+import com.xkjt.aqjk.auth.scope.AuthorizedMines;
 import com.xkjt.aqjk.config.AqjkProperties;
 import com.xkjt.aqjk.local.LocalDb;
 import com.xkjt.aqjk.oracle.OracleDb;
 import com.xkjt.aqjk.oracle.OracleDbs;
+import com.xkjt.aqjk.screen.Rows.Sensor;
 
 /**
  * 首页数据的内存缓存（A3）：三个库各一个采集器，各自的最新快照放在 {@link AtomicReference} 里，整份替换。
@@ -36,11 +40,13 @@ public class ScreenCache {
     private final Map<String, DbCollector> collectors = new LinkedHashMap<>();
     private final Map<String, OracleDb> dbs = new LinkedHashMap<>();
     private final CollectProperties p;
+    private final SensorRules rules;
+    private final DerivedAlarmStore derivedStore;
 
     public ScreenCache(OracleDbs oracle, AqjkProperties props, CollectProperties p, DetectProperties detect, LocalDb localDb) {
         this.p = p;
-        SensorRules rules = new SensorRules(props.rules());
-        DerivedAlarmStore store = new DerivedAlarmStore(localDb, detect.ruleVersion());
+        this.rules = new SensorRules(props.rules());
+        this.derivedStore = new DerivedAlarmStore(localDb, detect.ruleVersion());
         MineRecoveryStore recoveryStore = new MineRecoveryStore(localDb);
         for (OracleDb db : oracle.all()) {
             if (oracle.mines(db.key()).isEmpty()) continue;
@@ -48,7 +54,7 @@ public class ScreenCache {
             DbCollector c = new DbCollector(db.key(), db.name(), oracle.mines(db.key()),
                     new OracleSource(db, oracle.mines(db.key()), p.alarmWindowDays(),
                             rules.gasTypes(oracle.mines(db.key()).stream().map(m -> m.code()).toList())),
-                    rules, p, detect, store, recoveryStore, Clock.systemDefaultZone(),
+                    rules, p, detect, derivedStore, recoveryStore, Clock.systemDefaultZone(),
                     db.collector(), ref::set);
             ref.set(c.empty());
             snaps.put(db.key(), ref);
@@ -79,5 +85,76 @@ public class ScreenCache {
         List<DbSnapshot> out = new ArrayList<>(snaps.size());
         for (AtomicReference<DbSnapshot> r : snaps.values()) out.add(r.get());
         return Collections.unmodifiableList(out);
+    }
+
+    /**
+     * 按通行证（{@link AuthorizedMines}）裁剪后的各库快照，供下钻查询（D/B/C）、异常引擎（F）与每日简报（E）读取。
+     * 只包含通行证允许的矿，不在范围内的矿绝不漏出。
+     */
+    public List<DbSnapshot> snapshots(AuthorizedMines scope) {
+        List<DbSnapshot> out = new ArrayList<>(snaps.size());
+        for (AtomicReference<DbSnapshot> r : snaps.values()) {
+            DbSnapshot raw = r.get();
+            if (raw == null) continue;
+            Map<String, MineFacts> allowed = new LinkedHashMap<>();
+            raw.mines().forEach((code, facts) -> {
+                if (scope.contains(code)) allowed.put(code, facts);
+            });
+            if (!allowed.isEmpty()) {
+                out.add(new DbSnapshot(raw.db(), raw.name(), raw.version(), raw.builtAt(), raw.now(),
+                        raw.realtime(), raw.alarms(), raw.reconcile(), raw.stats(), Collections.unmodifiableMap(allowed)));
+            }
+        }
+        return Collections.unmodifiableList(out);
+    }
+
+    /** 系统内部定时任务（异常引擎 F / 每日简报 E）读取全矿只读快照；对外接口禁止直接调用此方法。 */
+    public List<DbSnapshot> internalSnapshots() {
+        return snapshots();
+    }
+
+    /**
+     * 查找某测点真实归属的矿编码（用于 B 测点历史鉴权前置：先从实时缓存定位矿，再向 {@code MineAccessGuard} 申请通行证）。
+     * 不返回测点业务内容，防止鉴权前泄露任何业务数据。
+     */
+    public Optional<String> mineOfSensor(String sensorCode) {
+        if (sensorCode == null || sensorCode.isBlank()) return Optional.empty();
+        for (AtomicReference<DbSnapshot> r : snaps.values()) {
+            DbSnapshot s = r.get();
+            if (s == null) continue;
+            for (MineFacts mf : s.mines().values()) {
+                for (Sensor pt : mf.pointRows()) {
+                    if (sensorCode.equals(pt.code())) return Optional.of(mf.code());
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** 跨包读取规则引擎实例（与首页采集共用同一份配置）。 */
+    public SensorRules rules() {
+        return rules;
+    }
+
+    /** 查询指定授权矿在 [from, to] 内本机库未对上矿上记录的平台判出报警（供 B/C/E/F 使用）。 */
+    public List<AlarmEvent> loadDerivedEvents(AuthorizedMines scope, LocalDateTime from, LocalDateTime to) {
+        return derivedStore.loadUnmatchedRange(scope.codes(), from, to, rules).stream()
+                .map(RealtimeDetector.Derived::toEvent)
+                .toList();
+    }
+
+    /** 查询单测点在 [from, to] 内本机库未对上矿上记录的平台判出报警（调用方已通过 AuthorizedMines 鉴权）。 */
+    public List<AlarmEvent> loadDerivedEventsForSensor(AuthorizedMines scope, String sensorCode, LocalDateTime from, LocalDateTime to) {
+        return derivedStore.overlapping(sensorCode, from, to, rules).stream()
+                .filter(d -> d.unmatched() && scope.contains(d.mine))
+                .map(RealtimeDetector.Derived::toEvent)
+                .toList();
+    }
+
+    /** 系统内部（简报 E / 异常 F）按矿列表读取本机库未对上矿上记录的平台判出报警。 */
+    public List<AlarmEvent> internalLoadDerivedEvents(List<String> mines, LocalDateTime from, LocalDateTime to) {
+        return derivedStore.loadUnmatchedRange(mines, from, to, rules).stream()
+                .map(RealtimeDetector.Derived::toEvent)
+                .toList();
     }
 }

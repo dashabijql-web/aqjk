@@ -178,6 +178,11 @@ public final class TableCatalog {
         return names.size();
     }
 
+    /** 不分表的表是否已载入且存在。 */
+    public boolean hasFixed(String name) {
+        return loadedAt != null && FIXED.contains(name) && names.contains(name);
+    }
+
     /** 不分表的那几张（SENSOR_INFO 等）。名单没载入、或库里没有这张表，抛 {@link DbException}。 */
     public Table fixed(String name) {
         requireLoaded();

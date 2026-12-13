@@ -89,7 +89,7 @@ public final class AlarmTally {
      * @param members 里面的每一条，按开始时间排
      * @param at      按什么时间归天、归小时（第一条的 {@link #effectiveStart}）
      */
-    record Run(List<AlarmEvent> members, LocalDateTime at) {
+    public record Run(List<AlarmEvent> members, LocalDateTime at) {
 
         AlarmEvent first() {
             return members.get(0);
@@ -119,7 +119,7 @@ public final class AlarmTally {
     }
 
     /** 这几条一共报了几次：同一时刻开始的（超限 + 断电）算一次，平台判的一条里 3 分钟内又越限的按它记的次数算。 */
-    static int times(List<AlarmEvent> es) {
+    public static int times(List<AlarmEvent> es) {
         Map<LocalDateTime, Integer> at = new HashMap<>();
         for (AlarmEvent e : es) at.merge(e.start(), e.repeat(), Math::max);
         return at.values().stream().mapToInt(Integer::intValue).sum();
@@ -135,7 +135,7 @@ public final class AlarmTally {
      * 挑出来的报警按 (测点, 档) 分开、各自按开始时间合成一次次（规则见 {@link Merge}）。开始时间比现在晚太多的（{@link #effectiveStart} 是 null）不算、也不拿来接别的。
      * 次序不保证。
      */
-    static List<Run> runs(List<AlarmEvent> events, LocalDateTime now, Merge merge, Predicate<AlarmEvent> pick) {
+    public static List<Run> runs(List<AlarmEvent> events, LocalDateTime now, Merge merge, Predicate<AlarmEvent> pick) {
         record Group(String sensor, Level level) {}
         Map<Group, List<AlarmEvent>> groups = new HashMap<>();
         for (AlarmEvent e : events)

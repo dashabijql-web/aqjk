@@ -9,6 +9,7 @@ import com.xkjt.aqjk.oracle.DbException;
 import com.xkjt.aqjk.screen.Rows.Alarm;
 import com.xkjt.aqjk.screen.Rows.Monitor;
 import com.xkjt.aqjk.screen.Rows.Sensor;
+import com.xkjt.aqjk.screen.Rows.Station;
 import com.xkjt.aqjk.screen.Rows.Reading;
 import com.xkjt.aqjk.screen.Rows.Stat;
 
@@ -28,8 +29,13 @@ interface Source {
      * @param alarmChanges UPDATETIME ≥ alarmSince 的报警行；没要增量（alarmSince 是 null）、或报警增量出错时是 null
      * @param alarmError   报警增量出错（今年的报警表看不到、超时等）；<b>只算报警这一类出错，实时表照样能用</b>（第十一轮 #1）
      */
-    record Realtime(LocalDateTime now, Map<String, LocalDateTime> lastUpload, List<Sensor> sensors, List<Alarm> alarmChanges,
-            DbException alarmError) {}
+    record Realtime(LocalDateTime now, Map<String, LocalDateTime> lastUpload, List<Sensor> sensors, List<Station> stations,
+            List<Alarm> alarmChanges, DbException alarmError) {
+        Realtime(LocalDateTime now, Map<String, LocalDateTime> lastUpload, List<Sensor> sensors,
+                List<Alarm> alarmChanges, DbException alarmError) {
+            this(now, lastUpload, sensors, List.of(), alarmChanges, alarmError);
+        }
+    }
 
     /** 报警全量：now 是查之前的 sysdate（之后改的由下一次增量补上），rows 是 windowStart 以来开始的和所有没结束的。 */
     record AlarmLoad(LocalDateTime now, List<Alarm> rows) {}

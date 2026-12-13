@@ -28,6 +28,7 @@ import com.xkjt.aqjk.oracle.TableCatalog.Family;
 import com.xkjt.aqjk.screen.Rows.Alarm;
 import com.xkjt.aqjk.screen.Rows.Monitor;
 import com.xkjt.aqjk.screen.Rows.Sensor;
+import com.xkjt.aqjk.screen.Rows.Station;
 import com.xkjt.aqjk.screen.Rows.Reading;
 import com.xkjt.aqjk.screen.Rows.Stat;
 
@@ -46,13 +47,17 @@ final class OracleSource implements Source {
      */
     static final String SENSORS_SQL = "select SENSOR_CODE, MINE_CODE, STATION_CODE, SENSOR_TYPE, SENSOR_ADDRESS, ALARM_MAX, SENSOR_VALUE_UNIT,"
             + " SENSOR_VALUE_NUM, SENSOR_VALUE_OTHER, WARN_STATUS, SENSOR_STATUS10, UPDATETIME_VALUE, ON_DES, OFF_DES,"
-            + " ALARM_MIN, DIS_ALARM_MAX, DIS_ALARM_MIN, CUTOFF_MAX, SENSOR_VALUE_TYPE from %s"
+            + " ALARM_MIN, DIS_ALARM_MAX, DIS_ALARM_MIN, CUTOFF_MAX, SENSOR_VALUE_TYPE, RECOVER_MAX from %s"
             + " where IS_VALID = 'Y' and IS_NEW = 'Y' and MINE_CODE in (%s)";
+
+    /** 有效分站信息（小表，随实时一轮一起读进内存缓存，单矿页零额外查库；已用 tools/Plan.java 核过三库计划）。 */
+    static final String STATIONS_SQL = "select STATION_CODE, MINE_CODE, STATION_ADDRESS, STATION_STATUS, STATION_POWER_STATUS, UPDATETIME_VALUE"
+            + " from %s where IS_VALID = 'Y' and IS_NEW = 'Y' and MINE_CODE in (%s)";
 
     static final String MINES_SQL = "select MINE_CODE, LAST_TIME_SERVER from %s where MINE_CODE in (%s)";
 
     private static final String ALARM_COLS = "a.ID, a.SENSOR_CODE, a.MINE_CODE, a.SENSOR_ADDRESS, a.SENSOR_VALUE_UNIT, a.EXCEPTION_TYPE,"
-            + " a.STARTTIME, a.ENDTIME, a.MAX_VALUE, a.UPDATETIME, a.MIN_VALUE";
+            + " a.STARTTIME, a.ENDTIME, a.MAX_VALUE, a.UPDATETIME, a.MIN_VALUE, a.REASON, a.HANDLE, a.ADDTIME, a.ADDPEOPLE";
 
     /**
      * 报警增量：按 UPDATETIME 索引取。上限是常量 {@link #UPDATETIME_MAX}：挡掉被旧系统"处置"功能写成"管理员""admin"的行
@@ -119,12 +124,16 @@ final class OracleSource implements Source {
         TableCatalog tc = db.tables();
         Table sensorInfo = tc.fixed(TableCatalog.SENSOR_INFO);
         Table mineInfo = tc.fixed(TableCatalog.MINE_INFO);
+        Optional<Table> stationInfo = tc.hasFixed(TableCatalog.STATION_INFO) ? Optional.of(tc.fixed(TableCatalog.STATION_INFO)) : Optional.empty();
         return db.read(QueryKind.REALTIME, "实时", s -> {
             LocalDateTime now = now(s);
             Map<String, LocalDateTime> last = new HashMap<>();
             s.each(MINES_SQL.formatted(mineInfo.name(), marks), rs -> last.put(rs.getString(1), DbTime.parse(rs.getString(2))),
                     mineCodes.toArray());
             List<Sensor> sensors = s.list(SENSORS_SQL.formatted(sensorInfo.name(), marks), OracleSource::sensor, mineCodes.toArray());
+            List<Station> stations = stationInfo.isPresent()
+                    ? s.list(STATIONS_SQL.formatted(stationInfo.get().name(), marks), OracleSource::station, mineCodes.toArray())
+                    : List.of();
             List<Alarm> changes = null;
             DbException alarmError = null;
             if (alarmSince != null) {
@@ -143,7 +152,7 @@ final class OracleSource implements Source {
                     alarmError = new DbException(db.key(), DbException.kindOf(e), db.name() + "「报警增量」：" + DbException.oneLine(e), e);
                 }
             }
-            return new Realtime(now, last, sensors, changes, alarmError);
+            return new Realtime(now, last, sensors, stations, changes, alarmError);
         });
     }
 
@@ -383,7 +392,8 @@ final class OracleSource implements Source {
             boolean ended = endRaw != null;
             LocalDateTime end = ended ? DbTime.parse(endRaw) : null;
             out.add(new Alarm(rs.getString(1), rs.getString(2), rs.getString(3), trim(rs.getString(4)), trim(rs.getString(5)),
-                    trim(rs.getString(6)), start, end, ended, num(rs, 9), trim(rs.getString(10)), num(rs, 11)));
+                    trim(rs.getString(6)), start, end, ended, num(rs, 9), trim(rs.getString(10)), num(rs, 11),
+                    trim(rs.getString(12)), trim(rs.getString(13)), DbTime.parse(rs.getString(14)), trim(rs.getString(15))));
         };
     }
 
@@ -393,7 +403,13 @@ final class OracleSource implements Source {
         return new Sensor(rs.getString(1), rs.getString(2), trim(rs.getString(3)), trim(rs.getString(4)), trim(rs.getString(5)),
                 parse(rs.getString(6)), trim(rs.getString(7)), num(rs, 8), trim(rs.getString(9)), trim(rs.getString(10)), status,
                 DbTime.parse(rs.getString(12)), trim(rs.getString(13)), trim(rs.getString(14)),
-                parse(rs.getString(15)), parse(rs.getString(16)), parse(rs.getString(17)), parse(rs.getString(18)), trim(rs.getString(19)));
+                parse(rs.getString(15)), parse(rs.getString(16)), parse(rs.getString(17)), parse(rs.getString(18)), trim(rs.getString(19)),
+                parse(rs.getString(20)));
+    }
+
+    private static Station station(ResultSet rs) throws SQLException {
+        return new Station(trim(rs.getString(1)), trim(rs.getString(2)), trim(rs.getString(3)),
+                trim(rs.getString(4)), trim(rs.getString(5)), DbTime.parse(rs.getString(6)));
     }
 
     private static Double num(ResultSet rs, int i) throws SQLException {

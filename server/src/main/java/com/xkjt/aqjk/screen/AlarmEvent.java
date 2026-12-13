@@ -24,27 +24,50 @@ import com.xkjt.aqjk.screen.Codes.Level;
  */
 public record AlarmEvent(String key, String mine, String sensor, String sensorType, SensorKind gas, String type,
         LocalDateTime start, LocalDateTime end, boolean ended, String address, String unit, Double maxValue, Double alarmValue,
-        String source, String closeReason, int repeat, boolean estimated, boolean unreported, String mergedFrom, boolean low) {
+        String source, String closeReason, int repeat, boolean estimated, boolean unreported, String mergedFrom, boolean low,
+        MineReport report) {
 
     public static final String MINE = "MINE", REALTIME = "REALTIME", STAT = "STAT";
+
+    /** 矿上事后填报的报警原因与处置措施（来自 SENSOR_ALARM_yyyy 的 REASON / HANDLE / ADDTIME / ADDPEOPLE）。 */
+    public record MineReport(String reason, String handle, LocalDateTime addTime, String addPeople) {
+        public boolean present() {
+            return (reason != null && !reason.isBlank()) || (handle != null && !handle.isBlank());
+        }
+    }
+
+    /** 兼容旧 20 参数构造（不带矿上填报原因/处置） */
+    public AlarmEvent(String key, String mine, String sensor, String sensorType, SensorKind gas, String type,
+            LocalDateTime start, LocalDateTime end, boolean ended, String address, String unit, Double maxValue, Double alarmValue,
+            String source, String closeReason, int repeat, boolean estimated, boolean unreported, String mergedFrom, boolean low) {
+        this(key, mine, sensor, sensorType, gas, type, start, end, ended, address, unit, maxValue, alarmValue, source, closeReason,
+                repeat, estimated, unreported, mergedFrom, low, null);
+    }
 
     /** 矿上报的 */
     public AlarmEvent(String key, String mine, String sensor, String sensorType, SensorKind gas, String type, LocalDateTime start,
             LocalDateTime end, boolean ended, String address, String unit, Double maxValue, Double alarmValue) {
-        this(key, mine, sensor, sensorType, gas, type, start, end, ended, address, unit, maxValue, alarmValue, false);
+        this(key, mine, sensor, sensorType, gas, type, start, end, ended, address, unit, maxValue, alarmValue, false, null);
     }
 
     /** 矿上报的，说明是不是低于下限 */
     AlarmEvent(String key, String mine, String sensor, String sensorType, SensorKind gas, String type, LocalDateTime start,
             LocalDateTime end, boolean ended, String address, String unit, Double maxValue, Double alarmValue, boolean low) {
+        this(key, mine, sensor, sensorType, gas, type, start, end, ended, address, unit, maxValue, alarmValue, low, null);
+    }
+
+    /** 矿上报的，带是否低于下限与矿上填报原因/措施 */
+    AlarmEvent(String key, String mine, String sensor, String sensorType, SensorKind gas, String type, LocalDateTime start,
+            LocalDateTime end, boolean ended, String address, String unit, Double maxValue, Double alarmValue, boolean low,
+            MineReport report) {
         this(key, mine, sensor, sensorType, gas, type, start, end, ended, address, unit, maxValue, alarmValue, MINE, null, 1, false, false,
-                null, low);
+                null, low, report);
     }
 
     /** 换个结束（别的不变） */
     AlarmEvent withEnd(LocalDateTime newEnd, boolean nowEnded) {
         return new AlarmEvent(key, mine, sensor, sensorType, gas, type, start, newEnd, nowEnded, address, unit, maxValue, alarmValue, source,
-                closeReason, repeat, estimated, unreported, mergedFrom, low);
+                closeReason, repeat, estimated, unreported, mergedFrom, low, report);
     }
 
     /** 当它在开始那一刻就结束了（没结束、又不算进行中的老记录——孤儿，给平台判定看，3.9d） */
@@ -55,7 +78,7 @@ public record AlarmEvent(String key, String mine, String sensor, String sensorTy
     /** 记下它是从平台先判出的哪条接过来的 */
     AlarmEvent withMergedFrom(String platformKey) {
         return new AlarmEvent(key, mine, sensor, sensorType, gas, type, start, end, ended, address, unit, maxValue, alarmValue, source,
-                closeReason, repeat, estimated, unreported, platformKey, low);
+                closeReason, repeat, estimated, unreported, platformKey, low, report);
     }
 
     /** 矿上报的（不是平台判的） */

@@ -16,7 +16,7 @@ import java.util.Map;
  * 不可随意修改 0、1 状态意义"；12-11 查到陕甘库里一个不展示的矿（620823009200）有 5 个风门、14 个烟雾描述写反了，
  * 读数却和正常的一样按国家字典走（平时都是 0），说明以国家字典为准更可靠（11 个展示的矿里没有写反的）。
  */
-final class SensorTypes {
+public final class SensorTypes {
 
     /** states：读数 0、1、2… 各表示什么（表 B-2 备注）；模拟量是空的。 */
     private record T(String name, String unit, String alarmText, String... states) {}
@@ -116,7 +116,7 @@ final class SensorTypes {
     private SensorTypes() {}
 
     /** 页面上的名字。井下环境甲烷测点（含玉华的 0044）一律"甲烷"、CO 测点"一氧化碳"；标准里没有的类型叫"测点"。 */
-    static String name(String type, SensorKind gas) {
+    public static String name(String type, SensorKind gas) {
         if (gas == SensorKind.CH4) return "甲烷";
         if (gas == SensorKind.CO) return "一氧化碳";
         T t = type == null ? null : TYPES.get(type);
@@ -127,7 +127,7 @@ final class SensorTypes {
      * 报警表单位是空的时候补：井下环境甲烷 / CO 测点按气体补 %CH4 / ppm（玉华的激光甲烷填成了 0044，按类型补不出来，第十二轮 #7），
      * 别的按类型补；补不出来是 ""（页面拼字时不会出现 "null"）。
      */
-    static String unit(String fromDb, String type, SensorKind gas) {
+    public static String unit(String fromDb, String type, SensorKind gas) {
         if (fromDb != null && !fromDb.isBlank()) return fromDb.trim();
         if (gas == SensorKind.CH4) return "%CH4";
         if (gas == SensorKind.CO) return "ppm";
@@ -136,13 +136,13 @@ final class SensorTypes {
     }
 
     /** 开关量（类型 1、4 开头）报警时那个状态的文字；模拟量、标准里没写的是 null。 */
-    static String alarmText(String type) {
+    public static String alarmText(String type) {
         T t = type == null ? null : TYPES.get(type);
         return t == null ? null : t.alarmText();
     }
 
     /** 开关量读数（SENSOR_VALUE_OTHER，"0" / "1" / "2"）按标准表示什么；模拟量、标准里没写的、读数认不出的是 null。 */
-    static String stateText(String type, String reading) {
+    public static String stateText(String type, String reading) {
         T t = type == null ? null : TYPES.get(type);
         if (t == null || reading == null || t.states().length == 0) return null;
         try {
@@ -154,7 +154,7 @@ final class SensorTypes {
     }
 
     /** 模拟量：类型 0 开头（还有 3 开头的累计量）。开关量、分站是 1、4 开头。 */
-    static boolean analog(String type) {
+    public static boolean analog(String type) {
         return type != null && (type.startsWith("0") || type.startsWith("3"));
     }
 }

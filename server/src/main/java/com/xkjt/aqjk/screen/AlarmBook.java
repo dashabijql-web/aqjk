@@ -75,11 +75,17 @@ final class AlarmBook {
             Alarm best = same.size() == 1 ? same.get(0) : same.stream().max(BEST).orElseThrow();
             String address = best.address(), unit = best.unit();
             Double max = best.maxValue(), min = best.minValue();
+            String reason = best.reason(), handle = best.handle(), addPeople = best.addPeople();
+            LocalDateTime addTime = best.addTime();
             for (Alarm a : same) { // 挑中的那行缺的，从别的重复行补
                 if (address == null) address = a.address();
                 if (unit == null) unit = a.unit();
                 if (a.maxValue() != null && (max == null || a.maxValue() > max)) max = a.maxValue();
                 if (a.minValue() != null && (min == null || a.minValue() < min)) min = a.minValue();
+                if (reason == null && a.reason() != null) reason = a.reason();
+                if (handle == null && a.handle() != null) handle = a.handle();
+                if (addTime == null && a.addTime() != null) addTime = a.addTime();
+                if (addPeople == null && a.addPeople() != null) addPeople = a.addPeople();
             }
             Sensor s = sensorOf.apply(best.sensor());
             String st = s != null ? s.type() : Codes.typeFromCode(best.sensor());
@@ -87,8 +93,10 @@ final class AlarmBook {
             if (unit == null && s != null) unit = s.unit();
             SensorKind gas = rules.envGas(best.mine(), st, address);
             boolean low = s != null && belowMin(rules, s, best, max, min);
+            AlarmEvent.MineReport report = (reason != null || handle != null || addTime != null || addPeople != null)
+                    ? new AlarmEvent.MineReport(reason, handle, addTime, addPeople) : null;
             out.add(new AlarmEvent(g.getKey(), best.mine(), best.sensor(), st, gas, best.type(), best.start(), best.end(),
-                    best.ended(), address, unit, low && min != null ? min : max, s == null ? null : low ? s.alarmMin() : s.alarmMax(), low));
+                    best.ended(), address, unit, low && min != null ? min : max, s == null ? null : low ? s.alarmMin() : s.alarmMax(), low, report));
         }
         out.sort(Comparator.comparing(AlarmEvent::start).reversed().thenComparing(AlarmEvent::key));
         return out;
