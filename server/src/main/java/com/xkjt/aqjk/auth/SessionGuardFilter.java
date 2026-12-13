@@ -13,6 +13,7 @@ import org.springframework.security.authentication.RememberMeAuthenticationToken
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.context.SecurityContextHolderStrategy;
+import org.springframework.security.web.authentication.session.SessionAuthenticationException;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import com.xkjt.aqjk.auth.AuditLog.Level;
@@ -40,12 +41,14 @@ public class SessionGuardFilter extends OncePerRequestFilter {
     private final AccountStatusCache statusCache;
     private final AuditLog audit;
     private final AuthJson json;
+    private final SessionOccupancy occupancy;
     private final SecurityContextHolderStrategy holder = SecurityContextHolder.getContextHolderStrategy();
 
-    public SessionGuardFilter(AccountStatusCache statusCache, AuditLog audit, AuthJson json) {
+    public SessionGuardFilter(AccountStatusCache statusCache, AuditLog audit, AuthJson json, SessionOccupancy occupancy) {
         this.statusCache = statusCache;
         this.audit = audit;
         this.json = json;
+        this.occupancy = occupancy;
     }
 
     @Override
@@ -76,12 +79,24 @@ public class SessionGuardFilter extends OncePerRequestFilter {
             if (s != null) {
                 try {
                     if (s.getAttribute(AuthJson.LAST_ACTIVE) == null) {
-                        s.setAttribute(AuthJson.LAST_ACTIVE, now);
-                        if (auth instanceof RememberMeAuthenticationToken)
+                        if (auth instanceof RememberMeAuthenticationToken) {
+                            if (occupancy != null) {
+                                try {
+                                    occupancy.onRememberMeLogin(auth, req);
+                                } catch (SessionAuthenticationException e) {
+                                    invalidate(s);
+                                    holder.clearContext();
+                                    json.unauthorized(req, res, e);
+                                    return;
+                                }
+                            }
                             audit.web("REMEMBER_ME_LOGIN", Level.INFO, u.username(), req.getRemoteAddr(), req.getRequestURI(), "记住我自动登录");
+                        }
+                        s.setAttribute(AuthJson.LAST_ACTIVE, now);
                     } else if (isActivity(req)) {
                         s.setAttribute(AuthJson.LAST_ACTIVE, now);
                     }
+                    if (occupancy != null) occupancy.touch(s.getId(), now);
                 } catch (IllegalStateException ignored) {
                     // 同一浏览器的另一个请求刚把会话作废了（超时、退出），这次不记
                 }

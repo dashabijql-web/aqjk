@@ -59,6 +59,7 @@ public final class OracleDb implements AutoCloseable {
     private final Semaphore online;
     private final ScheduledExecutorService collector;
     private final AtomicBoolean retryPending = new AtomicBoolean();
+    private final QueryMetrics metrics;
 
     private final Object healthLock = new Object();
     private Instant lastOk;
@@ -68,15 +69,24 @@ public final class OracleDb implements AutoCloseable {
 
     /** 正式用：按连接配置建连接池。建池时不连库（库连不上服务也照样起来），连接在后台慢慢补上。 */
     public OracleDb(Conn conn, OracleProperties p) {
-        this(conn.key(), conn.name(), conn.schema(), new HikariDataSource(hikari(conn, p)), p);
+        this(conn, p, new QueryMetrics());
+    }
+
+    public OracleDb(Conn conn, OracleProperties p, QueryMetrics metrics) {
+        this(conn.key(), conn.name(), conn.schema(), new HikariDataSource(hikari(conn, p)), p, metrics);
     }
 
     /** 测试用：自己给连接来源。 */
     OracleDb(String key, String name, String schema, DataSource ds, OracleProperties p) {
+        this(key, name, schema, ds, p, new QueryMetrics());
+    }
+
+    OracleDb(String key, String name, String schema, DataSource ds, OracleProperties p, QueryMetrics metrics) {
         this.key = key;
         this.name = name;
         this.ds = ds;
         this.p = p;
+        this.metrics = metrics == null ? new QueryMetrics() : metrics;
         this.tables = new TableCatalog(key, schema);
         this.online = new Semaphore(p.onlineConcurrency(), true);
         this.collector = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -161,6 +171,7 @@ public final class OracleDb implements AutoCloseable {
      */
     public <T> T read(QueryKind kind, String label, Work<T> work) {
         long t0 = System.nanoTime();
+        boolean failed = false;
         int timeout = (int) Math.max(1, p.timeoutOf(kind).toSeconds());
         try (Connection c = ds.getConnection()) {
             try {
@@ -175,14 +186,17 @@ public final class OracleDb implements AutoCloseable {
                 rollbackQuietly(c);
             }
         } catch (SQLException e) {
+            failed = true;
             DbException de = translate(e, label);
             fail(de);
             throw de;
         } catch (DbException e) {
+            failed = true;
             fail(e);
             throw e;
         } finally {
             long ms = (System.nanoTime() - t0) / 1_000_000;
+            metrics.record(key, label, ms, failed, p.slowQuery().toMillis());
             if (ms >= p.slowQuery().toMillis()) log.warn("{} 慢查询「{}」{} 毫秒", name, label, ms);
             else if (log.isDebugEnabled()) log.debug("{} 查询「{}」{} 毫秒", name, label, ms);
         }

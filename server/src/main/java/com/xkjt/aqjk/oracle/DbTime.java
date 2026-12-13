@@ -3,15 +3,18 @@ package com.xkjt.aqjk.oracle;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.time.format.ResolverStyle;
 
 /**
  * 库里的时间列全是 CHAR(19) 字符串（{@code 2026-12-08 00:00:00}），不是 DATE。
  * 时间条件一律用同样格式的字符串比较、{@code setString} 绑定，<b>不要用 TO_DATE</b>（给整列套转换，索引失效）。
+ * 使用严格日历校验（{@link ResolverStyle#STRICT}），防止 2026-02-30 这类非法日期被静默回卷到月末。
  */
 public final class DbTime {
 
     public static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
-    public static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    public static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss")
+            .withResolverStyle(ResolverStyle.STRICT);
 
     private DbTime() {}
 

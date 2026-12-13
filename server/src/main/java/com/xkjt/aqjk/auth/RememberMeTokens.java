@@ -48,8 +48,24 @@ public class RememberMeTokens {
     }
 
     public void create(String series, String username, String token, String ip, long now) {
-        jdbc.update("INSERT INTO persistent_logins (series, username, token, last_used, created_at, ip) VALUES (?, ?, ?, ?, ?, ?)",
-                series, username, hash(token), now, now, ip);
+        create(series, username, token, ip, now, null);
+    }
+
+    public void create(String series, String username, String token, String ip, long now, String sessionId) {
+        jdbc.update("INSERT INTO persistent_logins (series, username, token, last_used, created_at, ip, session_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                series, username, hash(token), now, now, ip, sessionId);
+    }
+
+    /** 绑定或更新该记住我 series 当前关联的会话 ID（被挤下线时靠它同步吊销本机记住我令牌）。 */
+    public void bindSession(String series, String sessionId) {
+        if (series == null || sessionId == null) return;
+        jdbc.update("UPDATE persistent_logins SET session_id = ? WHERE series = ?", sessionId, series);
+    }
+
+    /** 会话被挤下线时，连带删掉它绑定的记住我令牌，避免关闭浏览器后重新打开靠记住我复活反挤别人。 */
+    public int deleteBySession(String sessionId) {
+        if (sessionId == null) return 0;
+        return jdbc.update("DELETE FROM persistent_logins WHERE session_id = ?", sessionId);
     }
 
     public Token get(String series) {

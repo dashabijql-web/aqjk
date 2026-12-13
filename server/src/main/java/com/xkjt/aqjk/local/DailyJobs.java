@@ -134,12 +134,23 @@ public class DailyJobs {
         return s.contains(",") || s.contains("\"") || s.contains("\n") || s.contains("\r") ? "\"" + s.replace("\"", "\"\"") + "\"" : s;
     }
 
-    /** 整库备份（VACUUM INTO：一致的快照，备份时服务照常读写），删掉超过保留天数的旧备份。 */
+    /**
+     * 整库备份（VACUUM INTO：一致的快照，备份时服务照常读写），删掉超过保留天数的旧备份。
+     * 先写临时文件再原子改名，确保同日重跑失败时保留原有完整副本，并记录备份耗时与体积（3.12e）。
+     */
     Path backup(LocalDate day) throws IOException {
+        long t0 = System.nanoTime();
         Path dir = Files.createDirectories(dataDir().resolve("backup"));
         Path f = dir.resolve("aqjk-" + DateTimeFormatter.BASIC_ISO_DATE.format(day) + ".db");
-        Files.deleteIfExists(f);
-        jdbc.execute("VACUUM INTO '" + f.toAbsolutePath().toString().replace('\\', '/').replace("'", "''") + "'");
+        Path tmp = dir.resolve(f.getFileName() + ".tmp");
+        Files.deleteIfExists(tmp);
+        try {
+            jdbc.execute("VACUUM INTO '" + tmp.toAbsolutePath().toString().replace('\\', '/').replace("'", "''") + "'");
+            Files.move(tmp, f, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException | RuntimeException e) {
+            Files.deleteIfExists(tmp);
+            throw e;
+        }
         LocalDate oldest = day.minusDays(props.backupKeepDays());
         try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir, "aqjk-*.db")) {
             for (Path p : ds) {
@@ -147,7 +158,9 @@ public class DailyJobs {
                 if (d.length() == 8 && LocalDate.parse(d, DateTimeFormatter.BASIC_ISO_DATE).isBefore(oldest)) Files.deleteIfExists(p);
             }
         }
-        log.info("本机数据库已备份：{}", f);
+        long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
+        long sizeKb = Math.max(1, Files.size(f) / 1024L);
+        log.info("本机数据库已备份：{}（{} KB，耗时 {} 毫秒）", f, sizeKb, elapsedMs);
         return f;
     }
 }

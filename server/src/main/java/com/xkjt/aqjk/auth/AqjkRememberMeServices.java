@@ -38,12 +38,15 @@ public class AqjkRememberMeServices extends AbstractRememberMeServices {
 
     public static final String COOKIE = "aqjk-remember";
     public static final String PARAM = "remember-me";
+    /** 请求属性：本次请求通过记住我登录/新签发的 series，供 SessionOccupancy 绑定名额。 */
+    public static final String SERIES_ATTR = "aqjk.rememberSeries";
 
     private record Fresh(String token, long at) {}
 
     private final RememberMeTokens tokens;
     private final AuditLog audit;
     private final long graceMs;
+    private final SessionOccupancy occupancy;
     private final SecureRandom random = new SecureRandom();
     /** 按 series 取锁（64 把轮流用）。 */
     private final Object[] locks = new Object[64];
@@ -51,10 +54,16 @@ public class AqjkRememberMeServices extends AbstractRememberMeServices {
     private final ConcurrentHashMap<String, Fresh> fresh = new ConcurrentHashMap<>();
 
     public AqjkRememberMeServices(String key, AqjkUserDetailsService uds, RememberMeTokens tokens, AuditLog audit, AuthProperties p) {
+        this(key, uds, tokens, audit, p, null);
+    }
+
+    public AqjkRememberMeServices(String key, AqjkUserDetailsService uds, RememberMeTokens tokens, AuditLog audit, AuthProperties p,
+            SessionOccupancy occupancy) {
         super(key, uds);
         this.tokens = tokens;
         this.audit = audit;
         this.graceMs = p.rememberMeGraceSeconds() * 1000L;
+        this.occupancy = occupancy;
         for (int i = 0; i < locks.length; i++) locks[i] = new Object();
         setCookieName(COOKIE);
         setParameter(PARAM);
@@ -117,7 +126,11 @@ public class AqjkRememberMeServices extends AbstractRememberMeServices {
             return;
         }
         String series = randomData(), token = randomData();
-        tokens.create(series, u.username(), token, request.getRemoteAddr(), System.currentTimeMillis());
+        jakarta.servlet.http.HttpSession session = request.getSession(false);
+        String sid = session == null ? null : session.getId();
+        tokens.create(series, u.username(), token, request.getRemoteAddr(), System.currentTimeMillis(), sid);
+        request.setAttribute(SERIES_ATTR, series);
+        if (occupancy != null && sid != null) occupancy.bindSeries(sid, series);
         setCookie(new String[] { series, token }, getTokenValiditySeconds(), request, response);
     }
 
@@ -164,6 +177,7 @@ public class AqjkRememberMeServices extends AbstractRememberMeServices {
                 if (f != null && RememberMeTokens.matches(f.token(), t.tokenHash()))
                     setCookie(new String[] { series, f.token() }, getTokenValiditySeconds(), request, response);
             }
+            request.setAttribute(SERIES_ATTR, series);
             return user;
         }
     }

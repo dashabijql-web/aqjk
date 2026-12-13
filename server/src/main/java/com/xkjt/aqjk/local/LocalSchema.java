@@ -204,8 +204,32 @@ final class LocalSchema {
               updated_at       INTEGER NOT NULL
             )""");
 
+    /**
+     * 第 4 版（个人账号并发治理 + 单矿断传补算）：
+     * <ul>
+     * <li>persistent_logins 增加 session_id，会话被挤下线时同步吊销该设备记住我令牌，防关闭重开反挤</li>
+     * <li>mine_recovery_task 持久化单矿离线恢复后的补算窗口，重启后不丢补算任务</li>
+     * </ul>
+     */
+    private static final List<String> V4 = List.of(
+            "ALTER TABLE persistent_logins ADD COLUMN session_id TEXT",
+            "CREATE INDEX ix_pl_session ON persistent_logins(session_id)",
+            """
+            CREATE TABLE mine_recovery_task (
+              id          INTEGER PRIMARY KEY AUTOINCREMENT,
+              db_key      TEXT    NOT NULL,
+              mine_code   TEXT    NOT NULL CHECK (length(mine_code) = 12),
+              from_time   TEXT    NOT NULL CHECK (length(from_time) = 19),
+              to_time     TEXT    NOT NULL CHECK (length(to_time) = 19),
+              ready_at    INTEGER NOT NULL,
+              attempts    INTEGER NOT NULL DEFAULT 0,
+              created_at  INTEGER NOT NULL,
+              UNIQUE (mine_code, from_time, to_time)
+            )""",
+            "CREATE INDEX ix_recovery_db ON mine_recovery_task(db_key, ready_at)");
+
     /** 现在的版本 */
-    static final int LATEST = 3;
+    static final int LATEST = 4;
 
     /** 每一版在一个事务里建完（SQLite 的建表也能回滚），半途出错不会留下半套表。 */
     static void apply(JdbcTemplate jdbc, TransactionTemplate tx) {
@@ -214,7 +238,7 @@ final class LocalSchema {
 
     /** 升到 target 版为止（测试用它先造一个旧版本的库，再看升级）。 */
     static void apply(JdbcTemplate jdbc, TransactionTemplate tx, int target) {
-        List<List<String>> all = List.of(V1, V2, V3);
+        List<List<String>> all = List.of(V1, V2, V3, V4);
         tx.executeWithoutResult(s -> {
             Integer v = jdbc.queryForObject("PRAGMA user_version", Integer.class);
             int version = v == null ? 0 : v;

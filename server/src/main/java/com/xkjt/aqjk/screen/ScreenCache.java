@@ -41,13 +41,14 @@ public class ScreenCache {
         this.p = p;
         SensorRules rules = new SensorRules(props.rules());
         DerivedAlarmStore store = new DerivedAlarmStore(localDb, detect.ruleVersion());
+        MineRecoveryStore recoveryStore = new MineRecoveryStore(localDb);
         for (OracleDb db : oracle.all()) {
             if (oracle.mines(db.key()).isEmpty()) continue;
             AtomicReference<DbSnapshot> ref = new AtomicReference<>();
             DbCollector c = new DbCollector(db.key(), db.name(), oracle.mines(db.key()),
                     new OracleSource(db, oracle.mines(db.key()), p.alarmWindowDays(),
                             rules.gasTypes(oracle.mines(db.key()).stream().map(m -> m.code()).toList())),
-                    rules, p, detect, store, Clock.systemDefaultZone(),
+                    rules, p, detect, store, recoveryStore, Clock.systemDefaultZone(),
                     db.collector(), ref::set);
             ref.set(c.empty());
             snaps.put(db.key(), ref);

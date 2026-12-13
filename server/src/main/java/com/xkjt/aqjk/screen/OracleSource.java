@@ -3,12 +3,17 @@ package com.xkjt.aqjk.screen;
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import com.xkjt.aqjk.config.AqjkProperties.Mine;
@@ -80,6 +85,15 @@ final class OracleSource implements Source {
     /** 一段时间里这个库展示的矿的全部实时读数（停机补算，5 分钟一段；三个库看过执行计划，走 UPDATETIME 索引）。 */
     static final String MONITOR_SQL = "select /*+ INDEX(m (UPDATETIME)) */ m.SENSOR_CODE, m.UPDATETIME, m.STATUS, m.SENSOR_VALUE from %s m"
             + " where m.UPDATETIME >= ? and m.UPDATETIME < ? and m.MINE_CODE in (%s)";
+
+    /** 一段时间里单个矿的实时读数（单矿断传恢复补算，5 分钟一段，走 UPDATETIME 索引）。 */
+    static final String MONITOR_MINE_SQL = "select /*+ INDEX(m (UPDATETIME)) */ m.SENSOR_CODE, m.UPDATETIME, m.STATUS, m.SENSOR_VALUE from %s m"
+            + " where m.UPDATETIME >= ? and m.UPDATETIME < ? and m.MINE_CODE = ?";
+
+    /** 郭家河矿井编码：每天零点后约有 65 条读数因分批延迟落入前一天的日表，查询跨零点时段时需顺带回看前一日表。 */
+    static final String GUOJIAHE_MINE = "610301006605";
+    /** 郭家河跨零点溢写窗口（00:00:00～00:30:00）。 */
+    static final Duration GUOJIAHE_MIDNIGHT_SPILL = Duration.ofMinutes(30);
 
     static final String UPDATETIME_MAX = "2999-12-31 23:59:59";
 
@@ -180,6 +194,7 @@ final class OracleSource implements Source {
         String missing = missingCurrent(parts, to.minusSeconds(1));
         if (missing != null)
             throw new DbException(db.key(), DbException.Kind.MISSING_TABLE, db.name() + "看不到实时日表 " + missing);
+        boolean guojiahe = isGuojiaheSensor(sensorCode);
         return db.read(QueryKind.INCREMENTAL, "实时读数", s -> {
             List<Reading> out = new ArrayList<>();
             for (TableCatalog.Part part : parts) {
@@ -191,7 +206,20 @@ final class OracleSource implements Source {
                     out.add(new Reading(t, rs.wasNull() ? 0 : st, trim(rs.getString(3))));
                 }, sensorCode, part.from(), part.to());
             }
-            return out;
+            if (!guojiahe) return out;
+            // 郭家河跨零点补偿：若 [from, to) 触及任一自然日的 00:00:00～00:30:00，额外读取前一日日表并按时间去重归并
+            List<Reading> spill = new ArrayList<>();
+            for (MidnightWindow w : midnightWindows(from, to)) {
+                Optional<Table> prevTable = db.tables().at(Family.SENSOR_MONITOR, w.prevDay().atStartOfDay());
+                if (prevTable.isEmpty()) continue;
+                s.each(READINGS_SQL.formatted(prevTable.get().name()), rs -> {
+                    LocalDateTime t = DbTime.parse(rs.getString(1));
+                    if (t == null) return;
+                    int st = rs.getInt(2);
+                    spill.add(new Reading(t, rs.wasNull() ? 0 : st, trim(rs.getString(3))));
+                }, sensorCode, DbTime.fmt(w.from()), DbTime.fmt(w.to()));
+            }
+            return spill.isEmpty() ? out : mergeReadings(out, spill);
         });
     }
 
@@ -215,6 +243,88 @@ final class OracleSource implements Source {
             }
             return out;
         });
+    }
+
+    @Override
+    public List<Monitor> monitorForMine(String mineCode, LocalDateTime from, LocalDateTime to) {
+        List<TableCatalog.Part> parts = db.tables().split(Family.SENSOR_MONITOR, from, to);
+        String missing = missingCurrent(parts, to.minusSeconds(1));
+        if (missing != null)
+            throw new DbException(db.key(), DbException.Kind.MISSING_TABLE, db.name() + "看不到实时日表 " + missing);
+        boolean guojiahe = GUOJIAHE_MINE.equals(mineCode);
+        return db.read(QueryKind.INCREMENTAL, "单矿补算", s -> {
+            List<Monitor> out = new ArrayList<>();
+            for (TableCatalog.Part part : parts) {
+                if (!part.exists()) continue;
+                s.each(MONITOR_MINE_SQL.formatted(part.table().name()), rs -> {
+                    String code = rs.getString(1);
+                    LocalDateTime t = DbTime.parse(rs.getString(2));
+                    if (code == null || t == null) return;
+                    int st = rs.getInt(3);
+                    out.add(new Monitor(code, t, rs.wasNull() ? 0 : st, trim(rs.getString(4))));
+                }, part.from(), part.to(), mineCode);
+            }
+            if (guojiahe) {
+                List<Monitor> spill = new ArrayList<>();
+                for (MidnightWindow w : midnightWindows(from, to)) {
+                    Optional<Table> prevTable = db.tables().at(Family.SENSOR_MONITOR, w.prevDay().atStartOfDay());
+                    if (prevTable.isEmpty()) continue;
+                    s.each(MONITOR_MINE_SQL.formatted(prevTable.get().name()), rs -> {
+                        String code = rs.getString(1);
+                        LocalDateTime t = DbTime.parse(rs.getString(2));
+                        if (code == null || t == null) return;
+                        int st = rs.getInt(3);
+                        spill.add(new Monitor(code, t, rs.wasNull() ? 0 : st, trim(rs.getString(4))));
+                    }, DbTime.fmt(w.from()), DbTime.fmt(w.to()), mineCode);
+                }
+                if (!spill.isEmpty()) return mergeMonitors(out, spill);
+            }
+            return out;
+        });
+    }
+
+    /** 跨零点溢写窗口：目标查询区间与 day 的 [00:00:00, 00:30:00) 的交集，对应前一日表 prevDay。 */
+    record MidnightWindow(LocalDate prevDay, LocalDateTime from, LocalDateTime to) {}
+
+    static boolean isGuojiaheSensor(String sensorCode) {
+        return sensorCode != null && sensorCode.startsWith(GUOJIAHE_MINE);
+    }
+
+    /** 计算 [from, to) 中落在每日 00:00:00～00:30:00 的子窗口，用于郭家河前一日表补偿查询。 */
+    static List<MidnightWindow> midnightWindows(LocalDateTime from, LocalDateTime to) {
+        if (from == null || to == null || !to.isAfter(from)) return List.of();
+        List<MidnightWindow> out = new ArrayList<>();
+        LocalDate d = from.toLocalDate();
+        LocalDate last = to.minusNanos(1).toLocalDate();
+        while (!d.isAfter(last)) {
+            LocalDateTime winStart = d.atStartOfDay();
+            LocalDateTime winEnd = winStart.plus(GUOJIAHE_MIDNIGHT_SPILL);
+            LocalDateTime a = from.isAfter(winStart) ? from : winStart;
+            LocalDateTime b = to.isBefore(winEnd) ? to : winEnd;
+            if (b.isAfter(a)) out.add(new MidnightWindow(d.minusDays(1), a, b));
+            d = d.plusDays(1);
+        }
+        return out;
+    }
+
+    /** 合并当日与前一日溢写读数，按 (time, status, value) 去重并按时间升序返回。 */
+    static List<Reading> mergeReadings(List<Reading> primary, List<Reading> spillover) {
+        Set<Reading> unique = new LinkedHashSet<>(primary.size() + spillover.size());
+        unique.addAll(primary);
+        unique.addAll(spillover);
+        List<Reading> merged = new ArrayList<>(unique);
+        merged.sort(Comparator.comparing(Reading::time));
+        return merged;
+    }
+
+    /** 合并当日与前一日溢写整矿读数，按 (sensor, time, status, value) 去重并按时间升序返回。 */
+    static List<Monitor> mergeMonitors(List<Monitor> primary, List<Monitor> spillover) {
+        Set<Monitor> unique = new LinkedHashSet<>(primary.size() + spillover.size());
+        unique.addAll(primary);
+        unique.addAll(spillover);
+        List<Monitor> merged = new ArrayList<>(unique);
+        merged.sort(Comparator.comparing(Monitor::time).thenComparing(Monitor::sensor));
+        return merged;
     }
 
     /**

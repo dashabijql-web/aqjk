@@ -58,4 +58,12 @@ interface Source {
      * （12-12 量的：一段新疆 1 万行左右、陕甘 1 万、托管 2 万；三个库看过执行计划，都是 UPDATETIME 索引范围扫）。
      */
     List<Monitor> monitor(LocalDateTime from, LocalDateTime to);
+
+    /**
+     * [from, to) 之间单个矿的实时读数（日表，按 UPDATETIME 索引取，只过滤该矿）。单矿离线恢复补算用；默认委托 {@link #monitor}
+     * 供测试替身复用（调用方的回放器会按目标矿过滤测点）。
+     */
+    default List<Monitor> monitorForMine(String mineCode, LocalDateTime from, LocalDateTime to) {
+        return monitor(from, to);
+    }
 }

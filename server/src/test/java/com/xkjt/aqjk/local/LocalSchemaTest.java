@@ -23,24 +23,25 @@ class LocalSchemaTest {
     @TempDir Path dir;
 
     @Test
-    void 新库直接是第3版_两张新表和索引都在() {
+    void 新库直接是最新版_全部表和索引都在() {
         try (LocalDb db = LocalDb.open(dir.resolve("aqjk.db"))) {
             JdbcTemplate j = db.jdbc();
-            assertThat(j.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(LocalSchema.LATEST).isEqualTo(3);
-            assertThat(names(j, "table")).contains("derived_alarm", "collect_watermark", "sys_user", "sys_audit_log");
-            assertThat(names(j, "index")).contains("ix_da_mine_start", "ix_da_state", "ix_da_sensor_start", "ix_da_end");
+            assertThat(j.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(LocalSchema.LATEST).isEqualTo(4);
+            assertThat(names(j, "table")).contains("derived_alarm", "collect_watermark", "mine_recovery_task", "sys_user", "sys_audit_log");
+            assertThat(names(j, "index")).contains("ix_da_mine_start", "ix_da_state", "ix_da_sensor_start", "ix_da_end",
+                    "ix_pl_session", "ix_recovery_db");
         }
     }
 
     @Test
-    void 第2版的库升到第3版_旧数据还在() {
+    void 第2版的库升到最新版_旧数据还在() {
         Path file = dir.resolve("old.db");
         SingleConnectionDataSource ds = new SingleConnectionDataSource("jdbc:sqlite:" + file, true);
         try {
             JdbcTemplate j = new JdbcTemplate(ds);
             LocalSchema.apply(j, new TransactionTemplate(new DataSourceTransactionManager(ds)), 2);
             assertThat(j.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(2);
-            assertThat(names(j, "table")).doesNotContain("derived_alarm", "collect_watermark");
+            assertThat(names(j, "table")).doesNotContain("derived_alarm", "collect_watermark", "mine_recovery_task");
             j.update("INSERT INTO sys_user (username, password_hash, role, scope_type, pwd_changed_at, created_at, updated_at, created_by)"
                     + " VALUES ('xkjt', 'h', 'VIEWER', 'ALL', 1, 1, 1, 'test')");
             j.update("INSERT INTO sys_audit_log (at, event) VALUES (1, 'LOGIN_OK')");
@@ -49,14 +50,38 @@ class LocalSchemaTest {
         }
         try (LocalDb db = LocalDb.open(file)) {
             JdbcTemplate j = db.jdbc();
-            assertThat(j.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(3);
+            assertThat(j.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(LocalSchema.LATEST);
             assertThat(j.queryForObject("SELECT username FROM sys_user", String.class)).isEqualTo("xkjt");
             assertThat(j.queryForObject("SELECT COUNT(*) FROM sys_audit_log", Integer.class)).isEqualTo(1);
-            assertThat(names(j, "table")).contains("derived_alarm", "collect_watermark");
+            assertThat(names(j, "table")).contains("derived_alarm", "collect_watermark", "mine_recovery_task");
         }
         // 再开一次：版本已经是最新，什么也不做、不报错
         try (LocalDb db = LocalDb.open(file)) {
-            assertThat(db.jdbc().queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(3);
+            assertThat(db.jdbc().queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(LocalSchema.LATEST);
+        }
+    }
+
+    @Test
+    void 第3版的库升到第4版_记住我绑定列与单矿补算表就位() {
+        Path file = dir.resolve("v3.db");
+        SingleConnectionDataSource ds = new SingleConnectionDataSource("jdbc:sqlite:" + file, true);
+        try {
+            JdbcTemplate j = new JdbcTemplate(ds);
+            LocalSchema.apply(j, new TransactionTemplate(new DataSourceTransactionManager(ds)), 3);
+            assertThat(j.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(3);
+            j.update("INSERT INTO persistent_logins (series, username, token, last_used, created_at) VALUES ('s1', 'xkjt', 'h1', 1, 1)");
+        } finally {
+            ds.destroy();
+        }
+        try (LocalDb db = LocalDb.open(file)) {
+            JdbcTemplate j = db.jdbc();
+            assertThat(j.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(LocalSchema.LATEST);
+            assertThat(j.queryForObject("SELECT username FROM persistent_logins WHERE series = 's1'", String.class)).isEqualTo("xkjt");
+            j.update("UPDATE persistent_logins SET session_id = 'sid-1' WHERE series = 's1'");
+            assertThat(j.queryForObject("SELECT session_id FROM persistent_logins WHERE series = 's1'", String.class)).isEqualTo("sid-1");
+            j.update("INSERT INTO mine_recovery_task (db_key, mine_code, from_time, to_time, ready_at, created_at)"
+                    + " VALUES ('sg', '620823009201', '2026-12-10 10:00:00', '2026-12-10 11:00:00', 1000, 1)");
+            assertThat(j.queryForObject("SELECT COUNT(*) FROM mine_recovery_task", Integer.class)).isEqualTo(1);
         }
     }
 

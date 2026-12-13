@@ -78,6 +78,21 @@ final class DbCollector {
     private final StatDetector statDetector;
     private final DetectProperties detectProps;
     private final DerivedAlarmStore store;
+    /** 单矿离线恢复补算任务持久化（null = 仅内存，测试用） */
+    private final MineRecoveryStore recoveryStore;
+    /** 无本地库时的内存补算任务队列（测试用） */
+    private final List<MineRecoveryStore.Task> memRecoveries = new ArrayList<>();
+    private long nextMemRecoveryId = 1;
+    /** 矿进入离线状态的起点（矿编码 → 离线前最后看到有数据的库时钟）；恢复上传后出队登记补算任务 */
+    private final Map<String, LocalDateTime> mineOfflineSince = new HashMap<>();
+    /** 单矿补算正在执行（同一时刻只跑一个单矿补算，不和停机整库补算叠加） */
+    private boolean recoveryRunning;
+    /** 单矿恢复后等待多久再补算（等矿端文件全部入库，计划 3.12e 定 5 分钟） */
+    static final Duration RECOVERY_DELAY = Duration.ofMinutes(5);
+    /** 单矿补算失败后隔多久重试 */
+    static final Duration RECOVERY_RETRY = Duration.ofMinutes(2);
+    /** 单矿补算最多重试几次 */
+    static final int RECOVERY_MAX_ATTEMPTS = 3;
     /** 重启后本机库里没结束的已经接回来了 */
     private boolean restored;
     /**
@@ -166,10 +181,16 @@ final class DbCollector {
      */
     DbCollector(String db, String name, List<Mine> mines, Source src, SensorRules rules, CollectProperties p, DetectProperties detect,
             DerivedAlarmStore store, Clock clock, Executor next, Consumer<DbSnapshot> publish) {
+        this(db, name, mines, src, rules, p, detect, store, null, clock, next, publish);
+    }
+
+    DbCollector(String db, String name, List<Mine> mines, Source src, SensorRules rules, CollectProperties p, DetectProperties detect,
+            DerivedAlarmStore store, MineRecoveryStore recoveryStore, Clock clock, Executor next, Consumer<DbSnapshot> publish) {
         this.detector = detect != null && detect.enabled() ? new RealtimeDetector(db, rules, detect) : null;
         this.statDetector = detector == null ? null : new StatDetector(db, rules, detect);
         this.detectProps = detect;
         this.store = store;
+        this.recoveryStore = recoveryStore;
         this.db = db;
         this.name = name;
         this.mines = List.copyOf(mines);
@@ -249,6 +270,7 @@ final class DbCollector {
                 log.warn("{} 报警增量失败（实时照常）：{}", name, r.alarmError().getMessage());
             }
             detect(r.now());
+            triggerMineRecovery();
         } catch (DbException e) {
             pReal = pReal.fail(t, e);
             if (wantAlarms) pAlarm = pAlarm.fail(t, e); // 增量和实时在同一个事务里，一起没取到
@@ -658,17 +680,198 @@ final class DbCollector {
             String c = m.code();
             LocalDateTime up = uploads.get(c), val = maxValue.get(c);
             LocalDateTime pu = prevUpload.get(c), pv = prevValue.get(c);
+            LocalDateTime prevSeen = lastSeen.get(c);
             boolean upMoved = up != null && pu != null && up.isAfter(pu);
             boolean moved = upMoved || (val != null && pv != null && val.isAfter(pv));
-            if (moved) lastSeen.put(c, now);
-            else if (!lastSeen.containsKey(c)) {
+            if (moved) {
+                lastSeen.put(c, now);
+                LocalDateTime offlineStart = mineOfflineSince.remove(c);
+                if (offlineStart == null && prevSeen != null && prevSeen.isBefore(now.minusMinutes(rules.mineOfflineMinutes()))) {
+                    offlineStart = prevSeen;
+                }
+                if (offlineStart != null) scheduleMineRecovery(m, offlineStart, now);
+            } else if (!lastSeen.containsKey(c)) {
                 LocalDateTime own = later(up, val);
-                if (own != null) lastSeen.put(c, own.isAfter(now) ? now : own);
+                if (own != null) {
+                    LocalDateTime seen = own.isAfter(now) ? now : own;
+                    lastSeen.put(c, seen);
+                    if (seen.isBefore(now.minusMinutes(rules.mineOfflineMinutes()))) mineOfflineSince.putIfAbsent(c, seen);
+                }
+            } else if (prevSeen != null && prevSeen.isBefore(now.minusMinutes(rules.mineOfflineMinutes()))) {
+                mineOfflineSince.putIfAbsent(c, prevSeen);
             }
             if (up != null) prevUpload.put(c, up);
             if (val != null) prevValue.put(c, val);
             logSkew(m, now, up, upMoved);
         }
+    }
+
+    // ================= 单矿断传恢复补算（3.12e） =================
+
+    /** 矿从离线恢复上传：登记单矿补算任务，延迟 {@link #RECOVERY_DELAY} 执行，等待矿端批量补传落库。 */
+    private void scheduleMineRecovery(Mine m, LocalDateTime offlineSince, LocalDateTime now) {
+        if (!now.isAfter(offlineSince)) return;
+        Duration maxSpan = detectProps != null ? detectProps.gapMax() : Duration.ofHours(48);
+        LocalDateTime from = offlineSince.isBefore(now.minus(maxSpan)) ? now.minus(maxSpan) : offlineSince;
+        long nowMs = clock.millis();
+        long readyAt = clock.instant().plus(RECOVERY_DELAY).toEpochMilli();
+        if (recoveryStore != null) {
+            try {
+                recoveryStore.enqueue(db, m.code(), from, now, readyAt, nowMs);
+            } catch (RuntimeException e) {
+                log.warn("{} 登记 {} 离线恢复补算任务失败：{}", name, m.name(), e.toString());
+                return;
+            }
+        } else {
+            boolean dup = memRecoveries.stream()
+                    .anyMatch(t -> t.mineCode().equals(m.code()) && t.from().equals(from) && t.to().equals(now));
+            if (!dup) memRecoveries.add(new MineRecoveryStore.Task(nextMemRecoveryId++, db, m.code(), from, now, readyAt, 0));
+        }
+        log.info("{} {} 从离线恢复（断传区间 {}～{}），{} 分钟后自动补算日表与 5 分钟统计", name, m.name(),
+                DbTime.fmt(from), DbTime.fmt(now), RECOVERY_DELAY.toMinutes());
+    }
+
+    /** 检查有没有到点的单矿补算任务，有则派到采集线程异步执行（一次跑一个，不阻塞当前实时一轮）。 */
+    private void triggerMineRecovery() {
+        if (recoveryRunning || gap != null || sensors == null || !alarms.loaded()) return;
+        List<MineRecoveryStore.Task> due = dueRecoveries(clock.millis());
+        if (due.isEmpty()) return;
+        MineRecoveryStore.Task task = due.get(0);
+        recoveryRunning = true;
+        try {
+            next.execute(() -> runMineRecovery(task));
+        } catch (RuntimeException e) {
+            recoveryRunning = false;
+            log.warn("{} 派发单矿补算任务失败：{}", name, e.toString());
+        }
+    }
+
+    /** 执行单矿离线恢复补算：回放该矿 5 分钟统计（恢复巡视卡曲线 + 统计判报警）和日表读数（独立实时判定器，不干扰其他在线矿）。 */
+    private void runMineRecovery(MineRecoveryStore.Task task) {
+        try {
+            if (gap != null || sensors == null || !alarms.loaded()) return;
+            Mine target = mines.stream().filter(m -> m.code().equals(task.mineCode())).findFirst().orElse(null);
+            if (target == null) {
+                completeRecovery(task);
+                return;
+            }
+            List<Sensor> mineSensors = sensors.stream().filter(s -> target.code().equals(s.mine())).toList();
+            if (mineSensors.isEmpty()) {
+                completeRecovery(task);
+                return;
+            }
+            LocalDateTime now = estimatedDbNow();
+            int restoredStats = 0;
+            // 1) 补算该矿 5 分钟统计：顺带补全巡视卡 24 小时气体曲线，并用统计判定器捕抓尖峰
+            LocalDateTime statCursor = task.from().minus(p.statsLookback());
+            LocalDateTime statEnd = task.to().plusMinutes(10);
+            while (statCursor.isBefore(statEnd)) {
+                LocalDateTime nextCursor = statCursor.plus(p.statsChunk());
+                if (nextCursor.isAfter(statEnd)) nextCursor = statEnd;
+                List<Stat> chunk = src.stats(statCursor, nextCursor, false);
+                List<Stat> mineStats = chunk.stream().filter(st -> target.code().equals(st.mine())).toList();
+                if (!mineStats.isEmpty()) {
+                    List<Stat> gas = gasOnly(mineStats);
+                    if (!gas.isEmpty()) {
+                        stats.merge(gas);
+                        restoredStats += gas.size();
+                    }
+                    if (statDetector != null && detector != null && restored) {
+                        detectStats(now, mineStats);
+                    }
+                }
+                statCursor = nextCursor;
+            }
+            // 2) 补算该矿日表读数：用该矿专用的 RealtimeDetector 隔离回放，避免影响同库其他正常在线矿的状态机
+            int restoredDerived = 0;
+            if (detector != null && detectProps != null) {
+                RealtimeDetector isolated = new RealtimeDetector(db, rules, detectProps);
+                MonitorBackfill mf = new MonitorBackfill(isolated, rules, List.of(target), mineSensors, task.from(), task.to(),
+                        detectProps.calibrateStuck().plusMinutes(5));
+                List<AlarmEvent> ycbj = eventsForDetectors();
+                LocalDateTime sliceCursor = mf.warmFrom;
+                List<Derived> found = new ArrayList<>();
+                Map<String, Derived> unique = new HashMap<>();
+                while (sliceCursor.isBefore(mf.to)) {
+                    LocalDateTime sliceEnd = sliceCursor.plus(detectProps.gapSlice());
+                    if (sliceEnd.isAfter(mf.to)) sliceEnd = mf.to;
+                    List<Monitor> rows = src.monitorForMine(target.code(), sliceCursor, sliceEnd);
+                    for (Derived d : mf.feed(rows, sliceEnd, ycbj)) unique.put(d.uid, d);
+                    sliceCursor = sliceEnd;
+                }
+                // 过滤掉与在线主判定器/本地库重叠的进行中条目，防止覆盖主判定器实时接管的状态
+                Set<String> liveActiveSensors = new HashSet<>();
+                for (Derived d : detector.current()) if (d.active) liveActiveSensors.add(d.sensor);
+                for (Derived d : unique.values()) {
+                    if (d.active && liveActiveSensors.contains(d.sensor)) continue;
+                    if (d.active) {
+                        // 离线恢复补算窗口已止于 task.to()，当时仍未收尾且此刻主判定器未接管的按 MINE_OFFLINE 收口，不让旧窗口永久挂红
+                        d.active = false;
+                        d.end = task.to();
+                        d.closeReason = "MINE_OFFLINE";
+                    }
+                    found.add(d);
+                }
+                if (!found.isEmpty()) {
+                    if (store != null) store.save(found, clock.millis());
+                    Derived.saved(found, now);
+                    remember(found);
+                    restoredDerived = found.size();
+                }
+            }
+            completeRecovery(task);
+            log.info("{} {} 单矿离线补算完成（{}～{}）：恢复气体统计 {} 段，补判平台报警 {} 条",
+                    name, target.name(), DbTime.fmt(task.from()), DbTime.fmt(task.to()), restoredStats, restoredDerived);
+            rebuild();
+        } catch (RuntimeException e) {
+            failRecovery(task, e);
+        } finally {
+            recoveryRunning = false;
+        }
+    }
+
+    private List<MineRecoveryStore.Task> dueRecoveries(long nowMs) {
+        if (recoveryStore != null) {
+            try {
+                return recoveryStore.due(db, nowMs);
+            } catch (RuntimeException e) {
+                log.warn("{} 读取单矿补算任务失败：{}", name, e.toString());
+                return List.of();
+            }
+        }
+        return memRecoveries.stream().filter(t -> t.readyAtMs() <= nowMs).toList();
+    }
+
+    private void completeRecovery(MineRecoveryStore.Task task) {
+        if (recoveryStore != null) recoveryStore.complete(task.id());
+        else memRecoveries.removeIf(t -> t.id() == task.id());
+    }
+
+    private void failRecovery(MineRecoveryStore.Task task, Exception e) {
+        long retryAt = clock.instant().plus(RECOVERY_RETRY).toEpochMilli();
+        boolean abandoned;
+        if (recoveryStore != null) {
+            abandoned = recoveryStore.recordFailure(task.id(), retryAt, RECOVERY_MAX_ATTEMPTS);
+        } else {
+            int nextAttempts = task.attempts() + 1;
+            memRecoveries.removeIf(t -> t.id() == task.id());
+            abandoned = nextAttempts >= RECOVERY_MAX_ATTEMPTS;
+            if (!abandoned) {
+                memRecoveries.add(new MineRecoveryStore.Task(task.id(), task.dbKey(), task.mineCode(),
+                        task.from(), task.to(), retryAt, nextAttempts));
+            }
+        }
+        if (abandoned) {
+            log.error("{} 单矿 {} 离线补算（{}～{}）连续失败 {} 次，放弃该任务：{}", name, task.mineCode(),
+                    DbTime.fmt(task.from()), DbTime.fmt(task.to()), RECOVERY_MAX_ATTEMPTS, e.toString());
+        } else {
+            log.warn("{} 单矿 {} 离线补算失败，{} 分钟后重试：{}", name, task.mineCode(), RECOVERY_RETRY.toMinutes(), e.toString());
+        }
+    }
+
+    /** 仍在等待的单矿补算任务列表（测试与监控用）。 */
+    List<MineRecoveryStore.Task> pendingRecoveries() {
+        return recoveryStore != null ? recoveryStore.list(db) : List.copyOf(memRecoveries);
     }
 
     /**

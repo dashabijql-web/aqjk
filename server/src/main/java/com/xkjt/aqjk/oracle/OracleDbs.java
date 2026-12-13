@@ -35,11 +35,12 @@ public class OracleDbs implements DisposableBean {
 
     private final Map<String, OracleDb> dbs;
     private final Map<String, List<Mine>> minesByDb;
+    private final QueryMetrics metrics = new QueryMetrics();
 
     public OracleDbs(DbSettings settings, AqjkProperties props, OracleProperties op) {
         Map<String, OracleDb> m = new LinkedHashMap<>();
         if (op.enabled()) {
-            for (Conn c : settings.all().values()) m.put(c.key(), new OracleDb(c, op));
+            for (Conn c : settings.all().values()) m.put(c.key(), new OracleDb(c, op, metrics));
         } else {
             log.info("aqjk.oracle.enabled=false：不连 Oracle");
         }
@@ -62,6 +63,33 @@ public class OracleDbs implements DisposableBean {
     @Scheduled(cron = "0 1,5,15 0 * * *", zone = "Asia/Shanghai")
     public void dailyRefresh() {
         dbs.values().forEach(db -> db.refreshTablesAsync("每天换表"));
+    }
+
+    /** 12 月 31 日白天解析程序会预建次年日表，提前刷新表名单避免元旦零点第一分钟找不到新表（3.12e）。 */
+    @Scheduled(cron = "0 30 10,15,23 31 12 *", zone = "Asia/Shanghai")
+    public void preNewYearRefresh() {
+        dbs.values().forEach(db -> db.refreshTablesAsync("跨年预刷新"));
+    }
+
+    @Scheduled(cron = "10 0 0 1 1 *", zone = "Asia/Shanghai")
+    public void newYearRefresh() {
+        dbs.values().forEach(db -> db.refreshTablesAsync("元旦零点刷新"));
+    }
+
+    /** A9 挂机观测：每 5 分钟记录一次 JVM 堆/非堆内存、线程数与分项 SQL 耗时汇总。 */
+    @Scheduled(fixedDelay = 300_000L, initialDelay = 300_000L)
+    public void logA9Telemetry() {
+        QueryMetrics.JvmSnapshot jvm = QueryMetrics.jvmSnapshot();
+        log.info("A9 JVM heapUsed={}MB heapCommitted={}MB heapMax={}MB nonHeap={}MB threads={}",
+                jvm.heapUsedMb(), jvm.heapCommittedMb(), jvm.heapMaxMb(), jvm.nonHeapUsedMb(), jvm.threads());
+        for (QueryMetrics.SqlSummary s : metrics.drainSummaries()) {
+            log.info("A9 SQL db={} label={} count={} errors={} slow={} avgMs={} maxMs={}",
+                    s.db(), s.label(), s.count(), s.errors(), s.slow(), s.avgMs(), s.maxMs());
+        }
+    }
+
+    public QueryMetrics metrics() {
+        return metrics;
     }
 
     /** 库的键（xj / sg / tg）→ 库；没配或没启用时抛 IllegalArgumentException。 */

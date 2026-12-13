@@ -3,6 +3,7 @@ package com.xkjt.aqjk.auth;
 import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.util.Base64;
+import java.util.List;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -14,8 +15,12 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.security.core.session.SessionRegistry;
 import org.springframework.security.core.session.SessionRegistryImpl;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.logout.SecurityContextLogoutHandler;
 import org.springframework.security.web.authentication.rememberme.RememberMeAuthenticationFilter;
+import org.springframework.security.web.authentication.session.RegisterSessionAuthenticationStrategy;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.csrf.CsrfLogoutHandler;
+import org.springframework.security.web.session.ConcurrentSessionFilter;
 import org.springframework.security.web.session.HttpSessionEventPublisher;
 
 import com.xkjt.aqjk.local.LocalDb;
@@ -84,6 +89,11 @@ public class SecurityConfig {
     SessionRegistry sessionRegistry() { return new SessionRegistryImpl(); }
 
     @Bean
+    SessionOccupancy sessionOccupancy(SessionRegistry registry, RememberMeTokens tokens) {
+        return new SessionOccupancy(registry, tokens);
+    }
+
+    @Bean
     HttpSessionEventPublisher httpSessionEventPublisher() { return new HttpSessionEventPublisher(); }
 
     /** 账号状态缓存（SessionGuardFilter 用，网页改密后要马上清）。SessionGuardFilter 本身不做 bean，见它的说明。 */
@@ -93,13 +103,17 @@ public class SecurityConfig {
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, UserRepo users, LoginGuard guard, AuditLog audit,
                                             RememberMeTokens tokens, AqjkUserDetailsService uds, AuthJson json,
-                                            SessionRegistry registry, AccountStatusCache statusCache, AuthProperties p,
+                                            SessionRegistry registry, SessionOccupancy occupancy,
+                                            AccountStatusCache statusCache, AuthProperties p,
                                             CookieCsrfTokenRepository csrfRepo) {
         // 记住我的 key 只用来给"记住我登录"的凭据签名（令牌本身在 SQLite），每次启动随机即可，不进配置
         byte[] k = new byte[24];
         new SecureRandom().nextBytes(k);
         String key = Base64.getEncoder().encodeToString(k);
-        AqjkRememberMeServices rememberMe = new AqjkRememberMeServices(key, uds, tokens, audit, p);
+        AqjkRememberMeServices rememberMe = new AqjkRememberMeServices(key, uds, tokens, audit, p, occupancy);
+        ConcurrentSessionFilter concurrentFilter = new ConcurrentSessionFilter(registry, json::kicked);
+        concurrentFilter.setLogoutHandlers(List.of(
+                new SecurityContextLogoutHandler(), rememberMe, new CsrfLogoutHandler(csrfRepo)));
 
         // 认证只走这两个，不挂全局的上级（否则上级会用自己的"账号或密码错误"盖掉我们的原因码）
         ProviderManager manager = new ProviderManager(new LoginAuthenticator(users, guard, audit, p), new RememberMeAuthenticationProvider(key));
@@ -128,11 +142,9 @@ public class SecurityConfig {
             .csrf(c -> c.spa().csrfTokenRepository(csrfRepo))
             .sessionManagement(s -> s
                 .sessionFixation(f -> f.changeSessionId())
-                .sessionConcurrency(c -> c
-                    .maximumSessions(auth -> auth.getPrincipal() instanceof AqjkUser u ? u.maxSessions() : 1)
-                    .maxSessionsPreventsLogin(false)
-                    .sessionRegistry(registry)
-                    .expiredSessionStrategy(json::kicked)))
+                .addSessionAuthenticationStrategy(occupancy)
+                .addSessionAuthenticationStrategy(new RegisterSessionAuthenticationStrategy(registry)))
+            .addFilter(concurrentFilter)
             .exceptionHandling(e -> e
                 .authenticationEntryPoint(json::unauthorized)
                 .accessDeniedHandler(json::denied))
@@ -141,7 +153,7 @@ public class SecurityConfig {
             // 看 1920 效果时本机用同源 iframe 套页面（交接"环境现状"）；别的网站不许套
             .headers(h -> h.frameOptions(f -> f.sameOrigin()))
             .addFilterBefore(new IdleTimeoutFilter(audit, p), RememberMeAuthenticationFilter.class)
-            .addFilterAfter(new SessionGuardFilter(statusCache, audit, json), RememberMeAuthenticationFilter.class);
+            .addFilterAfter(new SessionGuardFilter(statusCache, audit, json, occupancy), RememberMeAuthenticationFilter.class);
         return http.build();
     }
 }
