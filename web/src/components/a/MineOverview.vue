@@ -47,7 +47,7 @@
       </section>
     </div>
 
-    <aside v-if="!target" class="events">
+    <aside v-if="!target" class="events" :class="{ dense: events.length >= 3 }">
       <WingTitle :title="offline ? '离线前未恢复的气体报警' : '实时报警与故障'" />
       <div class="counts" :class="{ dim: link || mine.dq?.alFrozen }">
         <div v-for="c in counts" :key="c.label"><span class="metric">{{ c.label }}</span>
@@ -243,6 +243,14 @@ article.fault, article.warn { background: linear-gradient(100deg, #60331666, #37
 .record-tabs button[aria-pressed=true] {color:#e2f8ff;box-shadow:inset 0 -2px #47dcff;background:linear-gradient(0deg,#0d3553,transparent)}
 .recent { margin-top: 24px; flex: none; max-height: 410px; overflow-y: auto; scrollbar-color: #285173 transparent; }
 .recent.busy { max-height: 310px; }
+/* 多条并发时先收紧卡片留白。长位置和填报仍完整换行，超出后可滚动。 */
+.dense .counts { margin-bottom: 14px; }
+.dense .rows article { padding: 9px 18px; margin-bottom: 8px; }
+.dense .rows article:last-child { margin-bottom: 0; }
+.dense .event-body { margin-top: 3px; }
+.dense .rows :deep(.pending), .dense .rows :deep(.report) { margin-top: 4px; line-height: 1.4; }
+.dense .rows :deep(.report) { padding-top: 4px; }
+.dense .recent { margin-top: auto; padding-top: 16px; max-height: 282px; }
 .rows,.recent { scrollbar-width: thin; }
 .record { border-bottom: 1px solid #12253b; }
 details { padding: 0 10px 10px; }
