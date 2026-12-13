@@ -1,7 +1,7 @@
 import { preference, remember } from '../utils/preferences'
 import { ref, computed, shallowRef, watch, onBeforeUnmount } from 'vue'
 import { AuthLost, fetchBrief } from '../api'
-import { copyBrief } from '../utils/brief'
+import { briefNotice, copyBrief } from '../utils/brief'
 
 export function useBrief(data, props, emit) {
   const latest = shallowRef(null), active = shallowRef(null), open = ref(false)
@@ -50,7 +50,8 @@ export function useBrief(data, props, emit) {
   }
   async function copy(r) {
     clearTimeout(toast)
-    try { await copyBrief(r, props.mock); copied.value = '已复制' }
+    const notice = briefNotice(open.value ? active.value : latest.value)
+    try { await copyBrief(r, props.mock, notice); copied.value = '已复制' }
     catch { copied.value = '复制失败' }
     toast = setTimeout(() => { copied.value = '' }, 1800)
   }

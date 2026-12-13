@@ -33,3 +33,12 @@ test('报告日缺报时标出历史，主动翻阅旧报时不误称当日缺�
   expect(briefNotice({ ...view, due })).toContain('12-13 简报暂不可用')
   expect(briefNotice({ ...view, due, dates:[due, date] })).toBe('历史简报')
 })
+
+test('历史简报和复制文字注明原发布日，缺报提醒保留，原文不改写',()=>{
+  const r={...report, attention:['今天交接班时，请复核记录。']}
+  const notice=briefNotice({...view,report:r,due:'2026-12-14'})
+  const text=briefText(r,false,notice)
+  expect(text).toContain('12-14 简报暂不可用，当前为历史简报').toContain('当日关注').toContain('2026-12-13 交接班时')
+  expect(text).not.toContain('今天交接班')
+  expect(briefText(r,false)).toContain('今日关注').toContain('今天交接班')
+})

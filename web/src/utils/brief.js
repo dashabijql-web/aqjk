@@ -17,14 +17,19 @@ export function briefNotice(view) {
   if (view.dates.includes(view.due)) return '历史简报'
   return `${view.due.slice(5)} 简报暂不可用，当前为历史简报`
 }
-export function briefText(r, mock) {
-  return [r.date + ' 每日安全简报' + (mock ? '（演示）' : ''),
+// 历史报告里的“今天”指发布日，复制到别处后也要能区分。
+export function briefAttention(r, historical) {
+  if (!historical) return r.attention
+  return r.attention.map(s => s.replace(/^今天交接班时/, `${r.published.slice(0,10)} 交接班时`))
+}
+export function briefText(r, mock, notice = '') {
+  return [r.date + ' 每日安全简报' + (mock ? '（演示）' : '') + (notice ? ` · ${notice}` : ''),
     `覆盖 ${r.mines} 矿` + (r.missing ? `，另有 ${r.missing} 矿缺数据，未计入汇总` : ''), r.overview,
-    ...r.points.map((p, i) => `${i+1}. ${p.text}`), '今日关注', ...r.attention,
+    ...r.points.map((p, i) => `${i+1}. ${p.text}`), notice ? '当日关注' : '今日关注', ...briefAttention(r, notice),
     r.ai ? 'AI 生成，仅供参考' : '按已收到的记录汇总', '零记录可能与缺传有关，请结合上传情况核实。', `发布时间 ${r.published}（北京时间）`].join('\n')
 }
-export async function copyBrief(r, mock) {
-  const text = briefText(r, mock)
+export async function copyBrief(r, mock, notice) {
+  const text = briefText(r, mock, notice)
   try {
     await navigator.clipboard.writeText(text)
   } catch {
