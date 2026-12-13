@@ -38,3 +38,24 @@ class RecoveryReportTest(unittest.TestCase):
         self.assertEqual(out['files']['CDSS']['debugFinishes'],1)
         self.assertNotIn('private',json.dumps(out))
         self.assertNotIn(self.mine,json.dumps(out))
+
+    def test_errors_can_follow_filename_without_separator(self):
+        file = f'{self.mine}_CDSS_20261212104600.txt'
+        lines = [f'2026-12-12 11:38:00,820 ERROR service - 处理Sql错误：{file}{msg}'
+                 for msg in ('ORA-00000', '12.30', 'SQL error')]
+        lines.append(lines[1].replace('处理Sql错误', '根据测点实时数据更新测点基础信息数据出错-测点值'))
+        out = self.report(lines + [self.grab('11:40:00').replace('.txt[', '.txtbackup[')])
+        self.assertEqual(out['files']['CDSS']['fileErrors'], 4)
+        self.assertEqual(out['files']['CDSS']['grabs'], 0)
+        self.assertEqual(out['malformed'], 1)
+
+    def test_first_grabs_after_deadline_separate_from_retries(self):
+        items = [self.grab('11:41:15'), self.grab('11:35:55'), self.grab('11:41:00', stamp='20261212104601'),
+                 self.grab('11:41:16', stamp='20261212104601')]
+        files = self.report(items)['files']
+        self.assertEqual(files['CDSS']['grabsAtOrAfterFiveMinutes'], 3)
+        self.assertEqual(files['CDSS']['firstSeenAtOrAfterFiveMinutes'], 1)
+        self.assertEqual(files['CDSS']['lastFirstGrab'], '2026-12-12T11:41:00')
+        self.assertEqual(files['CDSS']['lastFirstGrabOffsetSeconds'], 300)
+        self.assertIsNone(files['YCBJ']['lastFirstGrabOffsetSeconds'])
+        self.assertEqual(self.report([items[1]])['files']['CDSS']['lastFirstGrabOffsetSeconds'], -5)

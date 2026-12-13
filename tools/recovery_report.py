@@ -11,6 +11,8 @@ LABEL = {'测点异常报警': 'YCBJ', '测点实时数据': 'CDSS', '测点统�
 TIME = re.compile(r'^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d{3})\s+(INFO|DEBUG|ERROR)\s+')
 FETCH = re.compile(r'------(\d{12})------获取\[([^\]]+)\]文件\d+[：:]')
 FILE = re.compile(r'(?<!\d)(\d{12})_(YCBJ|CDSS|TJSJ)_(\d{14})\.txt\b', re.ASCII)
+# 三类解析服务的错误行将文件名和异常/读数直接拼接，.txt 后未必有分隔符。
+ERROR_FILE = re.compile(r'(?:处理Sql错误|更新测点基础信息数据出错-测点值)[：:](\d{12})_(YCBJ|CDSS|TJSJ)_(\d{14})\.txt', re.ASCII)
 
 
 def summarize(lines, mine, start, end, recovered):
@@ -24,7 +26,9 @@ def summarize(lines, mine, start, end, recovered):
         if mine not in line:
             continue
         fetch = FETCH.search(line)
-        file = FILE.search(line)
+        ts = TIME.match(line)
+        file = ERROR_FILE.search(line) if ts and ts[2] == 'ERROR' else None
+        file = file or FILE.search(line)
         if not file:
             if fetch and fetch[1] == mine and fetch[2] in LABEL:
                 invalid += 1
@@ -34,7 +38,6 @@ def summarize(lines, mine, start, end, recovered):
                 invalid += 1
             continue
         kind, stamp = file[2], file[3]
-        ts = TIME.match(line)
         try:
             file_time = datetime.strptime(stamp, '%Y%m%d%H%M%S')
             if not start <= file_time < end:
@@ -58,7 +61,14 @@ def summarize(lines, mine, start, end, recovered):
     out = {}
     for kind, items in seen.items():
         items.sort()
-        out[kind] = dict(uniqueFiles=len(set(x[1] for x in items)), grabs=len(items),
+        first = {}
+        for at, stamp in items:
+            first.setdefault(stamp, at)
+        last_first = max(first.values(), default=None)
+        out[kind] = dict(uniqueFiles=len(first), grabs=len(items),
+                         lastFirstGrab=last_first.isoformat() if last_first else None,
+                         lastFirstGrabOffsetSeconds=(last_first - recovered).total_seconds() if last_first else None,
+                         firstSeenAtOrAfterFiveMinutes=sum(t >= deadline for t in first.values()),
                          firstGrab=items[0][0].isoformat() if items else None,
                          lastGrab=items[-1][0].isoformat() if items else None,
                          grabsAtOrAfterFiveMinutes=sum(t >= deadline for t, _ in items),
