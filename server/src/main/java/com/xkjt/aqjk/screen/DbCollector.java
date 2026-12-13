@@ -399,7 +399,7 @@ final class DbCollector {
                 var rows = src.stats(task.mine(),from,to);
                 stats.merge(gasOnly(rows));
                 stats.prune(trendStart(dataNow).minusMinutes(10));
-                var result = detectStats(dataNow,rows);
+                var result = detectStats(dataNow, rows, task);
                 if (result == StatRun.FAILED) throw new IllegalStateException("补传统计未完成");
                 if (result == StatRun.DONE) recovering.statsFrom = to;
                 if (!recovering.statsFrom.isBefore(recovering.replay.to)) {
@@ -538,7 +538,7 @@ final class DbCollector {
         if (b.isAfter(gapStatsTo)) b = gapStatsTo;
         StatRun r;
         try {
-            r = detectStats(estimatedDbNow(), src.stats(a, b, false));
+            r = detectStats(estimatedDbNow(), src.stats(a, b, false), null);
         } catch (DbException e) {
             log.warn("{} 取停机那段的 5 分钟统计出错（{} 起）：{}", name, DbTime.fmt(a), e.getMessage());
             r = StatRun.FAILED;
@@ -618,7 +618,7 @@ final class DbCollector {
     }
 
     /** 每次取到 5 分钟统计后跑一次统计判定（计划 3.6）；出错只记日志。本机库里的还没接回来、报警没取到的时候不判（下次回看还在）。 */
-    private StatRun detectStats(LocalDateTime now, List<Stat> rows) {
+    private StatRun detectStats(LocalDateTime now, List<Stat> rows, Recovery replayed) {
         if (statDetector == null || !restored || !alarms.loaded() || sensors == null || alarmsStale()) return StatRun.FAILED;
         Instant deadline = clock.instant().plus(STAT_LOOKUP_BUDGET);
         StatRun[] run = { StatRun.DONE };
@@ -626,6 +626,8 @@ final class DbCollector {
             Map<String, Sensor> byCode = new HashMap<>();
             for (Sensor s : sensors) byCode.put(s.code(), s);
             List<AlarmEvent> events = forDetectors(alarms.events(byCode::get, rules), dataNow != null ? dataNow : now);
+            if (!pendingRecovery.isEmpty() || !observedOffline.isEmpty())
+                rows = rows.stream().filter(r -> !waitingForReplay(r, replayed)).toList();
             List<Derived> dirty = statDetector.cycle(now, rows, byCode, events, new StatDetector.Lookup() {
                 @Override
                 public List<Reading> readings(String sensor, LocalDateTime from, LocalDateTime to) {
@@ -926,10 +928,13 @@ final class DbCollector {
     // ================= 5 分钟统计 =================
 
     // 矿的补传文件可能先到统计，日表稍后才到。曲线随到随补，判尖峰留到该矿日表回放后。
-    private boolean waitingForReplay(Stat row) {
-        if (observedOffline.contains(row.mine()) && !row.start().isBefore(lastSeen.get(row.mine()).minus(p.statsLookback())))
+    private boolean waitingForReplay(Stat row, Recovery replayed) {
+        if (replayed == null && observedOffline.contains(row.mine()) && !row.start().isBefore(lastSeen.get(row.mine()).minus(p.statsLookback())))
             return true;
         for (var task : pendingRecovery) {
+            // 同矿前后两次恢复可能回看同一段统计。前一段日表失败时，后续任务不能先把它判成尖峰。
+            // 当前任务已回放完日表，不等自己，也不让后一次恢复的回看区间反过来挡住它。
+            if (replayed != null && !task.to().isBefore(replayed.to())) continue;
             if (task.mine().equals(row.mine()) && !row.start().isBefore(task.from().minus(p.statsLookback()))
                     && row.start().isBefore(task.to().plus(MineRecovery.WAIT))) return true;
         }
@@ -954,7 +959,7 @@ final class DbCollector {
             stats.merge(gasOnly(rows));
             stats.prune(trendStart(now).minusMinutes(10));
             pStats = pStats.ok(t);
-            if (gap == null) detectStats(now, rows.stream().filter(r -> !waitingForReplay(r)).toList()); // 补停机那段的时候不判（补完那段统计一起判，这几行下次回看还在）
+            if (gap == null) detectStats(now, rows, null); // 补停机那段的时候不判（补完那段统计一起判，这几行下次回看还在）
         } catch (DbException e) {
             pStats = pStats.fail(t, e);
             log.warn("{} 5 分钟统计失败：{}", name, e.getMessage());

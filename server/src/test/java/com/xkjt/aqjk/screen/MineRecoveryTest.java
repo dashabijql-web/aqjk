@@ -210,6 +210,55 @@ class MineRecoveryTest {
         assertThat(store.pending("sg")).isEmpty();
     }
 
+    @Test void 同矿两次断传_第二段先补时不抢判第一段统计() {
+        readings();
+        var t=begin.plusMinutes(5);
+        src.stats.add(new Rows.Stat(GAS,M,t,t.plusMinutes(5),1.4,t.plusSeconds(30),0.1,t.plusSeconds(10),0.2));
+        src.failMonitorFrom=begin;
+        interruptFor(40);
+        waitFive();
+        drain();
+        var failed=new DerivedAlarmStore.Recovery(M,begin,begin.plusMinutes(40));
+        assertThat(store.pending("sg")).containsExactly(failed);
+        tick(60,true);
+        drain();
+        interruptFor(20);
+        var next=begin.plusMinutes(55);
+        src.stats.add(new Rows.Stat(GAS,M,next,next.plusMinutes(5),1.8,next.plusSeconds(30),0.1,next.plusSeconds(10),0.2));
+        waitFive();
+        drain();
+        assertThat(store.pending("sg")).containsExactly(failed);
+        assertThat(snap.get().mines().get(M).ch4Trend()).contains(1.8);
+        assertThat(rows()).singleElement().matches(d -> d.estimated && d.peak==1.8);
+        src.failMonitorFrom=null;
+        tick(60,true);
+        drain();
+        assertThat(store.pending("sg")).isEmpty();
+        assertThat(rows()).hasSize(3).filteredOn(d -> d.sensor.equals(GAS) && d.peak==1.4)
+                .singleElement().matches(d -> !d.estimated && d.start.equals(t) && d.end.equals(t.plusMinutes(3)));
+    }
+
+    @Test void 重启停机统计与待补单矿重叠_保留日表起止() {
+        readings();
+        interruptFor(40);
+        var t=begin.plusMinutes(5);
+        src.stats.add(new Rows.Stat(GAS,M,t,t.plusMinutes(5),1.4,t.plusSeconds(30),0.1,t.plusSeconds(10),0.2));
+        // 整库从停机处补三分钟，统计会回看一小时。此时单矿恢复还未满五分钟。
+        store.saveWatermark("sg",src.dbNow(),0,null,0);
+        collector=create();
+        tick(180,true);
+        drain();
+        assertThat(src.calls).anyMatch(s -> s.startsWith("stats 2026-12-12 08:40:30"));
+        assertThat(rows()).isEmpty();
+        assertThat(store.pending("sg")).hasSize(1);
+        tick(60,true);
+        tick(60,true);
+        drain();
+        assertThat(store.pending("sg")).isEmpty();
+        assertThat(rows()).hasSize(2).filteredOn(d -> d.sensor.equals(GAS)).singleElement()
+                .matches(d -> !d.estimated && d.start.equals(t) && d.end.equals(t.plusMinutes(3)));
+    }
+
     @Test void 超出矿报窗口的任务保留供核查_其他矿正常补算() {
         var old = new DerivedAlarmStore.Recovery(Fx.GJH,begin.minusDays(40),begin.minusDays(39));
         var valid = new DerivedAlarmStore.Recovery(M,begin.minusHours(2),begin.minusHours(1));
