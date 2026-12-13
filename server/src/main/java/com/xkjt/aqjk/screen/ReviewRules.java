@@ -2,6 +2,7 @@ package com.xkjt.aqjk.screen;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -29,10 +30,13 @@ final class ReviewRules {
         }
         if (mine.offline() && mine.lastSeen() != null) out.add(gap(mine.code(), "", "全矿", mine.lastSeen(), now));
         if (!mine.alarmsLoaded()) return out;
+        // 快照最少保留 49 小时。给最早的窗口留足前一小时，末条按矿报时刻归日。
+        var since = now.minusHours(48);
+        var left = since.minusHours(1);
         Map<Key, TreeSet<LocalDateTime>> times = new HashMap<>();
         for (var e : mine.events()) {
             if (!e.fromMine() || !mine.code().equals(e.mine()) || !points.containsKey(e.sensor())
-                    || e.start().isAfter(now) || !e.start().isAfter(now.minusHours(1))) continue;
+                    || e.start().isAfter(now) || !e.start().isAfter(left)) continue;
             String rule;
             if (Codes.T_BREAK.equals(e.type())) rule = "BREAKS";
             else if (Codes.T_OVER.equals(e.type()) && e.level() == Codes.Level.ALARM && points.get(e.sensor()).analog()) rule = "OVERS";
@@ -41,10 +45,25 @@ final class ReviewRules {
         }
         times.forEach((key, ts) -> {
             boolean fault = key.rule().equals("BREAKS");
-            if (ts.size() < (fault ? breaks : overs)) return;
+            int threshold = fault ? breaks : overs;
+            if (ts.size() < threshold) return;
             var point = points.get(key.sensor());
-            out.add(new Finding(mine.code(), point.code(), point.address(), key.rule(), ts.first(), ts.last(), ts.size(),
-                    "1 小时内矿报" + (fault ? "断线" : "模拟量超限") + " " + ts.size() + " 次，按开始时间去重"));
+            var window = new ArrayDeque<LocalDateTime>();
+            Finding best = null;
+            for (var at : ts) {
+                var cutoff = at.minusHours(1);
+                while (!window.isEmpty() && !window.getFirst().isAfter(cutoff)) window.removeFirst();
+                window.addLast(at);
+                if (at.isBefore(since) || window.size() < threshold) continue;
+                if (best != null && !best.observed().toLocalDate().equals(at.toLocalDate())) {
+                    out.add(best);
+                    best = null;
+                }
+                if (best == null || window.size() >= best.magnitude())
+                    best = new Finding(mine.code(), point.code(), point.address(), key.rule(), window.getFirst(), at, window.size(),
+                            "1 小时内矿报" + (fault ? "断线" : "模拟量超限") + " " + window.size() + " 次，按开始时间去重");
+            }
+            if (best != null) out.add(best);
         });
         return out;
     }

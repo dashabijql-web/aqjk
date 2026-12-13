@@ -59,6 +59,21 @@ class ReviewTest {
                 .containsExactlyInAnyOrder("POINT_GAP", "BREAKS", "BREAKS", "OVERS");
         assertThat(ReviewRules.scan(mine(false,list), NOW, Fx.rules(), 6, 6)).singleElement().matches(f -> f.magnitude()==31);
     }
+    @Test void 迟报按矿报时刻回看每个窗口_跨日按末条归属_不重复() {
+        var events = new ArrayList<AlarmEvent>();
+        var last = NOW.minusHours(1).minusSeconds(30);
+        for (int offset : new int[]{3600,3599,900,600,300,0,0})
+            events.add(new AlarmEvent("k", MINE, GAS.code(), GAS.type(), null, "004", last.minusSeconds(offset), null, false, "巷", "", null, null));
+        var at = last.plusSeconds(40);
+        events.add(new AlarmEvent("next", MINE, GAS.code(), GAS.type(), null, "004", at, null, false, "巷", "", null, null));
+        var found = ReviewRules.scan(mine(false,events), NOW, Fx.rules(), 5, 5).stream()
+                .filter(r -> r.rule().equals("BREAKS")).toList();
+        assertThat(found).hasSize(2);
+        assertThat(found).anyMatch(r -> r.magnitude()==5 && r.observed().equals(last) && r.start().equals(last.minusSeconds(3599)));
+        assertThat(found).anyMatch(r -> r.magnitude()==5 && r.observed().equals(at) && r.start().equals(last.minusSeconds(900)));
+        assertThat(ReviewRules.scan(mine(false,events), NOW.plusDays(2), Fx.rules(), 5, 5))
+                .noneMatch(r -> r.rule().equals("BREAKS"));
+    }
     @Test void 同日留最强证据_次日分开_读库按矿限时(@TempDir Path dir) {
         try (var db = LocalDb.open(dir.resolve("review.db"))) {
             ReviewStore store = new ReviewStore(db);

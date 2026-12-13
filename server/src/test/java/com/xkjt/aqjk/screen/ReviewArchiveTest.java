@@ -113,9 +113,15 @@ class ReviewArchiveTest {
             for (var byPoint : events.entrySet()) {
                 var group=byPoint.getValue();
                 var fact=mine(group.get(0).mine(),List.of(points.get(byPoint.getKey())),group);
-                for (var event : group) {
-                    for (var hit : ReviewRules.scan(fact,event.start(),rules,5,5)) {
-                        if (hit.observed().equals(event.start()) && !hit.rule().equals("POINT_GAP")) rows.add(hit);
+                // 每两天整批到达一次，末次从窗口内最后一秒回看。各轮都只传快照保证可见的 49 小时。
+                for (var until = start.plusDays(2); !until.isAfter(end); until=until.plusDays(2)) {
+                    var now = until.minusSeconds(1);
+                    var cutoff = now.minusHours(49);
+                    var snapshot = group.stream().filter(e -> e.start().isAfter(cutoff) && !e.start().isAfter(now)).toList();
+                    if (snapshot.isEmpty()) continue;
+                    var batch = mine(fact.code(),fact.points(),snapshot);
+                    for (var hit : ReviewRules.scan(batch,now,rules,5,5)) {
+                        if (!hit.rule().equals("POINT_GAP")) rows.add(hit);
                     }
                 }
             }
