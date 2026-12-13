@@ -15,7 +15,10 @@
   - `src/config/fonts.js` 字体统一入口：标题用阿里妈妈数黑体（`var(--title)`），数字用 Barlow Condensed（`var(--num)`，ECharts 里用 `NUM_FONT`）。页面挂载前先等字体加载好（最多 3 秒），免得图表用回退字体画出来
   - `src/assets/fonts/alimama-shuheiti/` 数黑体官方 woff2 原文件和法律声明。**不要裁字、不要转格式**：法律声明不许"转换、拆分"。打包时法律声明会复制一份到 `dist/fonts/`
 - `server/` 后端（2026-12-09 起，第二阶段 A）：Spring Boot 4.2 + Java 17 + Maven，打成一个 jar，页面（`web/dist`）也打进去由它提供，端口 18080。以后在 128.4 上用 WinSW 装成服务 `aqjk-api`
-  - 打包：`bash server/build.sh`（先 `npm run build`，再用 `~/.local/opt/jdk-17` 跑测试、打包，产物 `server/target/aqjk.jar`）；`bash server/build.sh run` 打包后在本机起服务，打开 http://localhost:18080/ ，`/api/health` 看版本
+  - 打包：`bash server/build.sh`（先执行 `npm run check` 跑 ESLint + Vitest + Vite 构建及公开入口防泄漏校验，再用 JDK 17 跑全量 Maven 测试并打包，产物 `server/target/aqjk.jar`）；`bash server/build.sh run` 打包后在本机用 dev 配置起服务，打开 http://localhost:18080/ ，`/api/health` 看版本
+  - **下钻指挥舱与智能模块（`gemini/next`）**：
+    - 后端包：`com.xkjt.aqjk.drill`（`GET /api/mines/{code}/points`、`GET /api/history`、`GET /api/alarms`）、`com.xkjt.aqjk.anomaly`（F 纯规则异常 `GET /api/anomalies`、`GET /api/mines/{code}/anomalies` 与 F0 专利规避非 Pettitt 突变试算 `GET /api/mines/{code}/mutations`）、`com.xkjt.aqjk.brief`（E 每日 07:30 安全简报与 4 层防幻觉校验 `GET /api/briefs`、`GET /api/briefs/{date}`），所有接口均带 `@RequireMineScope` 鉴权。
+    - 前端模块：`web/src/components/drill/`（单层 1824×968 全息指挥舱 `CommandDeck.vue`、D 单矿页 `MineDeckView.vue`、B 测点历史与同矿 4 点对比 `HistoryDeckView.vue`、C 报警中心 2×2 分析 `AlarmCenterView.vue`、E 每日简报浮层 `BriefDeck.vue`、纯前端 OOXML 导出 `utils/xlsxExport.js`），全部位于登录后 `assets/app/` 边界内；支持快捷书签参数 `?drill=mine:<矿>|points:<矿>|alarms|alarms:analytics|brief|history:<测点>`。
   - 部署（12-10 A1b 起）：128.4 上是 Windows 服务 `aqjk-api`（目录 `D:\aqjk-api`：`aqjk.jar`、自带 `jre\`、WinSW `aqjk-api.exe/.xml`、`config\application.yml` 放三个库的连接、`data\` 本机 SQLite、`logs\`），地址 `http://10.208.128.4:18080/`。换版本：`bash deploy.sh`（部署前问用户），旧 jar 留成 `aqjk.jar.prev` 可回滚。Tomcat 的 `webapps\aqjk` 只放 `server/tomcat-redirect/index.html` 这一个跳转页。服务器上管账号：管理员命令行 `D:\aqjk-api\aqjk.cmd init-accounts | user … | audit …`
   - Maven 依赖走阿里云镜像：`pom.xml` 里用 id `central` 声明，只对本项目生效，不动 `~/.m2`
   - 配置：`src/main/resources/application.yml` 是默认值（11 个矿、现场特例规则 `aqjk.rules`，不含账号密码）。三个库的连接：128.4 上写在服务目录 `config/application.yml`（样子见 `server/config-example/`，不进仓库）；Mac 上用 dev 配置（`--spring.profiles.active=dev`，在 `server` 目录里运行）从项目根目录的交接 md 读。缺了哪个库、矿配错了库，启动时直接报错说清楚
