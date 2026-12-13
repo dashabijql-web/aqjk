@@ -153,7 +153,8 @@ final class DbCollector {
     private final Set<String> observedOffline = new HashSet<>();
     private boolean recoveryLoaded, recoveryQueued;
     private MineRecovery recovering;
-    private Instant recoveryRetry = Instant.EPOCH;
+    private Instant recoveryQueueRetry = Instant.EPOCH;
+    private final Map<Recovery, Instant> recoveryRetries = new HashMap<>();
 
     private final Map<String, Instant> skewLogged = new HashMap<>();
     private Instant lastFullTry = Instant.EPOCH;
@@ -324,26 +325,36 @@ final class DbCollector {
 
     // 单矿恢复补传。和实时采集共用串行队列，每次只取一段。失败留在队列里，约一分钟后重试。
     private void scheduleRecovery() {
-        if (detector == null || clock.instant().isBefore(recoveryRetry)) return;
+        if (detector == null) return;
+        // 新恢复的矿立即登记。即便另一矿正在退避，重启也不能丢掉这次恢复。
+        try {
+            if (store != null) for (var task : unsavedRecovery) store.enqueue(db,task);
+            unsavedRecovery.clear();
+        } catch (RuntimeException e) {
+            log.warn("{} 单矿补算登记失败，下轮重试 {}",name,e.toString());
+            return;
+        }
+        Instant now = clock.instant();
+        if (recoveryQueued || now.isBefore(recoveryQueueRetry)) return;
         try {
             if (!recoveryLoaded) {
                 if (store != null) for (var task : store.pending(db))
                     if (mines.stream().anyMatch(m -> m.code().equals(task.mine()))) pendingRecovery.add(task);
                 recoveryLoaded = true;
             }
-            if (store != null) for (var task : unsavedRecovery) store.enqueue(db,task);
-            unsavedRecovery.clear();
-            if (recoveryQueued || pendingRecovery.isEmpty() || !restored || gapFrom != null || gapStatsRunning || alarmsStale()
+            if (pendingRecovery.isEmpty() || !restored || gapFrom != null || gapStatsRunning || alarmsStale()
                     || pReal.failsInRow() > 0 || pAlarm.failsInRow() > 0) return;
             var task = recovering != null ? recovering.task : pendingRecovery.stream()
+                    .filter(t -> !now.isBefore(recoveryRetries.getOrDefault(t, Instant.EPOCH)))
                     .filter(t -> !dataNow.isBefore(t.to().plus(MineRecovery.WAIT))).findFirst().orElse(null);
             if (task == null) return;
+            recoveryRetries.remove(task);
             recoveryQueued = true;
             next.execute(() -> recoveryStep(task));
         } catch (RuntimeException e) {
             recoveryQueued = false;
-            recoveryRetry = clock.instant().plus(GAP_RETRY);
-            log.warn("{} 单矿补算登记或排队失败，下轮重试 {}",name,e.toString());
+            recoveryQueueRetry = clock.instant().plus(GAP_RETRY);
+            log.warn("{} 单矿补算读取或排队失败，下轮重试 {}",name,e.toString());
         }
     }
 
@@ -356,6 +367,7 @@ final class DbCollector {
                     // 太久之前的任务超出矿报范围，保留本机记录供核查，不拿残缺矿报判报警。
                     log.error("{} {} 单矿补算超出矿报窗口，保留任务待核查 {} 至 {}",name,task.mine(),task.from(),task.to());
                     pendingRecovery.remove(task);
+                    scheduleRecovery();
                     return;
                 }
                 // 补传的矿报可能早于增量起点。刷新成功前不判，也不推进补算游标。
@@ -403,9 +415,8 @@ final class DbCollector {
             recovering = null;
             pendingRecovery.remove(task);
             pendingRecovery.add(task);
-            recoveryRetry = clock.instant().plus(GAP_RETRY);
+            recoveryRetries.put(task, clock.instant().plus(GAP_RETRY));
             log.warn("{} {} 单矿补算失败，保留任务稍后重试 {}",name,task.mine(),e.toString());
-            return;
         }
         scheduleRecovery();
     }

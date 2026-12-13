@@ -185,4 +185,55 @@ class MineRecoveryTest {
         assertThat(store.pending("sg")).isEmpty();
         assertThat(rows()).hasSize(2);
     }
+
+    @Test void 同库某一段反复失败_新恢复仍立即登记_重启能继续() {
+        var failed = new DerivedAlarmStore.Recovery(Fx.GJH,begin.minusHours(3),begin.minusHours(2));
+        store.enqueue("sg",failed);
+        src.failMonitorFrom=failed.from();
+        collector=create();
+        for (int i=0;i<12;i++) {
+            tick(60,false);
+            drain();
+        }
+        tick(10,true);
+        assertThat(store.pending("sg")).hasSize(2).contains(failed);
+        assertThat(queue).isEmpty();
+        collector=create();
+        for (int i=0;i<6;i++) {
+            tick(60,true);
+            drain();
+        }
+        assertThat(store.pending("sg")).containsExactly(failed);
+        src.failMonitorFrom=null;
+        tick(60,true);
+        drain();
+        assertThat(store.pending("sg")).isEmpty();
+    }
+
+    @Test void 超出矿报窗口的任务保留供核查_其他矿正常补算() {
+        var old = new DerivedAlarmStore.Recovery(Fx.GJH,begin.minusDays(40),begin.minusDays(39));
+        var valid = new DerivedAlarmStore.Recovery(M,begin.minusHours(2),begin.minusHours(1));
+        store.enqueue("sg",old);
+        store.enqueue("sg",valid);
+        collector=create();
+        tick(10,true);
+        drain();
+        assertThat(store.pending("sg")).containsExactly(old);
+        assertThat(src.calls).noneMatch(s -> s.startsWith("monitor 2026-11-"));
+    }
+
+    @Test void 回放完才收到矿报_定时核对后只保留矿报一条() {
+        readings();
+        interruptFor(20);
+        waitFive();
+        drain();
+        assertThat(rows()).hasSize(2).allMatch(RealtimeDetector.Derived::unmatched);
+        src.full.add(Fx.alarm("1",GAS,"001","2026-12-12 09:05:30","2026-12-12 09:08:30","2026-12-12 09:08:30"));
+        tick(60,true);
+        collector.reconcile();
+        assertThat(rows()).filteredOn(d -> d.sensor.equals(GAS)).singleElement()
+                .matches(d -> d.ycbj==RealtimeDetector.Ycbj.LATE_MERGED);
+        assertThat(snap.get().mines().get(M).events()).hasSize(2).filteredOn(e -> e.sensor().equals(GAS))
+                .singleElement().matches(AlarmEvent::fromMine);
+    }
 }
