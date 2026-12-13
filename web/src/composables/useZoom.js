@@ -11,11 +11,11 @@ const OUT_MS = 180
 const IDLE_MS = 120000
 
 const KEY = 'aqjk-zoom'
-/** 顶栏那个开关：默认开；读不了 localStorage 时也当开着 */
+/** 顶栏那个开关：默认关（不自动放大），需要放大时由用户手动开启；读不了 localStorage 时也默认关 */
 export function useZoomSwitch() {
   let saved = null
   try { saved = localStorage.getItem(KEY) } catch { /* 隐私模式：不记 */ }
-  const on = ref(saved !== 'off')
+  const on = ref(saved === 'on')
   const toggle = () => {
     on.value = !on.value
     try { localStorage.setItem(KEY, on.value ? 'on' : 'off') } catch { /* 同上 */ }
