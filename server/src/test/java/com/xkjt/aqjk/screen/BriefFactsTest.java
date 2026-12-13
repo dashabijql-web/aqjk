@@ -25,6 +25,23 @@ class BriefFactsTest {
         assertThat(view.highlights().get(3).changePercent()).isEqualTo(30);
         assertThatThrownBy(()->BriefFacts.combine(List.of(sample("A",1,1),sample("A",1,1)))).isInstanceOf(IllegalArgumentException.class);
     }
+    @Test void 同库补取按时间保留健康快照_不由最后一个矿覆盖_只含可见范围(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {
+        var first = new BriefFacts.Health("已载入","已载入","最近读取失败","2026-12-13 07:30:00");
+        var a = sample("A", 1, 0);
+        var recovered = new BriefFacts.Health("已载入","已载入","已载入","2026-12-13 07:45:00");
+        var late = new MineDay(a.date(),"B","B矿",a.db(),recovered,a.alarms(),a.faults(),a.gas(),a.reviews());
+        var early = new MineDay(a.date(),a.code(),a.name(),a.db(),first,a.alarms(),a.faults(),a.gas(),a.reviews());
+        try (var db = com.xkjt.aqjk.local.LocalDb.open(dir.resolve("retry.db"))) {
+            var store = new BriefStore(db, tools.jackson.databind.json.JsonMapper.builder().build());
+            store.save(early);
+            store.save(late);
+            store.save(new MineDay(a.date(),"C","C矿",a.db(),recovered,a.alarms(),a.faults(),a.gas(),a.reviews()));
+            var all = BriefWriter.prepare(store.load(Set.of("A","B","C"), DAY)).facts();
+            assertThat(all.health().get("x")).containsExactly(first, recovered);
+            assertThat(BriefFacts.combine(List.of(late, early)).health()).isEqualTo(all.health());
+            assertThat(BriefFacts.combine(store.load(Set.of("B"), DAY)).health().get("x")).containsExactly(recovered);
+        }
+    }
     @Test void 矿内合并仍保留气体明细_跨日连续_不混入同库矿与次日() {
         var events=new ArrayList<AlarmEvent>();
         for (int d=-1; d<=30; d++) {

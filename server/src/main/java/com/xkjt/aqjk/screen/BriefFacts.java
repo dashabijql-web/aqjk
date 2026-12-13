@@ -26,7 +26,7 @@ final class BriefFacts {
     record Count(int total, int previous, int change, Double changePercent, double priorWeekAverage, double weekChange) {}
     record Highlight(String code, String name, int alarms, int previous, Double changePercent) {}
     record Packet(String date, int mines, Count alarms, Count faults, List<Gas> gas, List<ReviewStore.Entry> reviews,
-            List<Highlight> highlights, Map<String,Health> health) {}
+            List<Highlight> highlights, Map<String,List<Health>> health) {}
 
     private BriefFacts() {}
     private static boolean gas(AlarmEvent e) { return e.gas() != null && Codes.T_OVER.equals(e.type()); }
@@ -75,17 +75,21 @@ final class BriefFacts {
     static Packet combine(List<MineDay> mines) {
         if (mines.isEmpty()) throw new IllegalArgumentException("没有可汇总的矿");
         String day = mines.get(0).date();
-        Map<String, Health> health = new java.util.TreeMap<>();
+        // 缺矿重试只补缺失的矿。同一库可能跨批取数，保留每个不同快照，按采集时刻排列。
+        Map<String, List<Health>> health = new java.util.TreeMap<>();
         List<Highlight> all = new ArrayList<>();
         Set<String> codes = new HashSet<>();
         for (var m : mines) {
             if (!day.equals(m.date()) || !codes.add(m.code()) || m.alarms().size() != 8 || m.faults().size() != 8
                     || m.gas().stream().anyMatch(e -> !e.mineCode().equals(m.code()))
                     || m.reviews().stream().anyMatch(e -> !e.mineCode().equals(m.code()))) throw new IllegalArgumentException("事实范围不一致");
-            health.put(m.db(), m.health());
+            var observations = health.computeIfAbsent(m.db(), key -> new ArrayList<>());
+            if (!observations.contains(m.health())) observations.add(m.health());
             int count = m.alarms().get(0), before = m.alarms().get(1);
             all.add(new Highlight(m.code(), m.name(), count, before, change(count, before)));
         }
+        health.values().forEach(values -> values.sort(Comparator.comparing(Health::checkedAt)
+                .thenComparing(Health::realtime).thenComparing(Health::alarms).thenComparing(Health::stats)));
         all.sort(Comparator.comparingInt(Highlight::alarms).reversed().thenComparing(Highlight::code));
         List<Highlight> focus = new ArrayList<>();
         for (var h : all) if (focus.size() < 3 || h.previous() > 0 && (long) h.alarms() * 10 >= 13L * h.previous()) focus.add(h);
