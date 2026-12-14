@@ -5,7 +5,7 @@ function day(value) {
   if (!Number.isFinite(t) || stamp(t).slice(0,10)!==value) throw new Error('试算日期无效')
   return t
 }
-export const kinds = { A: '突升', B: '尖峰', C: '持续变化' }
+export const kinds = { A: '读数突升', B: '5分钟尖峰' }
 export function checkTrial(view, code) {
   const b = view.batch
   const daily = view.dailyTarget != null

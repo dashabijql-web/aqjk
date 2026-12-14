@@ -35,6 +35,7 @@ import com.xkjt.aqjk.screen.DbSnapshot.Part;
 import com.xkjt.aqjk.screen.Incidents.Ended;
 import com.xkjt.aqjk.screen.Incidents.Repeat;
 import com.xkjt.aqjk.screen.MineFacts.GasAt;
+import com.xkjt.aqjk.screen.MineFacts.GasPeak;
 import com.xkjt.aqjk.screen.MineFacts.KindCount;
 import com.xkjt.aqjk.screen.MineFacts.LiveAlarm;
 import com.xkjt.aqjk.screen.ScreenView.AlarmRow;
@@ -293,7 +294,9 @@ public class ScreenProjector {
                 known ? f.sensors() : null, known ? f.sensorsOnline() : null, known ? f.stations() : null,
                 alarmNow, faultNow, day == null ? null : day.alarmToday(), day == null ? null : day.faultToday(), ch4, co,
                 f == null ? nulls() : align(f.ch4Trend(), s.now(), now), f == null ? nulls() : align(f.coTrend(), s.now(), now),
-                events == null ? null : AlarmTally.gasOver(events, SensorKind.CO, now, HOURS, merge), coLine, before, removed);
+                events == null ? null : AlarmTally.gasOver(events, SensorKind.CO, now, HOURS, merge), coLine,
+                f == null ? List.of() : f.ch4Peaks().stream().map(ScreenProjector::gasPeak).toList(),
+                f == null ? List.of() : f.coPeaks().stream().map(ScreenProjector::gasPeak).toList(), before, removed);
     }
 
     private static Double positive(Double v) {
@@ -302,6 +305,10 @@ public class ScreenProjector {
 
     private static GasNow gasNow(GasAt g) {
         return g == null ? null : new GasNow(g.value(), g.alarm(), g.address());
+    }
+
+    private static ScreenView.GasPeak gasPeak(GasPeak p) {
+        return new ScreenView.GasPeak(p.hour(), p.time(), p.value(), p.sensor(), p.address());
     }
 
     /** 近 24 小时峰值最高的那次 CO 超限（巡视卡 CO 曲线上画它的报警值）；一样高时取开始得晚的。 */

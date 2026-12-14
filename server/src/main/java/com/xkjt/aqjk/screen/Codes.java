@@ -80,7 +80,12 @@ public final class Codes {
 
     /** 名字：FAULT_SENSOR_TYPES 里的测点报警档的写"供电异常"（不写"超限"，免得看成报警） */
     public static String typeName(String type, String sensorType) {
-        return level(type) == Level.ALARM && sensorType != null && FAULT_SENSOR_TYPES.contains(sensorType) ? "供电异常" : typeName(type);
+        if (level(type) == Level.ALARM && sensorType != null && FAULT_SENSOR_TYPES.contains(sensorType)) return "供电异常";
+        if (T_OVER.equals(type) && sensorType != null) {
+            String state = SensorTypes.alarmText(sensorType);
+            if (state != null) return state;
+        }
+        return typeName(type);
     }
 
     public static Level level(String type) {

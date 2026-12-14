@@ -22,6 +22,7 @@ final class GasScreening {
     private final TreeMap<Integer,Double> raw = new TreeMap<>();
     private final TreeMap<Integer,Band> stats = new TreeMap<>();
     private final TreeMap<Integer,Integer> blocked = new TreeMap<>();
+    private final TreeMap<Integer,Integer> alarmed = new TreeMap<>();
     private final TreeMap<Integer,Double> hours = new TreeMap<>();
     private final List<Row> rows = new ArrayList<>();
     private int nextHour = -7;
@@ -40,7 +41,9 @@ final class GasScreening {
     }
 
     void event(String type, int start, int until) {
-        if (BLOCK.contains(type)) block(start, Math.max(until,start));
+        int end = Math.max(until, start);
+        if (BLOCK.contains(type)) block(start, end);
+        if (Set.of("001", "002", "003").contains(type)) alarm(start, end);
     }
 
     private void block(int from, int until) {
@@ -59,6 +62,25 @@ final class GasScreening {
 
     private boolean hits(int a, int b) {
         var e = blocked.floorEntry(b);
+        return e != null && e.getValue() >= a;
+    }
+
+    private void alarm(int from, int until) {
+        int a = from - 900, b = until + 900;
+        var prev = alarmed.floorEntry(a);
+        if (prev != null && prev.getValue() >= a - 1) {
+            a = prev.getKey();
+            b = Math.max(b, prev.getValue());
+        }
+        for (var e = alarmed.ceilingEntry(a); e != null && e.getKey() <= b + 1; e = alarmed.ceilingEntry(a)) {
+            b = Math.max(b, e.getValue());
+            alarmed.remove(e.getKey());
+        }
+        alarmed.put(a, b);
+    }
+
+    private boolean alarmNear(int a, int b) {
+        var e = alarmed.floorEntry(b);
         return e != null && e.getValue() >= a;
     }
 
@@ -99,7 +121,7 @@ final class GasScreening {
                 if (from >= 0 && from < end && !Double.isNaN(prev) && t-last <= 90 && !hits(last,t)) {
                     pairs++;
                     double d = round(value-prev);
-                    if (d >= jumpLine && point.limit()!=null && value < point.limit())
+                    if (d >= jumpLine && point.limit()!=null && value < point.limit() && !alarmNear(last,t))
                         rows.add(new Row(point.code(),point.address(),point.gas(),"A",stamp(t),stamp(last),stamp(t),round(prev),round(value),null,
                                 d,d,jumpLine,d==jumpLine,point.limit(),null,null,point.asOf()));
                 }
@@ -120,7 +142,7 @@ final class GasScreening {
             }
             if (ok && minutes>=45 && priorMinute>=57) hours.put(hour,(total+extra)/minutes);
         }
-        if (hour>=1 && hours.size()==8) step(hour-1);
+        // C 类“前 6 小时 vs 后 2 小时均值”已下线，不再生成持续变化候选。
         hours.headMap(hour-6,false).clear();
         raw.headMap(to-90,false).clear();
         stats.headMap(to-900,false).clear();
@@ -135,7 +157,7 @@ final class GasScreening {
                 var a = left.getValue(); var b = middle.getValue(); var c = right.getValue();
                 int x = left.getKey(), y = middle.getKey(), z = right.getKey();
                 if (a != INVALID && b != INVALID && c != INVALID && b.peak()>=from && b.peak()<to
-                        && Math.abs(y-x-300)<=30 && Math.abs(z-y-300)<=30 && !hits(x,z+299)) {
+                        && Math.abs(y-x-300)<=30 && Math.abs(z-y-300)<=30 && !hits(x,z+299) && !alarmNear(x,z+299)) {
                     triples++;
                     double diff = round(b.high()-Math.max(a.average(),c.average()));
                     if (diff >= jumpLine && b.high()>Math.max(a.high(),c.high()))

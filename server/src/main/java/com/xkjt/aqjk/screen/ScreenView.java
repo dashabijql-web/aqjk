@@ -40,13 +40,15 @@ public record ScreenView(String updateTime, String serverTime, String startedAt,
     public record MineRow(String code, String name, String fullName, String region, String db, String status, String lastTime,
             Integer sensors, Integer sensorsOnline, Integer stations, Integer alarmNow, Integer faultNow, Integer alarmToday,
             Integer faultToday, GasNow ch4At, GasNow coAt, List<Double> ch4Trend, List<Double> coTrend, Integer coAlarm24h,
-            Double coTrendAlarm, List<AlarmRow> gasBeforeOffline, List<GasRemovedRow> gasRemoved) {}
+                Double coTrendAlarm, List<GasPeak> ch4Peaks, List<GasPeak> coPeaks, List<AlarmRow> gasBeforeOffline, List<GasRemovedRow> gasRemoved) {}
 
     /** removedAt：几点发现测点没了（库的时钟）；alarm：当时在报的那条，value 是报警期间的峰值（不在 alarms 里，也不算进行中）。 */
     public record GasRemovedRow(String removedAt, AlarmRow alarm) {}
 
     /** 甲烷 / CO 最高值：读数、那个测点自己的报警值、位置（读数是 0 时没有位置）。 */
     public record GasNow(double value, Double alarm, String address) {}
+
+    public record GasPeak(int hour, String time, double value, String sensorCode, String address) {}
 
     public record KindRow(String key, String name, Integer total, Integer online, List<KindRegion> regions, List<KindMine> mines) {}
 

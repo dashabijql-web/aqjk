@@ -15,7 +15,7 @@
       <button class="download" :disabled="busy || !detail.length" @click="download"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>导出 Excel{{ detail.length > 10000 ? '（前 1 万条）' : '' }}</button>
     </div>
     <aside aria-label="报警筛选">
-      <div class="section-title">筛选条件 <button @click="reset">重置筛选</button></div>
+      <div class="section-title">筛选条件 <button v-if="hasFilters" @click="reset">重置筛选</button></div>
       <input class="search" aria-label="搜索报警" v-model="filter.q" maxlength="100" placeholder="位置、编码、原因、处置" type="search"/>
       <div class="switches level">
         <button v-for="(name,key) in choices" :key="key" :aria-pressed="level===key" @click="level=key; filter.type=''">{{ name }}</button>
@@ -23,7 +23,7 @@
       <div class="fields">
       <select v-model="filter.area" aria-label="片区或矿井"><option value="">全部片区 / 矿井</option><optgroup v-for="region in regions" :key="region" :label="REGIONS[region].name"><option :value="region">{{ REGIONS[region].name }} · 全部</option><option v-for="m in data.mines.filter(m=>m.region===region)" :key="m.code" :value="m.code">{{ m.name }}</option></optgroup></select>
       <select v-model="filter.type" aria-label="报警类型"><option value="">全部类型</option><option v-for="name in types" :key="name">{{ name }}</option></select>
-      <select v-model="filter.sensor" aria-label="传感器"><option value="">全部传感器</option><option v-for="name in sensors" :key="name">{{ name }}</option></select>
+      <select v-model="filter.sensor" aria-label="传感器"><option value="">全部传感器</option><option v-for="s in sensorOptions" :key="s.value" :value="s.value">{{ s.label }}</option></select>
       <select v-model="filter.state" aria-label="状态"><option value="">全部状态</option><option v-for="(text,key) in states" :key="key" :value="key">{{ text }}</option></select>
       </div>
       <button class="live" :aria-pressed="filter.state==='live'" @click="filter.state=filter.state==='live'?'':'live'"><i/>仅进行中</button>
@@ -41,7 +41,7 @@
       </div>
     </aside>
     <div class="empty" v-if="!view">{{ failure || '正在查询报警记录…' }}</div>
-    <AlarmAnalysis v-else-if="analysis && !paused && visible" :stats="stats" @history="history"/>
+    <AlarmAnalysis v-else-if="analysis && !paused && visible" :stats="stats" @history="history" @trend="analysisTrend" @mine="analysisMine" @pair="analysisPair"/>
     <div class="records" v-else-if="!analysis" :style="{ '--rows': pageSize }">
       <div class="line headings"><span>矿井</span><span>测点位置 / 传感器</span><span>报警类型</span><span>开始时间</span><span>状态 / 时长</span><span>矿方原因 / 处置</span><span>曲线</span></div>
       <div v-for="(r,i) in pageRows" :key="i" class="line" :class="{ current:r.ongoing, fault:r.level==='FAULT' }">
@@ -73,7 +73,7 @@ import { fetchAlarms, AuthLost } from '../../api'
 import { HOUR, tick, stamp } from '../../utils/history'
 import { states, levels, prepare, selectRows, summary, analyze, duration, rowDuration, statOnly, state } from '../../utils/alarmCenter'
 import AlarmAnalysis from './AlarmAnalysis.vue'
-const props = defineProps({ data:Object, mock:Boolean, link:Object, mode:String, paused:Boolean })
+const props = defineProps({ data:Object, mock:Boolean, link:Object, mode:String, paused:Boolean, hourTarget:Object })
 const emit = defineEmits(['lost','history'])
 const brief = inject('brief')
 const expanded = ref(false)
@@ -92,11 +92,12 @@ const filter = reactive(defaults())
 const visible = ref(!props.paused)
 watch(()=>props.paused, paused=>{ visible.value=!paused }, {flush:'post'})
 const analysis = ref(false), raw = ref(false), page = ref(1), hours = ref(24), level = ref('ALARM')
+const hourApplied = ref(false)
 const a = ref(''), b = ref(''), failure = ref(''), busy = ref(false), view = shallowRef(null), rows = shallowRef([])
 const regions = computed(() => [...new Set(props.data.mines.map(m => m.region))])
 const stale = computed(() => view.value?.staleMines.length || props.data.mines.some(m=>m.dq))
 const types = computed(() => [...new Set(rows.value.filter(r=>level.value==='ALL'||r.level===level.value).flatMap(r=>r.types))])
-const sensors = computed(() => [...new Set(rows.value.map(r=>r.sensorName))].sort())
+const sensorOptions = computed(() => [...new Map(rows.value.map(r => [r.sensorName, { value:r.sensorName, label:`${r.sensorName}${r.sensorType ? `（${r.sensorType}）` : ''}` }])).values()].sort((a,b)=>a.label.localeCompare(b.label,'zh-CN')))
 const filtered = computed(() => selectRows(rows.value,filter))
 const detail = computed(() => filtered.value.filter(r => level.value==='ALL' || r.level===level.value))
 const counts = computed(() => summary(filtered.value,detail.value))
@@ -110,6 +111,7 @@ watch(pageSize, (size, previous) => {
   page.value = Math.min(pages.value, Math.floor(first/size)+1)
 })
 const rule = computed(() => view.value?.gapSeconds ? `同日间隔 < ${view.value.gapSeconds} 秒合并${view.value.excludeGas ? '，气体报警除外':''}` : '同测点同级同刻算一次')
+const hasFilters = computed(() => level.value !== 'ALARM' || Object.values(filter).some(Boolean) || hours.value !== 24)
 watch([filter,level], () => page.value=1)
 watch(pages, n => page.value=Math.min(n,page.value))
 function reset() { Object.assign(filter,defaults());level.value='ALARM' }
@@ -136,6 +138,7 @@ async function load(auto=false) {
     const result=await fetchAlarms(props.mock,props.data,from,to,raw.value,task.signal)
     if(job!==task) return
     rows.value=prepare(props.data,result);view.value=result
+    if (props.hourTarget && !hourApplied.value) { hourApplied.value = true; applyHourTarget(props.hourTarget) }
   } catch(e) {
     if(job!==task) return
     if(e instanceof AuthLost) emit('lost',e.code)
@@ -152,6 +155,43 @@ function history(r) {
   const item=r.items.find(i=>i.ongoing) || r.items[0]
   emit('history',{...r,id:`${r.sensorCode}-${r.start}`,type:item.type,typeName:item.name,source:item.source,value:item.peak,
     level:r.level.toLowerCase(), durationEstimated:statOnly(r), end:r.end})
+}
+function analysisTrend(p) {
+  if (!p) return
+  level.value = p.fault > p.alarm ? 'FAULT' : 'ALARM'
+  filter.state = ''
+  const base = tick(view.value.from)
+  const step = stats.value.hourly ? HOUR : 24 * HOUR
+  const i = stats.value.trend.indexOf(p)
+  if (i < 0) return
+  hours.value = -1
+  a.value = stamp(base + i * step).slice(0,16).replace(' ','T')
+  b.value = stamp(base + (i + 1) * step).slice(0,16).replace(' ','T')
+  analysis.value = false
+  load()
+}
+function applyHourTarget(target) {
+  if (!target || !view.value || !Number.isInteger(target.index)) return
+  const base = tick(view.value.from)
+  const step = HOUR
+  hours.value = -1
+  a.value = stamp(base + target.index * step).slice(0,16).replace(' ','T')
+  b.value = stamp(base + (target.index + 1) * step).slice(0,16).replace(' ','T')
+  level.value = target.alarm > 0 ? 'ALARM' : target.fault > 0 ? 'FAULT' : 'ALARM'
+  analysis.value = false
+  load()
+}
+watch(() => props.hourTarget, target => { hourApplied.value=false; if (target) applyHourTarget(target) })
+function analysisMine(row) {
+  const code = props.data.mines.find(m => m.name === row.name)?.code || ''
+  filter.area = filter.area === code ? '' : code
+}
+function analysisPair(row) {
+  if (!row) return
+  filter.type = row.types?.[0] || ''
+  filter.sensor = row.sensorName || ''
+  level.value = row.level || 'ALARM'
+  analysis.value = false
 }
 async function download(){
   const selected=detail.value, v=view.value

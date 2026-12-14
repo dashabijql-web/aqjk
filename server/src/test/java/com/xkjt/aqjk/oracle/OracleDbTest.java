@@ -108,6 +108,26 @@ class OracleDbTest {
     }
 
     @Test
+    void oracleDisconnectCodesAreUnavailable() {
+        for (int code : new int[] { 17008, 17410, 12151, 3113, 3114 }) {
+            assertEquals(DbException.Kind.UNAVAILABLE,
+                    DbException.kindOf(new SQLException("断开", "99999", code)), "ORA-" + code);
+        }
+    }
+
+    @Test
+    void onlineRetriesOneTimeAfterUnavailable() {
+        open();
+        int[] calls = { 0 };
+        jdbc.responder = sql -> {
+            if (++calls[0] == 1) throw new SQLException("connection reset", "08006", 17410);
+            return List.<Object[]>of(new Object[] { 7 });
+        };
+        assertEquals(List.of(7L), db.online("测点历史", s -> s.list("select 1 from dual", rs -> rs.getLong(1))));
+        assertEquals(2, calls[0]);
+    }
+
+    @Test
     void missingTableTriggersOneRefreshWithinCooldown() throws Exception {
         open();
         jdbc.responder = sql -> {

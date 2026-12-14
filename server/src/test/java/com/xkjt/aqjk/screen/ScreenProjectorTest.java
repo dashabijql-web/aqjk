@@ -172,8 +172,9 @@ class ScreenProjectorTest {
         ScreenView v = view(List.of(snap("sg", 1, NOW, List.of(fan, coS, door), al)), only(XINAN));
         Map<String, AlarmRow> by = new HashMap<>();
         for (AlarmRow r : v.alarms()) by.put(r.sensorType(), r);
-        assertThat(by.get("1001").value()).isEqualTo("停"); // 局扇读数 0 按标准是"停"（不用测点自己写的"关"）
+        assertThat(by.get("1001").value()).isEqualTo("停"); // 读数列显示当前 0/1 状态文字；报警类型列显示真实报警状态词
         assertThat(by.get("1001").sensorName()).isEqualTo("局部通风机");
+        assertThat(by.get("1001").typeName()).isEqualTo("断电");
         assertThat(by.get("1001").unit()).isEmpty();
         assertThat(by.get("1001").alarmValue()).isNull();
         assertThat(by.get("0004").value()).isEqualTo(43.0);
@@ -196,7 +197,8 @@ class ScreenProjectorTest {
         ScreenView v = view(List.of(snap("sg", 1, NOW, List.of(), al), snap("tg", 1, NOW, List.of(), tg)), only(XINAN, YUHUA));
         Map<String, AlarmRow> by = new HashMap<>();
         for (AlarmRow r : v.alarms()) by.put(r.address(), r);
-        assertThat(by.get("地址1").value()).isEqualTo("无风");
+        assertThat(by.get("地址1").value()).isEqualTo("风筒无风");
+        assertThat(by.get("地址1").typeName()).isEqualTo("风筒无风");
         assertThat(by.get("地址1").sensorName()).isEqualTo("风筒");
         assertThat(by.get("地址2").sensorName()).isEqualTo("氨气");
         assertThat(by.get("地址2").gas()).isNull();

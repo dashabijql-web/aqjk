@@ -164,7 +164,9 @@ public final class OracleDb implements AutoCloseable {
     public <T> T read(QueryKind kind, String label, Work<T> work) {
         long t0 = System.nanoTime();
         int timeout = (int) Math.max(1, p.timeoutOf(kind).toSeconds());
+        Connection borrowed = null;
         try (Connection c = ds.getConnection()) {
+            borrowed = c;
             try {
                 try (Statement st = c.createStatement()) {
                     st.setQueryTimeout(timeout);
@@ -178,11 +180,19 @@ public final class OracleDb implements AutoCloseable {
             }
         } catch (SQLException e) {
             DbException de = translate(e, label);
+            if (de.kind() == DbException.Kind.UNAVAILABLE) evictQuietly(borrowed);
             fail(de);
             throw de;
         } catch (DbException e) {
+            if (e.kind() == DbException.Kind.UNAVAILABLE) evictQuietly(borrowed);
             fail(e);
             throw e;
+        } catch (RuntimeException e) {
+            if (!isDriverRuntime(e)) throw e;
+            evictQuietly(borrowed);
+            DbException de = unavailable(label, e);
+            fail(de);
+            throw de;
         } finally {
             long ms = (System.nanoTime() - t0) / 1_000_000;
             if (ms >= p.slowQuery().toMillis()) log.warn("{} 慢查询「{}」{} 毫秒", name, label, ms);
@@ -201,7 +211,13 @@ public final class OracleDb implements AutoCloseable {
         }
         if (!got) throw new DbException(key, DbException.Kind.BUSY, name + "查询的人太多，请稍后再试");
         try {
-            return read(QueryKind.HISTORY, label, work);
+            try {
+                return read(QueryKind.HISTORY, label, work);
+            } catch (DbException e) {
+                if (e.kind() != DbException.Kind.UNAVAILABLE) throw e;
+                // 连接闪断时第一次只负责把坏连接从池里踢掉；在线只读查询自动换新连接重试一次。
+                return read(QueryKind.HISTORY, label, work);
+            }
         } finally {
             online.release();
         }
@@ -255,6 +271,29 @@ public final class OracleDb implements AutoCloseable {
         return new DbException(key, kind, name + "「" + label + "」：" + DbException.oneLine(e), e);
     }
 
+    private DbException unavailable(String label, RuntimeException e) {
+        return new DbException(key, DbException.Kind.UNAVAILABLE,
+                name + "「" + label + "」：连接异常（" + oneLine(e) + "）", e);
+    }
+
+    private static boolean isDriverRuntime(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            String name = t.getClass().getName();
+            if (name.startsWith("oracle.jdbc.") || name.startsWith("oracle.net.")
+                    || name.startsWith("com.zaxxer.hikari.")) return true;
+        }
+        return false;
+    }
+
+    private void evictQuietly(Connection c) {
+        if (c == null || !(ds instanceof HikariDataSource h)) return;
+        try {
+            h.evictConnection(c);
+        } catch (Exception e) {
+            log.debug("{} 坏连接移出连接池失败", name, e);
+        }
+    }
+
     private void ok() {
         synchronized (healthLock) {
             lastOk = Instant.now();
@@ -271,12 +310,18 @@ public final class OracleDb implements AutoCloseable {
         }
     }
 
-    private static void rollbackQuietly(Connection c) {
+    private void rollbackQuietly(Connection c) {
         try {
             c.rollback();
-        } catch (SQLException ignore) {
+        } catch (Exception e) {
             // 连接已经断了：Hikari 会把它扔掉
+            evictQuietly(c);
         }
+    }
+
+    private static String oneLine(RuntimeException e) {
+        String m = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+        return m.replaceAll("\\s+", " ").trim();
     }
 
     @Override

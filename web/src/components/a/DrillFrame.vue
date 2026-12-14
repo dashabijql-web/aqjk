@@ -20,7 +20,7 @@
     </header>
 
     <PointHistory v-if="target" :key="target.key" :target="target" :mine="mine" :data="data" :link="link" :mock="mock" @lost="$emit('lost',$event)" />
-    <AlarmCenter v-if="center" v-show="!target" :paused="!!target" :mode="center" :data="data" :link="link" :mock="mock"
+    <AlarmCenter v-if="center" v-show="!target" :paused="!!target" :mode="center" :hour-target="alarmHour" :data="data" :link="link" :mock="mock"
       @history="$emit('alarm', $event)" @lost="$emit('lost', $event)" />
     <MineOverview v-else :target="target" :mock="mock" :points-kind="pointsKind" :mine="mine" :data="data" :link="link" :db="db"
       @alarm="$emit('alarm', $event)" @history="$emit('history', $event)" @points="$emit('points', $event)" @lost="$emit('lost', $event)" />
@@ -31,7 +31,7 @@ import { onMounted, ref } from 'vue'
 import PointHistory from './PointHistory.vue'
 import MineOverview from './MineOverview.vue'
 import AlarmCenter from './AlarmCenter.vue'
-defineProps({ target: Object, mock: Boolean, mine: Object, data: Object, db: Object, link: Object,
+defineProps({ target: Object, alarmHour: Object, mock: Boolean, mine: Object, data: Object, db: Object, link: Object,
   center: String, pointsKind: { type: String, default: null } })
 defineEmits(['change', 'close', 'points', 'lost', 'history', 'alarm', 'back', 'overview'])
 const dialog = ref(null)

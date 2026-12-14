@@ -64,7 +64,7 @@ export function analyze(rows, detail, mines, from, to) {
     entry.count++
     for (const type of r.types) {
       const name = `${type} × ${r.sensorName}`
-      if (!pairs.has(name)) pairs.set(name,{ name, count:0 })
+      if (!pairs.has(name)) pairs.set(name,{ name, count:0, row:r })
       pairs.get(name).count++
     }
   }

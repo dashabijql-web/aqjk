@@ -38,7 +38,9 @@ export const levelOf = (type, sensorType) => {
   return lv === 'alarm' && FAULT_SENSOR_TYPES.includes(sensorType) ? 'fault' : lv
 }
 export const typeNameOf = (type, sensorType) =>
-  ALARM_TYPES[type]?.level === 'alarm' && FAULT_SENSOR_TYPES.includes(sensorType) ? '供电异常' : ALARM_TYPES[type]?.name || type
+  ALARM_TYPES[type]?.level === 'alarm' && FAULT_SENSOR_TYPES.includes(sensorType) ? '供电异常' :
+  type === '001' ? ({ '1001':'局部通风机停', '1002':'风门开', '1003':'风筒无风', '1004':'设备停机', '1008':'有烟雾', '1010':'主通风机停' }[sensorType] || ALARM_TYPES[type].name) :
+  ALARM_TYPES[type]?.name || type
 
 // 井下环境甲烷、CO 的报警（超限 001、断电 002、馈电异常 003）才触发全屏的"报警时刻"和声音（计划第 8 项；断电、馈电异常是 12-10 用户定的）；
 // 其余报警（局扇停、风筒无风、风门开等）只在地图、名册、实时报警里变色。

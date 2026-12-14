@@ -29,9 +29,9 @@
         </section>
         <section style="--i: 1">
           <WingTitle title="近 24 小时报警" :sub="trendSub.text" :sub-class="trendSub.cls" :sub-title="trendSub.title" />
-          <TrendChart :trend="data.trend24h" />
+          <TrendChart :trend="data.trend24h" @hour="alarmHour" />
         </section>
-        <PatrolCard @detail="openPoints" class="patrol" style="--i: 2" :mine="focusMine" :alarms="data.alarms" :mines="data.mines" :index="focusIndex" :total="data.mines.length" :paused="paused" :period="wait" :cycle="cycle" :update-time="data.updateTime" :db="focusMine && H.byDb.value[focusMine.db]"
+        <PatrolCard @detail="openPoints" @history="pointHistory" class="patrol" style="--i: 2" :mine="focusMine" :alarms="data.alarms" :mines="data.mines" :index="focusIndex" :total="data.mines.length" :paused="paused" :period="wait" :cycle="cycle" :update-time="data.updateTime" :db="focusMine && H.byDb.value[focusMine.db]"
           @mouseenter="hoverCard = true" @mouseleave="hoverCard = false"
           @pop-hover="(ms) => popHover('patrol', focus, ms)" @pop-pin="popPin('patrol', focus)" @pop-leave="popLeave" />
       </aside>
@@ -76,7 +76,7 @@
       </Transition>
     </div>
 
-    <DrillFrame v-if="drilling" :center="center" :target="historyTarget" @alarm="alarmHistory" @history="pointHistory" @back="historyTarget = null" @overview="historyTarget = null; pointsKind = null" :mine="detailMine" :data="data" :link="link" :db="H.byDb.value[detailMine?.db]"
+    <DrillFrame v-if="drilling" :center="center" :alarm-hour="alarmHourTarget" :target="historyTarget" @alarm="alarmHistory" @history="pointHistory" @back="historyTarget = null" @overview="historyTarget = null; pointsKind = null" :mine="detailMine" :data="data" :link="link" :db="H.byDb.value[detailMine?.db]"
       :mock="mock" :points-kind="pointsKind" @points="pointsKind = $event" @lost="$emit('lost', $event)"
       @change="changeMine" @close="closeMine" />
 
@@ -297,7 +297,7 @@ function openCenter(mode = 'default') {
 const historyTarget = ref(null)
 watch(detailMine, m => { if (!m) { detailCode.value = null; historyTarget.value = null } })
 function pointHistory(p) {
-  historyTarget.value = { code: p.code, address: p.address, key: p.code, review: p.review }
+  historyTarget.value = { code: p.code, address: p.address, at: p.at, key: `${p.code}|${p.at || ''}`, review: p.review }
 }
 function alarmHistory(a) {
   if (brief.open.value) brief.close()
@@ -309,6 +309,12 @@ function alarmHistory(a) {
   am.close()
   historyTarget.value = { code:a.sensorCode, address:a.address, alarm:a, key:`${a.mineCode}-${a.id}` }
 }
+function alarmHour(hour) {
+  if (!hour || hour.alarm == null && hour.fault == null) return
+  openCenter('hour')
+  alarmHourTarget.value = hour
+}
+const alarmHourTarget = ref(null)
 const pointsKind = ref(null) // null 概览，空串全部，其他为分组
 function openPoints(code) {
   openMine(code)

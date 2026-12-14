@@ -17,6 +17,7 @@ import java.util.Objects;
 import java.util.Set;
 
 import com.xkjt.aqjk.config.AqjkProperties.Mine;
+import com.xkjt.aqjk.oracle.DbTime;
 import com.xkjt.aqjk.screen.Codes.Level;
 import com.xkjt.aqjk.screen.DbSnapshot.Part;
 import com.xkjt.aqjk.screen.MineFacts.GasAt;
@@ -250,6 +251,8 @@ final class SnapshotBuilder {
             if (Codes.T_OVER.equals(a.event().type())) liveOver.add(a.event().key());
         List<Double> ch4Trend = trend(m.code(), SensorKind.CH4, sensors, stats, masks, events, liveOver, fill ? ch4At : null, fill, now);
         List<Double> coTrend = trend(m.code(), SensorKind.CO, sensors, stats, masks, events, liveOver, fill ? coAt : null, fill, now);
+        List<MineFacts.GasPeak> ch4Peaks = peaks(m.code(), SensorKind.CH4, sensors, stats, masks, now);
+        List<MineFacts.GasPeak> coPeaks = peaks(m.code(), SensorKind.CO, sensors, stats, masks, now);
 
         // ---- 快照里给的报警 ----
         List<AlarmEvent> recent = null;
@@ -277,7 +280,8 @@ final class SnapshotBuilder {
         return new MineFacts(m.code(), m.name(), m.fullName(), m.region(), rtLoaded, alLoaded, lastUpload, lastSeen, offline,
                 sensors.size(), online, stations.size(), List.copyOf(kinds), ch4At, coAt, ch4Trend, coTrend, recent, ongoing, gasBefore,
                 rtLoaded && alLoaded ? removed : null, rtLoaded ? List.copyOf(points) : null,
-                rtLoaded ? StationStatus.forMine(m.code(), stations, stationRows, now, offline, rules.onlineWindowMinutes()) : null);
+                rtLoaded ? StationStatus.forMine(m.code(), stations, stationRows, now, offline, rules.onlineWindowMinutes()) : null,
+                ch4Peaks, coPeaks);
     }
 
     /**
@@ -524,6 +528,24 @@ final class SnapshotBuilder {
             out[n - 1] = v;
         }
         return Collections.unmodifiableList(Arrays.asList(out));
+    }
+
+    private List<MineFacts.GasPeak> peaks(String mine, SensorKind kind, List<Sensor> sensors, StatBook stats,
+            Map<String, List<Span>> masks, LocalDateTime now) {
+        int n = p.trendHours();
+        if (stats == null || !stats.loaded()) return List.of();
+        LocalDateTime first = now.truncatedTo(ChronoUnit.HOURS).minusHours(n - 1);
+        var out = new MineFacts.GasPeak[n];
+        for (Sensor s : sensors) {
+            if (rules.envGas(mine, s.type(), s.address()) != kind) continue;
+            for (var slot : stats.slots(s.code(), first, now.plusMinutes(5))) {
+                if (masked(slot, masks.getOrDefault(s.code(), List.of()))) continue;
+                int i = (int) ChronoUnit.HOURS.between(first, slot.start().truncatedTo(ChronoUnit.HOURS));
+                if (i < 0 || i >= n || out[i] != null && out[i].value() >= slot.max()) continue;
+                out[i] = new MineFacts.GasPeak(i, DbTime.fmt(slot.start()), slot.max(), s.code(), s.address());
+            }
+        }
+        return Arrays.stream(out).filter(java.util.Objects::nonNull).toList();
     }
 
     private static boolean masked(StatBook.Slot slot, List<Span> mask) {

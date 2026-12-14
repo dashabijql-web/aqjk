@@ -32,7 +32,17 @@ import java.util.List;
 public record MineFacts(String code, String name, String fullName, String region, boolean realtimeLoaded, boolean alarmsLoaded,
         LocalDateTime lastUpload, LocalDateTime lastSeen, boolean offline, int sensors, int sensorsOnline, int stations,
         List<KindCount> kinds, GasAt ch4At, GasAt coAt, List<Double> ch4Trend, List<Double> coTrend, List<AlarmEvent> events,
-        List<LiveAlarm> ongoing, List<LiveAlarm> gasBeforeOffline, List<GasRemoved> gasRemoved, List<MinePoints.Point> points, List<StationStatus> stationStatus) {
+        List<LiveAlarm> ongoing, List<LiveAlarm> gasBeforeOffline, List<GasRemoved> gasRemoved, List<MinePoints.Point> points, List<StationStatus> stationStatus,
+        List<GasPeak> ch4Peaks, List<GasPeak> coPeaks) {
+
+    /** 与旧测试/构造入口兼容；新字段默认为空。 */
+    public MineFacts(String code, String name, String fullName, String region, boolean realtimeLoaded, boolean alarmsLoaded,
+            LocalDateTime lastUpload, LocalDateTime lastSeen, boolean offline, int sensors, int sensorsOnline, int stations,
+            List<KindCount> kinds, GasAt ch4At, GasAt coAt, List<Double> ch4Trend, List<Double> coTrend, List<AlarmEvent> events,
+            List<LiveAlarm> ongoing, List<LiveAlarm> gasBeforeOffline, List<GasRemoved> gasRemoved, List<MinePoints.Point> points, List<StationStatus> stationStatus) {
+        this(code, name, fullName, region, realtimeLoaded, alarmsLoaded, lastUpload, lastSeen, offline, sensors, sensorsOnline, stations,
+                kinds, ch4At, coAt, ch4Trend, coTrend, events, ongoing, gasBeforeOffline, gasRemoved, points, stationStatus, List.of(), List.of());
+    }
 
     /** 一类传感器：有效测点数、有数据的个数。 */
     public record KindCount(SensorKind kind, int total, int online) {}
@@ -44,6 +54,9 @@ public record MineFacts(String code, String name, String fullName, String region
      * @param address 读数是 0 时不写位置（全矿都是 0，写哪个测点都没意义）
      */
     public record GasAt(double value, Double alarm, String address, String sensor) {}
+
+    /** 24 小时某小时最高值的真实来源，用于从波形直接下钻到测点曲线。 */
+    public record GasPeak(int hour, String time, double value, String sensor, String address) {}
 
     /**
      * 进行中的一条报警（同一测点同一次事件只出一条），带上那个测点此刻的读数。矿上报的、平台判的（{@code event.source()}）都在这里（3.9a）。

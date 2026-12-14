@@ -29,7 +29,7 @@
           <template #sub><span v-if="db && db.stats !== 'ok'" class="unknown">统计{{ db.statsText }}</span><span v-else>近 24 小时 · 每小时最高值</span></template>
         </WingTitle>
         <h3>
-          <button v-for="g in gases" :key="g.key" :aria-pressed="gas === g.key" :class="{ dim: link || mine.dq?.rtFrozen }" @click="gas = g.key">
+          <button v-for="g in gases" :key="g.key" :aria-label="g.name" :aria-pressed="g.key === 'ch4'" :class="{ dim: link || mine.dq?.rtFrozen }">
             <SensorIcon class="sensor" :kind="g.key" />
             <span class="gas-info">{{ g.name }}最高值<span v-if="g.at?.value > 0 && g.at.alarm > 0"> · 报警值 {{ g.at.alarm }} {{ g.unit }}</span>
               <strong :class="{ alarm: g.at?.alarm > 0 && g.at.value >= g.at.alarm }">{{ g.at?.value ?? '—' }} <small>{{ g.unit }}</small></strong>
@@ -37,7 +37,9 @@
             <span class="where" :title="g.at?.address">{{ g.at?.address }}</span>
           </button>
         </h3>
-        <GasTrend :gas="gases.find(g => g.key === gas)" :data="data" class="chart" :class="{ dim: link || db?.stats === 'stale' }" />
+        <div class="gas-charts">
+          <GasTrend v-for="g in gases" :key="g.key" :gas="g" :data="data" class="chart" :class="{ dim: link || db?.stats === 'stale' }" @history="$emit('history',$event)" />
+        </div>
       </section>
 
       <section class="sensors">
@@ -174,11 +176,9 @@ const recent = computed(() => props.data.alarms
   .slice(0, Math.max(2, 5 - events.value.length)))
 
 const gases = computed(() => [
-  { key: 'ch4', name: '甲烷', unit: '%', at: props.mine.ch4At, trend: props.mine.ch4Trend },
-  { key: 'co', name: '一氧化碳', unit: 'ppm', at: props.mine.coAt, trend: props.mine.coTrend },
+  { key: 'ch4', name: '甲烷 CH4', unit: '%', at: props.mine.ch4At, alarm: props.mine.ch4At?.alarm, trend: props.mine.ch4Trend, peaks: props.mine.ch4Peaks || [] },
+  { key: 'co', name: '一氧化碳 CO', unit: 'ppm', at: props.mine.coAt, alarm: props.mine.coTrendAlarm || props.mine.coAt?.alarm, trend: props.mine.coTrend, peaks: props.mine.coPeaks || [] },
 ])
-// 默认与巡视卡一致；用户手动切换后，刷新和切矿都保留选择。
-const gas = ref(props.mine.coAt?.value > 0 || props.mine.coAlarm24h > 0 ? 'co' : 'ch4')
 </script>
 
 <style scoped>
@@ -228,7 +228,8 @@ h3 button svg { width: 46px; height: 46px; flex: none; color: #77dfff; }
 .gas-info > span { color: #8cabc9; font-size: 16px; }
 .gas-info strong { font-size: 40px; }
 .where { margin-left: auto; max-width: 246px; font-size: 16px; line-height: 1.6; color: #98b2d0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.chart { height: 270px; }
+.gas-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
+.chart { height: 270px; min-width: 0; }
 .sensor-head { display: grid; grid-template-columns: 1fr; }
 .view-all { color: #70eaff; height: 46px; padding: 0 6px; }
 button.kind:disabled { cursor: default; background: none; }

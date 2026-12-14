@@ -46,7 +46,7 @@ class GasScreeningTest {
             else assertThat(rows).isEmpty();
         }
     }
-    @Test void 持续变化六小时基线与双小时临界_方向与缺数_连续只留最强() {
+    @Test void 旧的持续变化候选已下线() {
         for(int mode=0;mode<5;mode++) {
             var p=engine();
             for(int h=-6;h<3;h++) for(int minute=0;minute<60;minute++) {
@@ -55,10 +55,17 @@ class GasScreeningTest {
                 p.sample(h*3600+minute*60,0,v);
             }
             var rows=finish(p);
-            if(mode==0)assertThat(rows).singleElement().matches(r->r.kind().equals("C") && r.equal() && r.margin()==.05);
-            else if(mode==4)assertThat(rows).singleElement().matches(r->r.time().endsWith("01:00:00"));
-            else assertThat(rows).isEmpty();
+            assertThat(rows).noneMatch(r -> r.kind().equals("C"));
         }
+    }
+
+    @Test void 正式报警前后十五分钟不算未报警突升() {
+        var p = engine();
+        p.event("001", 0, 60);
+        p.sample(0, 0, .1);
+        p.sample(60, 0, .35);
+        p.sample(120, 0, .8);
+        assertThat(finish(p)).noneMatch(r -> r.kind().equals("A"));
     }
     @Test void 缺分区和混合配置不可载入_未完成不发布(@TempDir Path dir) throws Exception {
         var props=GasTrialTest.config(ScreenLiveTest.MINES);

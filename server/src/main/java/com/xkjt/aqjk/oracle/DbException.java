@@ -38,11 +38,24 @@ public class DbException extends RuntimeException {
 
     /** SQLException 分成哪种（ORA-00942 往里层原因里也找）。OracleDb 和直接拿会话查的（OracleSource 的报警增量）共用这一份。 */
     public static Kind kindOf(SQLException e) {
-        for (Throwable t = e; t != null; t = t.getCause())
-            if (t instanceof SQLException s && s.getErrorCode() == 942) return Kind.MISSING_TABLE;
-        if (e instanceof SQLTimeoutException || e.getErrorCode() == 1013) return Kind.TIMEOUT;
-        String state = e.getSQLState();
-        if (e instanceof SQLTransientConnectionException || (state != null && state.startsWith("08")) || e.getErrorCode() == 17002)
+        boolean timeout = false;
+        boolean unavailable = false;
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof SQLException s) {
+                int code = Math.abs(s.getErrorCode());
+                if (code == 942) return Kind.MISSING_TABLE;
+                timeout |= s instanceof SQLTimeoutException || code == 1013;
+                String state = s.getSQLState();
+                unavailable |= s instanceof SQLTransientConnectionException
+                        || state != null && state.startsWith("08")
+                        || switch (code) {
+                            case 17002, 17008, 17410, 12151, 3113, 3114 -> true;
+                            default -> false;
+                        };
+            }
+        }
+        if (timeout) return Kind.TIMEOUT;
+        if (unavailable)
             return Kind.UNAVAILABLE;
         return Kind.SQL;
     }

@@ -8,8 +8,9 @@ export function period(hours, now, alarm) {
   if (hours) return [stamp(end - hours * HOUR), now]
   const from = tick(alarm.firstStart || alarm.start) - HOUR / 2
   if (alarm.missingEnd && !alarm.ongoing) return [stamp(from), stamp(tick(alarm.start) + HOUR / 2)]
-  const to = alarm.end ? tick(alarm.end) + HOUR / 2 : Math.max(end, tick(alarm.start) + 1000)
-  return [stamp(from), stamp(to)]
+  const requested = alarm.end ? tick(alarm.end) + HOUR / 2 : Math.max(end, tick(alarm.start) + 1000)
+  const to = Math.min(end, requested)
+  return [stamp(from), stamp(Math.max(to, tick(alarm.start) + 1000))]
 }
 export function rangeError(from, to) {
   const span = tick(to) - tick(from)
@@ -137,7 +138,28 @@ export function historyPlot(src, spans, hideCal, from, to, gaps = []) {
   return data
 }
 
-// 长曲线只标出两边都没有连线的采样，孤立的零值也要看得见。
+// 曲线上色带：相邻 30 秒内的同一组事件合并，短时结束事件保留持续秒数。
+// 这只改变展示，不改事件明细和报警起止时间。
+export function mergeHistorySpans(spans, maxGap = 30_000) {
+  const input = spans.filter(e => Number.isFinite(e.a) && Number.isFinite(e.b))
+    .map(e => ({ ...e, b: Math.max(e.a, e.b), names: e.name ? [e.name] : [], counts: e.name ? { [e.name]: 1 } : {} }))
+    .sort((a,b) => a.a - b.a || (a.level === 'FAULT') - (b.level === 'FAULT') || a.b - b.b)
+  const out = []
+  for (const item of input) {
+    const last = out.at(-1)
+    if (!last || item.a > last.b + maxGap) { out.push({ ...item }); continue }
+    const names = [...new Set([...last.names, ...item.names])]
+    last.b = Math.max(last.b, item.b)
+    last.end = last.b
+    last.names = names
+    for (const name of item.names) last.counts[name] = (last.counts[name] || 0) + 1
+    last.name = names.length === 1 ? `${names[0]}${last.counts[names[0]] > 1 ? ` ×${last.counts[names[0]]}` : ''}` : names.map(name => `${name}${last.counts[name] > 1 ? ` ×${last.counts[name]}` : ''}`).join(' · ')
+    last.level = last.level === 'ALARM' || item.level !== 'FAULT' ? last.level : item.level
+    last.shortSeconds = Math.round((last.b - last.a) / 1000)
+  }
+  return out.map(e => ({ ...e, shortSeconds: e.shortSeconds ?? Math.round((e.b - e.a) / 1000) }))
+}
+
 export function historySymbols(data) {
   if (data.length < 75) return { showSymbol: true, symbol: 'circle' }
   const single = (_, i) => data[i].value[1] != null && data[i-1]?.value[1] == null && data[i+1]?.value[1] == null
@@ -185,6 +207,16 @@ export function appendLive(view, point, from, to) {
   const plot = view.point.analog ? downsample(rows, from, to) : null
   return { ...view, from, to, series: { ...view.series, rows, plot } }
 }
+
+// B.2 开关量状态位：曲线刻度固定为 0 / 1 / 2，文字只按国家字典解释。
+const SWITCH_STATES = {
+  '1001': ['停', '开'], '1002': ['关', '开'], '1003': ['无风', '有风'], '1004': ['停', '开'],
+  '1005': ['关', '开'], '1006': ['逆风', '顺风'], '1007': ['空仓', '满仓'], '1008': ['无烟雾', '有烟雾'],
+  '1009': ['断电', '复电'], '1010': ['停', '开'], '1011': ['无电', '有电'], '1012': ['无报警', '报警'],
+  '1013': ['停止', '开启'], '1014': ['断开', '合并'], '1015': ['关', '开'],
+  '4001': ['故障', '正常'], '4002': ['无电', '交流供电', '直流供电'],
+}
+export const switchStates = type => SWITCH_STATES[type] || ['0', '1', '2']
 
 // 初查年表可能比采集快照新。保留已确认的结束时间，迟到的矿报接替原平台事件。
 export function updateEvents(view, snapshot, from, to) {

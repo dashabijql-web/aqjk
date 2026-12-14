@@ -3,7 +3,7 @@
     <section><WingTitle title="报警与故障趋势" :sub="stats.hourly ? '按小时 · 次' : '按日 · 次'"/><div class="plot" ref="trend"/></section>
     <section><WingTitle title="各矿报警构成" :sub="`按开始时间 · ${stats.mix.length} 座矿`"/><div class="plot" ref="mix"/></section>
     <section><WingTitle title="报警类型 × 传感器" sub="前 10 · 伴生类型分别计数"/>
-      <div class="rank" v-for="(p,i) in stats.pairs" :key="p.name"><i>{{ String(i+1).padStart(2,'0') }}</i><span>{{ p.name }}</span><div><b :style="{ width:`${100*p.count/stats.pairs[0].count}%` }" /></div><strong>{{ p.count }}</strong></div>
+      <button class="rank" v-for="(p,i) in stats.pairs" :key="p.name" @click="$emit('pair',p.row)"><i>{{ String(i+1).padStart(2,'0') }}</i><span>{{ p.name }}</span><div><b :style="{ width:`${100*p.count/stats.pairs[0].count}%` }" /></div><strong>{{ p.count }}</strong></button>
       <p v-if="!stats.pairs.length">所选范围暂无记录</p>
     </section>
     <section><WingTitle title="高频测点" sub="前 10 · 点击查看最近一次曲线"/>
@@ -19,7 +19,7 @@ import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { useChart, tooltipStyle } from '../../utils/echarts'
 import WingTitle from './WingTitle.vue'
 const props = defineProps({ stats: Object })
-defineEmits(['history'])
+const emit = defineEmits(['history','mine','trend','pair'])
 const trend = ref(null), mix = ref(null)
 const common = {
   animation:false, grid:{ left:43,right:14,top:47,bottom:40 },
@@ -33,7 +33,7 @@ const trendChart = useChart(trend, () => {
   return { ...common, xAxis:{...axis(trend.map(p => p.label)), axisLabel:{color:'#a6c4dd',fontSize:16,hideOverlap:true,formatter:v => hourly ? v.slice(6) : v}},
     series:[['alarm','报警','#ff6279'],['fault','故障','#ffb657']].map(([key,name,color]) => ({type:'line',name,color,symbol:'circle',symbolSize:4,
       data:trend.map(p => p[key]),areaStyle:{color:{type:'linear',x:0,y:0,x2:0,y2:1,colorStops:[{offset:0,color:color+'42'},{offset:1,color:color+'00'}]}},lineStyle:{width:2.6}})) }
-}, () => props.stats)
+}, () => props.stats, chart => chart.on('click', p => props.stats.trend[p.dataIndex] && emit('trend', props.stats.trend[p.dataIndex])))
 const mixChart = useChart(mix, () => {
   const rows = props.stats.mix
   return { ...common, grid:{ ...common.grid, bottom:54 },
@@ -41,7 +41,10 @@ const mixChart = useChart(mix, () => {
       formatter:name => name.length>3 ? `${name.slice(0,2)}\n${name.slice(2)}` : name } },
     series:[['gas','甲烷 / CO 超限','#ff5776'],['sw','开关量报警','#3ccfee'],['fault','设备故障','#ffb657'],['other','其他报警','#929eff']]
       .map(([key,name,color]) => ({ name,color,type:'bar',stack:'mine',barMaxWidth:26,data:rows.map(r => r[key]) })) }
-}, () => props.stats)
+}, () => props.stats, chart => chart.on('click', p => {
+  const row = props.stats.mix[p.dataIndex]
+  if (row) emit('mine', row)
+}))
 
 // 展开简报或简报迟到时图表容器会变高或变矮，窗口本身的宽高不变。
 let observer

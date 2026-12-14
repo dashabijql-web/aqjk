@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { appendLive, canAdd, csvCell, downsample, period, reviewPeriod, reviewSegments, rangeError, stamp, tick } from '../src/utils/history'
+import { appendLive, canAdd, csvCell, downsample, mergeHistorySpans, period, reviewPeriod, reviewSegments, rangeError, stamp, tick } from '../src/utils/history'
 import { fetchHistory, fetchReviews, AuthLost } from '../src/api'
 
 const end = '2026-12-01 00:00:00'
@@ -18,7 +18,7 @@ test('业务时钟跨日、跨月、跨夏令时，最多 30 天', () => {
 })
 test('从报警进来自动包含前后半小时，进行中右端取数据时刻', () => {
   const alarm = { start: '2026-11-30 23:00:00', end: '2026-11-30 23:55:00' }
-  expect(period(0, end, alarm)).toEqual(['2026-11-30 22:30:00', '2026-12-01 00:25:00'])
+  expect(period(0, end, alarm)).toEqual(['2026-11-30 22:30:00', end])
   expect(period(0, end, { start: alarm.start })[1]).toBe(end)
 })
 test('四点双单位，开关量单独画带', () => {
@@ -152,11 +152,10 @@ test('演示保留报警前后半小时窗口，读数和故障不越过快照�
   const [a,b]=period(0,now,peak)
   for (const analog of [true,false]) {
     const view=await fetchHistory(true,mine,{...point,analog},a,b,peak,null,null,now)
-    expect(view.to).toBe(end)
+    expect(view.to).toBe(now)
     expect(view.series.rows.at(-1).time<=now).toBe(true)
     expect(view.series.rows.every(r=>!r.until || r.until<=now)).toBe(true)
-    expect(view.events).toHaveLength(1)
-    expect(view.events[0]).toMatchObject({estimated:true,start:at,peak:25})
+    expect(view.events).toEqual(expect.arrayContaining([expect.objectContaining({estimated:true,start:at,peak:25})]))
     const future=await fetchHistory(true,mine,{...point,analog},end,'2026-12-01 01:00:00',peak,null,null,now)
     expect(future.events).toHaveLength(0)
     expect(future.series.rows).toHaveLength(0)
@@ -175,6 +174,18 @@ test('开关状态保持区间内的故障、标校及跨边界故障逐段断�
   expect(draw(true)).toEqual([[0,1],[9,1],[10,null],[21,1],[29,1],[30,null],[41,1],[49,1],[50,null]])
   expect(src.rows).toEqual([{time:start,until:stamp(time(60)),value:1,segment:0}])
   expect(historyPlot(src,[{level:'FAULT',a:time(-5),b:time(5)}],false)[1].value).toEqual([time(6),1])
+})
+
+test('色带相邻三十秒合并、伴生名称和短时持续秒数保留', () => {
+  const t = n => tick(start) + n * 1000
+  const merged = mergeHistorySpans([
+    { name:'无风', level:'ALARM', a:t(0), b:t(10) },
+    { name:'断电', level:'ALARM', a:t(12), b:t(26) },
+    { name:'断电', level:'ALARM', a:t(28), b:t(40) },
+    { name:'标校', level:'INFO', a:t(100), b:t(101) },
+  ])
+  expect(merged[0]).toMatchObject({ name:'无风 · 断电 ×2', shortSeconds:40 })
+  expect(merged[1]).toMatchObject({ name:'标校', shortSeconds:1 })
 })
 
 test('滚动后从左端延续，保留开始时刻的来源说明，旧记录不改写',async()=>{

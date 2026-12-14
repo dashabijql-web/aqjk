@@ -54,6 +54,7 @@ public class GasTrial {
         table = daily ? "gas_trial_daily" : "gas_trial";
         this.local = local;
         this.json = json;
+        purgeLegacyStepCandidates();
         configured = props.mines().stream().map(AqjkProperties.Mine::code).collect(Collectors.toSet());
         if ((!file.isBlank() && !archive.isBlank()) || daily && (!file.isBlank() || !archive.isBlank()))
             throw new IllegalArgumentException("每日试算、试算批次和原始回放目录只能配置一项");
@@ -102,6 +103,13 @@ public class GasTrial {
     }
 
     boolean daily() { return daily; }
+
+    /** C 类已下线。启动时清掉旧批次，避免旧结果继续出现在页面。 */
+    private void purgeLegacyStepCandidates() {
+        if (local == null) return;
+        for (String name : List.of("gas_trial", "gas_trial_daily"))
+            local.jdbc().update("DELETE FROM " + name + " WHERE batch LIKE ?", "%\"kind\":\"C\"%");
+    }
 
     // 启动后复用当天已经整批写入的结果。配置矿有变化时必须重新取数。
     boolean hasDaily(LocalDate end) {
@@ -158,7 +166,7 @@ public class GasTrial {
                     || at.isBefore(start) || !at.isBefore(end) || time(r.configTime()).isBefore(days==1 ? end.plusMinutes(75) : end)
                     || !Set.of("CH4","CO").contains(r.gas()) || !finite(r.before()) || !finite(r.value())
                     || !finite(r.margin()) || r.limit()!=null && (!finite(r.limit()) || r.limit()==0)
-                    || r.threshold() != (r.gas().equals("CO") ? 5 : r.kind().equals("C") ? .05 : .2)
+                    || r.threshold() != (r.gas().equals("CO") ? 5 : .2)
                     || r.margin()<r.threshold() || r.equal()!=(r.margin()==r.threshold())) throw new IllegalArgumentException();
             if (r.after()!=null && !finite(r.after())) throw new IllegalArgumentException();
             boolean valid = switch (r.kind()) {
@@ -168,9 +176,6 @@ public class GasTrial {
                 case "B" -> b.triples()>0 && r.after()!=null && r.average()!=null && finite(r.average()) && r.average()<=r.value()
                         && !at.isBefore(left.plusMinutes(5)) && at.isBefore(left.plusMinutes(10)) && right.equals(left.plusMinutes(15))
                         && r.change()==r.margin() && near(r.margin(),r.value()-Math.max(r.before(),r.after()));
-                case "C" -> b.windows()>0 && r.after()!=null && left.equals(at.minusHours(6)) && right.equals(at.plusHours(2))
-                        && near(r.change(),r.value()-r.before()) && (r.after()-r.before())*r.change()>0
-                        && near(r.margin(),Math.min(Math.abs(r.change()),Math.abs(r.after()-r.before())));
                 default -> false;
             };
             if (!valid) throw new IllegalArgumentException();

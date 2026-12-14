@@ -68,10 +68,14 @@
       <template v-else>当前无进行中报警 · 今日报警 <b class="num">{{ mine.alarmToday ?? '—' }}</b> 次</template>
     </div>
     <div class="spark">
-      <div class="k sk"><span title="每小时的最高值">近 24 小时{{ curve.name }}最高</span>
+      <div class="k sk"><span class="gas-switch" title="切换气体曲线">
+        <button v-for="g in gases" :key="g.key" type="button" :class="{ selected: selectedGas === g.key }" @click="selectedGas = g.key">
+          {{ g.label }}<i v-if="g.alarm24h" class="risk-dot" title="近 24 小时曾达到报警值" />
+        </button>
+      </span><span title="每小时的最高值">近 24 小时{{ curve.name }}最高</span>
         <!-- 统计没载入 / 停了（只影响这条曲线，第十二轮第 4 题）：峰值那里写一句 -->
         <span v-if="statsNote" class="pk" :class="{ dqs: statsNote.data }">{{ statsNote.text }}</span>
-        <span v-else-if="curve.peak" class="pk">峰值 <b :class="{ over: curve.peak.over }">{{ curve.peak.text }}</b> {{ curve.unit }}<template v-if="curve.peak.hour"> · {{ curve.peak.hour }}时</template></span></div>
+        <button v-else-if="curve.peak" class="pk peak-entry" type="button" @click="curve.peak.target && emit('history', curve.peak.target)">峰值 <b :class="{ over: curve.peak.over }">{{ curve.peak.text }}</b> {{ curve.unit }}<template v-if="curve.peak.hour"> · {{ curve.peak.hour }}时</template><template v-if="curve.peak.target"> · 查曲线</template></button></div>
       <div ref="el" class="chart" />
     </div>
     <div class="ft">
@@ -86,13 +90,14 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useChart, tooltipStyle } from '../../utils/echarts'
 import { useNow, serverNow } from '../../composables/useNow'
 import { lagText } from '../../composables/useDataHealth'
 import { ago, trendHour, hhmmss } from '../../utils/format'
 import { what, full, valueText, liveOf, isFaultLevel, srcTag, isLost } from '../../utils/alarmText'
 import { T, onIntroAt } from '../../composables/useIntro'
+import { defaultGas, gasHasAlarm, gasTrendIndex, peakForIndex } from '../../utils/gasTrend'
 
 const props = defineProps({
   mine: { type: Object, default: null },
@@ -106,7 +111,7 @@ const props = defineProps({
   updateTime: { type: String, default: '' }, // 数据更新时间：曲线最后一个点是这一刻所在的整点（不用浏览器自己的钟，跨整点时差 1 分钟会错 1 小时）
   db: { type: Object, default: null }, // 这个矿所在库的状态（useDataHealth 的 dbHealth）：曲线载入了没有
 })
-defineEmits(['pop-hover', 'pop-pin', 'pop-leave', 'detail'])
+const emit = defineEmits(['pop-hover', 'pop-pin', 'pop-leave', 'detail', 'history'])
 const el = ref(null)
 const now = useNow()
 // 这个矿进行中的报警、故障（和右上、浮框一个取法）
@@ -151,24 +156,30 @@ const where = (g) => (g && g.value ? g.address || '' : '')
 // 报警值写在小标题后面（2026-12-12：原来跟在位置后面，位置一长就成了"报警值…"，看不到数）
 const limit = (g) => (g && g.value && g.alarm > 0 ? g.alarm : null)
 
-// 小曲线画甲烷还是 CO：此刻 CO 有读数、或近 24 小时有过 CO 超限，就画 CO（真实情况甲烷平时很低、
-// 新安和百贯沟的 CO 几乎每天超限，这时 CO 曲线更有用）；否则画甲烷
+const gases = computed(() => {
+  const m = props.mine || {}
+  const ch4 = { key: 'ch4', label: '甲烷', name: '甲烷', unit: '%', at: m.ch4At?.value, trend: m.ch4Trend || [], peaks: m.ch4Peaks || [], alarm: m.ch4At?.alarm, alarm24h: m.ch4Alarm24h }
+  const co = { key: 'co', label: 'CO', name: ' CO ', unit: 'ppm', at: m.coAt?.value, trend: m.coTrend || [], peaks: m.coPeaks || [], alarm: m.coTrendAlarm || m.coAt?.alarm, alarm24h: m.coAlarm24h }
+  ch4.alarm24h = gasHasAlarm(ch4)
+  co.alarm24h = gasHasAlarm(co)
+  return [ch4, co]
+})
+const selectedGas = ref('ch4')
+watch(() => props.mine?.code, () => { selectedGas.value = defaultGas({ ch4: gases.value[0], co: gases.value[1] }) }, { immediate: true })
+
 const curve = computed(() => {
-  const m = props.mine
-  if (!m) return { name: '甲烷', unit: '%', data: [] }
-  const co = !!(m.coAt?.value > 0 || m.coAlarm24h > 0)
-  const data = (co ? m.coTrend : m.ch4Trend) || []
-  // 甲烷的报警值（0.5～1.5%）比读数高几十倍，画出来曲线就压平了，不画；报警值是 0 或空的也不画、不判超限
-  const alarm = co && m.coTrendAlarm > 0 ? m.coTrendAlarm : null
+  const gas = gases.value.find(g => g.key === selectedGas.value) || gases.value[0]
+  const data = gas?.trend || []
+  const alarm = Number(gas?.alarm) > 0 ? Number(gas.alarm) : null
   let peak = null
   const vals = data.filter((x) => x != null) // 缺数据的小时是 null，不参与峰值
   if (vals.length) {
     const v = Math.max(...vals)
     const i = data.lastIndexOf(v)
     // 一整天都是 0：只写"峰值 0"，不写几点（说不上哪个小时最高）
-    peak = { text: co ? String(v) : v.toFixed(2), hour: v > 0 ? hourOf(i, data.length) : '', over: alarm != null && v >= alarm }
+    peak = { text: gas.key === 'co' ? String(v) : v.toFixed(2), hour: v > 0 ? hourOf(i, data.length) : '', over: alarm != null && v >= alarm, target: peakForIndex(gas, i) }
   }
-  return { name: co ? ' CO ' : '甲烷', unit: co ? 'ppm' : '%', co, data, alarm, peak }
+  return { ...gas, data, alarm, peak }
 })
 
 // 第 i 个点是几点（最后一个是当前这个小时）；不是今天的写"昨天"
@@ -178,6 +189,7 @@ function hourOf(i, len) {
 
 const CYAN = '#4fd8ff'
 const RED = '#ff4d64'
+let clickTimer = null
 const { replay } = useChart(el, () => {
   const { data: d, alarm } = curve.value
   return {
@@ -192,14 +204,16 @@ const { replay } = useChart(el, () => {
       position: (pt, _p, _d, _r, size) => [Math.min(Math.max(pt[0] - size.contentSize[0] / 2, 0), size.viewSize[0] - size.contentSize[0]), -size.contentSize[1] - 6],
       formatter: (ps) => {
         const p = ps[0]
-        const { co, unit, data: arr, alarm: am } = curve.value
+        const { unit, data: arr, alarm: am, peaks } = curve.value
         const v = p.value
         const h = `${hourOf(p.dataIndex, arr.length)}时`
         if (v == null || v === '-') return `${h} · <span style="color:#8fb0d2">无数据</span>`
         const over = am != null && v >= am
-        const txt = co ? String(v) : Number(v).toFixed(2)
+        const txt = curve.value.key === 'co' ? String(v) : Number(v).toFixed(2)
         const tail = am != null ? `<span style="color:#7f9cbd"> · 报警值 ${am} ${unit}</span>` : ''
-        return `${h} · 最高 <b style="font-family:var(--num);font-size:15px;color:${over ? '#ff6b7f' : '#f4faff'}">${txt}</b> ${unit}${over ? ' <span style="color:#ff6b7f">超限</span>' : ''}${tail}`
+        const peak = peaks?.find(x => x.hour === p.dataIndex)
+        const point = peak ? `<br/><span style="color:#8fb0d2">测点 ${peak.address || peak.sensorCode || '—'}</span>` : ''
+        return `${h} · 最高 <b style="font-family:var(--num);font-size:15px;color:${over ? '#ff6b7f' : '#f4faff'}">${txt}</b> ${unit}${over ? ' <span style="color:#ff6b7f">超限</span>' : ''}${tail}${point}`
       },
     },
     xAxis: { type: 'category', show: false, boundaryGap: false, data: d.map((_, i) => i) },
@@ -225,7 +239,27 @@ const { replay } = useChart(el, () => {
       data: d.map((v, i) => (v != null && d[i - 1] == null && d[i + 1] == null ? { value: v, itemStyle: { color: alarm != null && v >= alarm ? RED : CYAN } } : null)),
     }],
   }
-}, () => props.mine?.code + curve.value.co + curve.value.data.join() + curve.value.alarm)
+}, () => props.mine?.code + curve.value.key + curve.value.data.join() + curve.value.alarm, chart => {
+  const zr = chart.getZr()
+  zr.on('click', e => scheduleDrill(gasTrendIndex(chart, e)))
+  zr.on('dblclick', e => {
+    clearTimeout(clickTimer)
+    clickTimer = null
+    drill(gasTrendIndex(chart, e))
+  })
+})
+
+function drill(index) {
+  const target = peakForIndex(curve.value, index)
+  if (target) emit('history', target)
+}
+function scheduleDrill(index) {
+  if (index < 0) return
+  clearTimeout(clickTimer)
+  clickTimer = setTimeout(() => { clickTimer = null; drill(index) }, 350)
+}
+// 小曲线很窄，点击网格任意位置都按最近小时处理；双击只触发一次。
+onBeforeUnmount(() => clearTimeout(clickTimer))
 // 入场（⑥）：左翼第 3 块（巡视卡）滑进来时小曲线重画一遍
 onIntroAt(T.wing + 2 * T.wingStep, replay)
 </script>
@@ -305,7 +339,14 @@ onIntroAt(T.wing + 2 * T.wingStep, replay)
 .spark { margin-top: 10px; }
 .chart { height: 46px; }
 .sk { display: flex; justify-content: space-between; white-space: nowrap; }
+.gas-switch { display: inline-flex; align-items: center; gap: 2px; margin-right: 6px; }
+.gas-switch button { position: relative; border: 0; padding: 0 4px; color: #7895b5; background: none; font: inherit; cursor: pointer; }
+.gas-switch button.selected { color: #dff8ff; }
+.gas-switch button + button::before { content: '|'; color: #456783; margin-right: 4px; }
+.risk-dot { display: inline-block; width: 5px; height: 5px; margin: 0 0 7px 3px; border-radius: 50%; background: #ff4d64; box-shadow: 0 0 6px #ff4d64; vertical-align: middle; }
 .pk b { font-family: var(--num); font-size: 15px; font-weight: 600; color: #cfe6ff; }
+.peak-entry { border: 0; padding: 0; background: none; cursor: pointer; font: inherit; color: inherit; }
+.peak-entry:hover { color: #dff8ff; }
 .pk b.over { color: #ff6b7f; }
 .pk.dqs { color: var(--data-light); }
 .detail { font: inherit; color: var(--cyan); cursor: pointer; border: 0; background: none; }

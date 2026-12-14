@@ -42,9 +42,7 @@ class GasTrialTest {
     @Test void 试算逐行保留_整批校验_未配置和载入失败不展示旧数据(@TempDir Path dir) throws Exception {
         var peak = new Row(A+"A","测试","CO","B",AT,"2026-12-12 11:55:00","2026-12-12 12:10:00",
                 1,9,4d,5,5,5,true,24d,AT,3d,AS_OF);
-        var step = new Row(A+"A","测试","CH4","C",AT,"2026-12-12 06:00:00","2026-12-12 14:00:00",
-                .12,.06,.07,-.06,.05,.05,true,1d,null,null,AS_OF);
-        var a = batch(A,jump(A,5),peak,step);
+        var a = batch(A,jump(A,5),peak);
         var b = batch(B,jump(B,5));
         var scope = new MineAccessGuard(props).require(user(A),A);
         var path=dir.resolve("trial.json");
@@ -53,7 +51,7 @@ class GasTrialTest {
             var trial=new GasTrial(db,json,props,path.toString());
             assertThat(trial.read(scope).batch()).isEqualTo(a);
             for (var bad : List.of(List.of(a),List.of(a,a),List.of(batch(A,jump(B,5)),b),List.of(batch(A,jump(A,6)),b),
-                    List.of(batch(A,step,step),b))) {
+                    List.of(batch(A,jump(A,5),jump(A,5)),b))) {
                 assertThatThrownBy(()->trial.replace(bad)).isInstanceOf(IllegalArgumentException.class);
                 assertThat(trial.read(scope).batch()).isEqualTo(a);
             }

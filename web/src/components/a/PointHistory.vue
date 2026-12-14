@@ -46,7 +46,7 @@
     </div>
     <template v-else>
       <div class="plot">
-        <HistoryChart v-if="hasData" :views="plotted" :colors="colors" :recover="recover" :zoomed="zoomed" :full="full" :trial="marker" />
+        <HistoryChart v-if="hasData" :views="plotted" :colors="colors" :recover="recover" :zoomed="zoomed" :full="full" :trial="marker" :hovered-time="hoveredTime" @hover="focusReading" />
         <p v-else class="empty">{{ hideCal ? '隐藏标校后没有可用读数' : '此时段没有可用读数' }}</p>
         <div class="foot"><span>{{ from }} 至 {{ to }} · {{ mode }}</span>
           <span v-if="gap" class="gap">矿报{{ gap.low ? '最低' : '峰值' }} {{ gap.peak }} {{ unitText(primary.unit) }} · 报警期间无有效原始读数</span>
@@ -61,10 +61,10 @@
           <h3>历史读数<small>{{ table.series.rows.length }} 条</small>
             <select v-if="views.length > 1" v-model.number="tab" aria-label="明细测点"><option v-for="(v,i) in views" :key="v.point.code" :value="i">{{ i+1 }} · {{ v.point.name }}</option></select>
             <button class="export" :disabled="!table.series.rows.length" @click="downloadCsv(table)">↓ 导出明细</button>
-            <button :disabled="page === 1" @click="page--">‹</button><small>{{ page }} / {{ pages }}</small><button :disabled="page >= pages" @click="page++">›</button>
+            <button v-if="hoveredTime" class="latest" @click="backToLatest">回最新</button><button :disabled="page === 1" @click="page--">‹</button><small>{{ page }} / {{ pages }}</small><button :disabled="page >= pages" @click="page++">›</button>
           </h3>
           <div class="line th" :class="{raw:table.series.mode==='RAW'}"><span>{{ table.point.analog ? '采集时间' : '状态起点' }}</span><span>{{ table.series.mode === 'STATS' ? '最高' : '读数' }} {{ unitText(table.point.unit) }}</span><span>{{ table.point.analog ? '平均' : '保持至' }}</span><span>{{ table.point.analog ? '最低' : '状态值' }}</span><span>状态</span></div>
-          <div class="line" :class="{raw:table.series.mode==='RAW'}" v-for="r in visible" :key="r.time"><time :title="r.reportedTime ? `原标注 ${r.reportedTime}` : ''">{{ r.time }}{{ r.reportedTime ? ' *' : '' }}</time><b>{{ r.text ?? r.value ?? '—' }}</b><span>{{ r.until?.slice(5) ?? r.avg ?? '—' }}</span><span>{{ table.point.analog ? r.min ?? '—' : r.value ?? '—' }}</span><span :class="{warn:r.missing}">{{ statusText(r) }}</span></div>
+          <div class="line" :class="{raw:table.series.mode==='RAW', focused: hoveredTime && rowNear(r)}" v-for="r in visible" :key="r.time" :ref="el => el ? rowRefs.set(r.time, el) : rowRefs.delete(r.time)" @mouseenter="hoveredTime=tick(r.time)"><time :title="r.reportedTime ? `原标注 ${r.reportedTime}` : ''">{{ r.time }}{{ r.reportedTime ? ' *' : '' }}</time><b>{{ r.text ?? r.value ?? '—' }}</b><span>{{ r.until?.slice(5) ?? r.avg ?? '—' }}</span><span>{{ table.point.analog ? r.min ?? '—' : r.value ?? '—' }}</span><span :class="{warn:r.missing}">{{ statusText(r) }}</span></div>
         </section>
         <section class="alarms"><h3>历史报警与故障<small>含标校 {{ table.events.length }} 条</small></h3>
           <div class="event-list">
@@ -83,10 +83,10 @@
   </section>
 </template>
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { AuthLost, fetchHistory, fetchPoints } from '../../api'
 import { unitText } from '../../utils/alarmText'
-import { loadHistoryPoints, canAdd, canZoomHistory, unsampledAlarms, historyPlot, downloadCsv, period, reviewPeriod, reviewSegments, rangeError, ranges, statusText, tick, HOUR, appendLive, updateEvents } from '../../utils/history'
+import { loadHistoryPoints, canAdd, canZoomHistory, unsampledAlarms, historyPlot, mergeHistorySpans, downloadCsv, period, reviewPeriod, reviewSegments, rangeError, ranges, statusText, tick, HOUR, appendLive, updateEvents } from '../../utils/history'
 import HistoryChart from './HistoryChart.vue'
 const props = defineProps({ target: Object, data: Object, mine: Object, mock: Boolean, link: Object })
 const emit = defineEmits(['lost'])
@@ -102,6 +102,7 @@ const marker = computed(() => {
     const peak = main.value.events.find(e => e.estimated && e.start === props.target.alarm?.start)
     if (peak) return { sensorCode:main.value.point.code, time:peak.start, kind:'STAT', value:peak.peak }
   }
+  if (props.target.at && main.value) return { sensorCode:main.value.point.code, time:props.target.at, kind:'PEAK' }
   return trial.value
 })
 const from = ref(''), to = ref(''), begin = ref(''), finish = ref(''), query = ref('')
@@ -111,6 +112,7 @@ const primary = computed(() => main.value?.point || chosen.value[0])
 const hideCal = ref(false), recover = ref(false), full = ref(false), custom = ref(false), adding = ref(false)
 const stale = ref(false)
 const loading = ref(false), failure = ref(''), page = ref(1), tab = ref(0)
+const hoveredTime = ref(null), rowRefs = new Map()
 const mode = computed(() => {
   const labels = { RAW:'原始读数', STATS:'5 分钟最大值 · 阴影为最低至最高', SWITCH:'开关状态跳变' }
   return [...new Set(views.value.map(v => labels[v.series.mode]))].join(' · ')
@@ -127,13 +129,31 @@ const warning = computed(() => {
 const table = computed(() => views.value[tab.value] || main.value)
 const pages = computed(() => Math.max(1,Math.ceil((table.value?.series.rows.length || 0)/6)))
 const visible = computed(() => table.value.series.rows.slice().reverse().slice((page.value-1)*6,page.value*6))
+function rowNear(row) {
+  return Math.abs(tick(row.time) - hoveredTime.value) <= 30 * 1000 || hoveredTime.value >= tick(row.time) && hoveredTime.value <= tick(row.until || row.time)
+}
+function focusReading(time) {
+  hoveredTime.value = time
+  const rows = table.value?.series.rows || []
+  let i = rows.findIndex(r => time >= tick(r.time) && time <= tick(r.until || r.time))
+  if (i < 0) i = rows.reduce((best, r, n) => Math.abs(tick(r.time)-time) < Math.abs(tick(rows[best].time)-time) ? n : best, 0)
+  if (i >= 0) {
+    page.value = Math.floor((rows.length - 1 - i) / 6) + 1
+    nextTick(() => rowRefs.get(rows[i].time)?.scrollIntoView({ block:'center', behavior:'smooth' }))
+  }
+}
+function backToLatest() {
+  hoveredTime.value = null
+  page.value = 1
+  nextTick(() => rowRefs.get(table.value?.series.rows.at(-1)?.time)?.scrollIntoView({ block:'start', behavior:'smooth' }))
+}
 watch(tab, () => { page.value = 1 })
 watch(pages, n => { if (page.value > n) page.value = n })
 const gaps = computed(() => views.value.map(unsampledAlarms))
 const gap = computed(() => hours.value === 0 && gaps.value[0]?.find(e =>
   e.start === props.target.alarm?.start && e.type === props.target.alarm?.type && e.peak != null))
 const plotted = computed(() => views.value.map((v, i) => {
-  const spans = v.events.map(e => ({ ...e, a:tick(e.start), b:tick(e.end || (e.ongoing ? v.to : e.start)) }))
+  const spans = mergeHistorySpans(v.events.map(e => ({ ...e, a:tick(e.start), b:tick(e.end || (e.ongoing ? v.to : e.start)) })))
   return { ...v, spans, data:historyPlot(v.series, spans, hideCal.value, v.from, v.to, gaps.value[i]) }
 }))
 // 与实际绘制的线一致，隐藏标校后不再计入相应数值。
@@ -179,10 +199,11 @@ async function load(keep = false) {
       options.value = result.points || []
       const { code, alarm } = props.target
       let p = options.value.find(p => p.code === code)
-      if (!p && props.mock && alarm) {
+      if (!p && props.mock && alarm && alarm.sensorCode) {
         p = options.value.find(p => p.address === alarm.address && p.type === alarm.sensorType)
-        p ||= { ...options.value.find(p => p.type === alarm.sensorType), code: alarm.sensorCode || `模拟-${alarm.id}`, name: alarm.sensorName,
-          address: alarm.address, type: alarm.sensorType, analog: alarm.sensorType.startsWith('0'), unit: alarm.unit, alarmMax: alarm.alarmValue }
+        p = p ? { ...p, code: alarm.sensorCode } : null
+        /* 演示报警也必须带真实的演示测点编码；没有编码就停止，不能凭地址/类型造一个可查询的假点。 */
+        p ||= null
       }
       if (!p) { failure.value = result.points ? '测点已失效或不在当前矿井清单内' : '测点清单尚未载入'; return }
       chosen.value = [p]
@@ -227,7 +248,7 @@ function remove(i) {
   if (loading.value || failure.value) load(true)
 }
 onMounted(() => pick(hours.value))
-onBeforeUnmount(() => { current?.abort(); refresh?.abort(); current = refresh = null })
+onBeforeUnmount(() => { current?.abort(); refresh?.abort(); current = refresh = null; rowRefs.clear() })
 watch(() => props.data, async data => {
   if (loading.value || !main.value || refresh || props.link || props.mine.dq?.rtFrozen || hours.value < 0 || hours.value > 24 || (!hours.value && (props.target.alarm?.end || props.target.alarm?.missingEnd))) return
   const job = new AbortController()
@@ -294,6 +315,8 @@ article {padding:12px 8px;border-bottom:1px solid #18314d}article div {gap:19px}
 .line time,article time { color:#a4bfd8; }
 .line b { font:500 21px var(--num), var(--cn); }
 .line:not(.th):hover,article:hover { background:#0b223b; }
+.line.focused { background:#123553; box-shadow:inset 3px 0 #63e7ff; }
+.latest { color:#7be6ff; border:1px solid #235777; }
 .line { flex:1; min-height:30px; max-height:37px; }
 article { padding:18px 12px; }
 article div { flex-wrap:wrap; row-gap:6px; }

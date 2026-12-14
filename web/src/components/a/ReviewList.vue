@@ -10,6 +10,15 @@
         </select>
       </label>
     </header>
+    <div class="rule-card">
+      <button class="rule-toggle" :aria-expanded="rulesOpen" @click="rulesOpen=!rulesOpen">判定规则 {{ rulesOpen ? '⌃' : '▾' }}</button>
+      <span>异常线索来自报警、读数和测点更新时间的交叉核对。</span>
+      <div v-if="rulesOpen" class="rule-detail">
+        <p><b>频繁断线：</b>同一测点短时间内反复断线；<b>测点未更新：</b>超过配置的停传时限；<b>矿井未更新：</b>整矿数据超过停传时限。</p>
+        <p><b>反复超限：</b>同一测点在统计窗口内多次正式超限；局扇矿报后甲烷上升则比较矿报前后各 5 分钟的读数。</p>
+        <p>报警、标校、故障或数据滞后时只提示“需核实”，不把缺数当成正常读数。</p>
+      </div>
+    </div>
     <p v-if="failure || link || mine.dq" class="stale" role="status">{{ failure || '数据滞后，请核实当前状态' }} <button v-if="failure" @click="refresh">重新读取</button></p>
     <p v-if="!rows.length && !failure" class="empty">{{ loaded ? '近 7 天暂无复核记录' : '正在读取复核记录…' }}</p>
     <div v-else class="timeline" tabindex="0" aria-label="复核记录">
@@ -32,7 +41,7 @@ import { AuthLost, fetchReviews } from '../../api'
 const props=defineProps({mine:Object,data:Object,link:Object,mock:Boolean})
 const emit=defineEmits(['history','lost'])
 const labels={FAN_GAS:'局扇矿报后甲烷上升',STABLE:'读数恒定',BREAKS:'频繁断线',OVERS:'反复超限',POINT_GAP:'测点未更新',MINE_GAP:'矿井未更新'}
-const rows=shallowRef([]),failure=ref(''),loaded=ref(false)
+const rows=shallowRef([]),failure=ref(''),loaded=ref(false),rulesOpen=ref(false)
 const rule = defineModel({ type: String, default: '' })
 const rules = computed(() => [...new Set(rows.value.map(r => r.rule))])
 const filtered = computed(() => rule.value ? rows.value.filter(r => r.rule === rule.value) : rows.value)
@@ -69,6 +78,10 @@ h3 b { font:600 36px var(--num); color:var(--ice); }
 label { margin-left:auto; }
 select { font:inherit; color:var(--ink); background:#0a1d32; border:1px solid #22415f; padding:7px 12px; cursor:pointer; }
 .stale { display:flex; align-items:center; gap:16px; color:var(--data-light); padding:0 10px 14px; }
+.rule-card { margin:0 10px 12px; padding:9px 14px; border:1px solid #214766; background:#081d33; color:#a9c7df; }
+.rule-toggle { padding:0 12px 0 0; color:#7be6ff; }
+.rule-detail { margin-top:8px; padding-top:8px; border-top:1px solid #1d3e5a; line-height:1.6; }
+.rule-detail p { margin:6px 0; }
 .empty { margin:auto; }
 .timeline { min-height:0; overflow:auto; scrollbar-color:#254867 transparent; scrollbar-width:thin; }
 article { display:grid; grid-template-columns:114px 1fr 124px; align-items:center; min-height:108px; gap:28px; padding-right:8px; }

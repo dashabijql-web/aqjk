@@ -468,6 +468,17 @@ function coOver24h(code, now, coNow, seen) {
   return { coAlarm24h: runsOf(evs, now).length, coTrendAlarm: top ? top.alarmValue : coNow.alarm }
 }
 
+// 峰值下钻必须指向 mockPoints() 实际生成的测点编码，不能按小时拼一个不存在的编码。
+function mockGasPoint(mine, kind) {
+  const type = kind === 'ch4' ? '0001' : '0004'
+  const kindIndex = KINDS.findIndex(k => k.key === kind)
+  const before = KINDS.slice(0, kindIndex).reduce((sum, _k, index) => sum + (SENSOR_KINDS[mine.code]?.[index] || 0), 0)
+  const total = SENSOR_KINDS[mine.code]?.[kindIndex] || 0
+  if (!total) return null
+  const address = kind === 'ch4' ? CH4[mine.code]?.[2] : CO_BLIP[mine.code]?.[0]
+  return { sensorCode: `${mine.code}01MN${type}${String(before + 1).padStart(4, '0')}`, address: address || '' }
+}
+
 // 近 24 小时每小时的 CO 最高值（巡视卡曲线用），第 23 个是当前这个小时：
 // 平时的小读数，加上这一小时里 CO 超限的最高读数（超限读数先升后降，取这一小时内的最大值）
 // 传感器在线板块的 7 类（2026-12-09 领导要：瓦斯、CO、氧气、温度、局扇、主扇，用户加了设备开停）。各类包含哪些类型代码见 realData.js 的 SENSOR_KINDS
@@ -550,6 +561,8 @@ function snapshot() {
       coAt: offline ? null : co,
       ch4Trend: d.statsNever ? NULLS24 : state.ch4Trend[m.code],
       coTrend: d.statsNever ? NULLS24 : coTrendOf(m.code, now),
+      ch4Peaks: d.statsNever ? [] : state.ch4Trend[m.code].map((value, hour) => ({ hour, time: fmt(new Date(now - (23 - hour) * 3600000).setMinutes(0, 0, 0)), value, ...mockGasPoint(m, 'ch4') })),
+      coPeaks: d.statsNever ? [] : coTrendOf(m.code, now).map((value, hour) => ({ hour, time: fmt(new Date(now - (23 - hour) * 3600000).setMinutes(0, 0, 0)), value, ...mockGasPoint(m, 'co') })),
       coAlarm24h: al ? c24.coAlarm24h : null,
       coTrendAlarm: al ? c24.coTrendAlarm : co.alarm,
       // 离线矿：离线前没恢复的甲烷 / CO 报警（超限、断电、馈电异常）
@@ -564,7 +577,7 @@ function snapshot() {
     return {
       code: m.code, name: m.name, fullName: m.fullName, region: m.region, db: m.db, status: 'unknown', lastTime: null,
       sensors: null, sensorsOnline: null, stations: null, alarmNow: null, faultNow: null, alarmToday: null, faultToday: null,
-      ch4At: null, coAt: null, ch4Trend: NULLS24, coTrend: NULLS24, coAlarm24h: null, coTrendAlarm: null, gasBeforeOffline: null, gasRemoved: null,
+      ch4At: null, coAt: null, ch4Trend: NULLS24, coTrend: NULLS24, ch4Peaks: [], coPeaks: [], coAlarm24h: null, coTrendAlarm: null, gasBeforeOffline: null, gasRemoved: null,
     }
   }
   const known = new Set(mines.filter((m) => m.alarmToday != null).map((m) => m.code)) // 报警载入了的矿

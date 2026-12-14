@@ -17,6 +17,7 @@ import { NUM_FONT } from '../../config/fonts'
 import { T, onIntroAt } from '../../composables/useIntro'
 
 const props = defineProps({ trend: { type: Array, required: true } })
+const emit = defineEmits(['hour'])
 const el = ref(null)
 const empty = computed(() => props.trend.every((t) => t.alarm == null))
 const n = (v) => (v == null ? '—' : v)
@@ -78,7 +79,12 @@ const { replay } = useChart(el, () => ({
       },
     },
   ],
-}), () => props.trend)
+}), () => props.trend, chart => {
+  chart.on('click', p => {
+    const point = props.trend[p.dataIndex]
+    if (point) emit('hour', { ...point, index: p.dataIndex })
+  })
+})
 // 入场（⑥）：左翼第 2 块滑进来时折线从左往右重画一遍
 onIntroAt(T.wing + T.wingStep, replay)
 </script>

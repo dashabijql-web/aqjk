@@ -108,6 +108,8 @@ class ScreenApiTest {
         j.update("DELETE FROM persistent_logins");
         j.update("DELETE FROM sys_login_lock");
         j.update("DELETE FROM sys_login_attempt");
+        // 复核接口按近 7 天读取；测试库是可复用的 target 文件，不能让上一次运行的线索污染本次断言。
+        j.update("DELETE FROM anomaly_review");
         for (Object p : registry.getAllPrincipals())
             for (SessionInformation si : registry.getAllSessions(p, true)) registry.removeSessionInformation(si.getSessionId());
         long now = System.currentTimeMillis();
@@ -323,7 +325,7 @@ class ScreenApiTest {
                 .andExpect(jsonPath("$.alarms[0].ongoing").value(true))
                 .andExpect(jsonPath("$.alarms[0].gas").value("co"))
                 .andExpect(jsonPath("$.alarms[0].value").value(43.0))
-                .andExpect(jsonPath("$.alarms[1].value").value("停"))
+                .andExpect(jsonPath("$.alarms[1].value").value("局部通风机停"))
                 .andExpect(jsonPath("$.updateTime").value("2026-12-11 01:00:10"))
                 .andExpect(jsonPath("$.health.length()").value(3));
     }

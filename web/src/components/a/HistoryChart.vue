@@ -2,11 +2,12 @@
 <script setup>
 import { ref, watch } from 'vue'
 import { useChart, tooltipStyle } from '../../utils/echarts'
-import { tick, stamp, unitKey, historySymbols } from '../../utils/history'
+import { tick, stamp, unitKey, historySymbols, switchStates } from '../../utils/history'
 import { unitText } from '../../utils/alarmText'
 import { duration } from '../../utils/format'
 
-const props = defineProps({ views: Array, colors: Array, full: Boolean, recover: Boolean, zoomed: Boolean, trial: Object })
+const props = defineProps({ views: Array, colors: Array, full: Boolean, recover: Boolean, zoomed: Boolean, trial: Object, hoveredTime: Number })
+const emit = defineEmits(['hover'])
 const el = ref(null)
 const eventColor = { ALARM: '#ff455e26', FAULT: '#ffad4626', INFO: '#95b5db26', WARN: '#ffdc7121' }
 function option() {
@@ -36,8 +37,8 @@ function option() {
     const height = (analog.length ? 62 : 320) / switches.length
     grid.push({ left: main.left, right: main.right, bottom: 43 + height * (switches.length - 1 - i), height: height - 4 })
     xAxis.push(axis(idx, i === switches.length - 1))
-    yAxis.push({ gridIndex: idx, type: 'value', min: -.2, max: x => Math.max(1, x.max) + .2, splitLine: { show: false },
-      axisLabel: { show: false }, name: `测点 ${props.views.indexOf(v) + 1}`, nameLocation: 'center', nameRotate: 0, nameGap: 41,
+    yAxis.push({ gridIndex: idx, type: 'value', min: 0, max: 2, interval: 1, splitLine: { show: false },
+      axisLabel: { show: true, color: '#aac6e2', fontSize: 14, formatter: n => switchStates(v.point.type)[n] ?? String(n) }, name: `测点 ${props.views.indexOf(v) + 1}`, nameLocation: 'center', nameRotate: 0, nameGap: 41,
       nameTextStyle: { color: props.colors[props.views.indexOf(v)], fontSize: 15 } })
   }
   const guides = [[p.alarmMax, '报警', '#ff814f'], [p.alarmMin, '下限', '#ff814f'], [p.cutoffMax, '断电', '#e63e55'],
@@ -61,7 +62,8 @@ function option() {
           {offset:0,color:`${color}35`}, {offset:1,color:`${color}02`},
         ] } }
       }
-      line.markArea = { silent: false, data: spans.map(e => [{ xAxis: Math.max(lo, e.a), itemStyle: { color: eventColor[e.level] || '#8daae122' },
+      line.markArea = { silent: false, data: spans.map(e => [{ xAxis: Math.max(lo, e.a), itemStyle: { color: eventColor[e.level] || '#8daae122', borderColor: e.shortSeconds < 60 ? '#fff2b0' : undefined, borderWidth: e.shortSeconds < 60 ? 1.5 : 0 },
+        label: { show: true, color: '#d9eeff', fontSize: 13, formatter: () => `${e.name}${e.shortSeconds < 60 ? ` (${e.shortSeconds}秒)` : ''}` },
         tooltip: { formatter: () => eventInfo(e) } }, { xAxis: Math.min(hi, Math.max(e.b, e.a + (hi - lo) / 900)) }]) }
       if (!sw && (!props.zoomed || props.full)) line.markLine = { symbol: 'none', silent: true, data: guides.map(([yAxis, label, c]) => ({
         yAxis, lineStyle: { color: c, type: label === '断电' ? 'solid' : 'dashed', width: 1.6 },
@@ -69,9 +71,13 @@ function option() {
       const trial = props.trial
       if (trial && trial.sensorCode === point.code && tick(trial.time) >= lo && tick(trial.time) < hi) {
         line.markLine ??= { symbol:'none', silent:true, data:[] }
-        const label = { A:'原始突升', STAT:'统计极值时刻', B:'统计峰值时刻', C:'持续变化起点', FAN_GAS:'局扇矿报' }[trial.kind]
+        const label = { A:'读数突升', STAT:'统计极值时刻', B:'5分钟尖峰', FAN_GAS:'局扇矿报', PEAK:'小时峰值' }[trial.kind]
         line.markLine.data.push({ xAxis:tick(trial.time), lineStyle:{color:'#96c7ff',type:'dashed',width:1.5},
           label:{formatter:`${label}  ${trial.time.slice(11)}`,position:'end',fontSize:15,color:'#b4d9ff'} })
+      }
+      if (props.hoveredTime != null && props.hoveredTime >= lo && props.hoveredTime < hi) {
+        line.markLine ??= { symbol:'none', silent:true, data:[] }
+        line.markLine.data.push({ xAxis:props.hoveredTime, lineStyle:{color:'#e8fbff',type:'solid',width:1}, label:{show:false} })
       }
     }
     series.push(line)
@@ -104,6 +110,12 @@ function option() {
         return lines.join('\n')
       } } }
 }
-const { replay } = useChart(el, option)
-watch(() => [props.views, props.full, props.recover, props.zoomed, props.trial], replay)
+const { replay } = useChart(el, option, undefined, chart => {
+  chart.on('updateAxisPointer', params => {
+    const t = params.axesInfo?.[0]?.value
+    if (Number.isFinite(t)) emit('hover', t)
+  })
+  chart.getZr().on('mouseout', () => emit('leave'))
+})
+watch(() => [props.views, props.full, props.recover, props.zoomed, props.trial, props.hoveredTime], replay)
 </script>

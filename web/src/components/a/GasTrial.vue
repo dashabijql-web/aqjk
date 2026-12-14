@@ -9,6 +9,15 @@
       <button @click="load">刷新试算</button>
     </div>
     <template v-else>
+      <div class="rule-card">
+        <button class="rule-toggle" :aria-expanded="rulesOpen" @click="rulesOpen=!rulesOpen">判定规则 {{ rulesOpen ? '⌃' : '▾' }}</button>
+        <span>只看未被报警、标校、故障影响的读数突升和 5 分钟尖峰。</span>
+        <div v-if="rulesOpen" class="rule-detail">
+          <p><b>读数突升：</b>甲烷至少升高 0.20 个百分点，CO 至少升高 5 ppm；还要比前 30 分钟正常晃动幅度大 3 倍。</p>
+          <p><b>5 分钟尖峰：</b>比较连续 5 分钟统计中的峰值和前后时段均值，达到对应初筛线才列出。</p>
+          <p>候选点前后各 15 分钟只要出现报警门限读数、超限状态位、正式报警、断电、标校或故障，就不算“未报警突升”；试算结果只用于核实，不会生成正式报警。</p>
+        </div>
+      </div>
       <div v-if="dailyTarget" class="context">
         <span>每日试算 · {{ batch.start }}</span>
         <span>原始{{ batch.rawDays ? '有记录' : '缺数' }} · 统计{{ batch.statDays ? '有记录' : '缺数' }}</span>
@@ -48,7 +57,7 @@
       <section v-if="featured" class="sample" aria-label="选中候选的读数依据" aria-live="polite">
         <div>
           <h4>{{ kinds[featured.kind] }}依据 · {{ featured.time.slice(5) }}</h4>
-          <p>{{ explanation[featured.kind] }}</p>
+            <p>{{ explanation[featured.kind] }}</p>
           <p v-if="featured.kind==='B'">中段均值 {{ featured.average ?? '—' }}{{ featured.gas==='CO' ? 'ppm' : '%' }} · 原峰值时刻 {{ featured.original || '—' }}</p>
           <p>配置提取于 {{ featured.configTime || '—' }}</p>
         </div>
@@ -71,21 +80,21 @@ import { tick, stamp } from '../../utils/history'
 const props = defineProps({ mine:Object, link:Object, data:Object, mock:Boolean })
 const filter = defineModel({type:Object,required:true})
 const emit = defineEmits(['history','lost'])
-const batch = shallowRef(null), loaded = ref(false), failure = ref(false), list = ref(null)
-const windows = { A:'相邻读数', B:'连续三段统计', C:'连续八小时读数' }
+const batch = shallowRef(null), loaded = ref(false), failure = ref(false), list = ref(null), rulesOpen = ref(false)
+const windows = { A:'相邻读数', B:'连续三段统计' }
 const lastDay = computed(()=>stamp(tick(batch.value.end+' 00:00:00')-1000).slice(0,10))
 const dailyTarget = ref(null)
-const comparable = k => batch.value[{A:'pairs',B:'triples',C:'windows'}[k]]
+const comparable = k => batch.value[{A:'pairs',B:'triples'}[k]]
 const available = k => comparable(k)>0
 const totals = computed(()=>Object.fromEntries(Object.keys(kinds).map(k=>[k, available(k)?batch.value.rows.filter(r=>r.kind===k).length:'—'])))
 const matches = computed(()=>batch.value.rows.filter(r=>r.kind===filter.value.kind && (!filter.value.strict || !r.equal)))
 const pages = computed(()=>Math.ceil(matches.value.length/5))
 const visible = computed(()=>matches.value.slice((filter.value.page-1)*5,filter.value.page*5))
-const sampleLabels = { A:['前次读数','本次读数'], B:['前段均值','中段峰值','后段均值'], C:['前 6 小时均值','随后第 1 小时','随后第 2 小时'] }
+const sampleLabels = { A:['前次读数','本次读数'], B:['前段均值','中段峰值','后段均值'] }
 const selectedKey = r => `${r.sensorCode}|${r.time}`
 const featured = computed(() => available(filter.value.kind)
   ? visible.value.find(r => selectedKey(r) === filter.value.selected) || visible.value[0] : null)
-const explanation = { A:'相邻读数升幅', B:'峰值与两侧较高均值之差', C:'显示首小时变化，按两小时较小偏差判断' }
+const explanation = { A:'相邻读数升幅；报警前后 15 分钟内有正式报警、断电或故障的会排除。', B:'峰值与两侧较高均值之差；前后 15 分钟内有正式报警、断电或故障的会排除。' }
 function select(r) { filter.value={...filter.value,selected:selectedKey(r)} }
 function updateFilter(patch) {
   filter.value={...filter.value,...patch,selected:null}
@@ -124,6 +133,10 @@ onBeforeUnmount(()=>{ request?.abort(); request=null })
 <style scoped>
 .trial { display:flex; flex-direction:column; min-height:0; color:var(--secondary); font-size:17px; }
 .context,.kinds,.pager,label { display:flex; gap:24px; align-items:center; }
+.rule-card { margin:0 10px 8px; padding:9px 14px; border:1px solid #214766; background:#081d33; color:#a9c7df; }
+.rule-toggle { padding:0 10px 0 0; color:#7be6ff; }
+.rule-detail { flex-basis:100%; padding-top:8px; border-top:1px solid #1d3e5a; line-height:1.6; }
+.rule-detail p { margin:6px 0; }
 .context { min-height:62px; padding:0 10px; }
 .context span:first-child { color:#d9edff; }
 button { background:none; border:0; color:var(--ice); cursor:pointer; font:inherit; padding:8px 12px; }
