@@ -2,6 +2,8 @@ package com.xkjt.aqjk.screen;
 
 import java.util.List;
 
+import com.xkjt.aqjk.screen.MineFacts.TrendPeak;
+
 /**
  * {@code GET /api/screen} 返回的东西（结构照 web/src/mock/screen.js，逐字段说明见 docs/首页接口字段.md）。
  * 只由 {@link ScreenProjector#project} 按账号能看的矿算出来，里面没有别的矿的任何东西。
@@ -40,7 +42,8 @@ public record ScreenView(String updateTime, String serverTime, String startedAt,
     public record MineRow(String code, String name, String fullName, String region, String db, String status, String lastTime,
             Integer sensors, Integer sensorsOnline, Integer stations, Integer alarmNow, Integer faultNow, Integer alarmToday,
             Integer faultToday, GasNow ch4At, GasNow coAt, List<Double> ch4Trend, List<Double> coTrend, Integer coAlarm24h,
-            Double coTrendAlarm, List<AlarmRow> gasBeforeOffline, List<GasRemovedRow> gasRemoved) {}
+            Double coTrendAlarm, List<AlarmRow> gasBeforeOffline, List<GasRemovedRow> gasRemoved,
+            List<TrendPeak> ch4TrendPeaks, List<TrendPeak> coTrendPeaks) {}
 
     /** removedAt：几点发现测点没了（库的时钟）；alarm：当时在报的那条，value 是报警期间的峰值（不在 alarms 里，也不算进行中）。 */
     public record GasRemovedRow(String removedAt, AlarmRow alarm) {}
@@ -78,7 +81,8 @@ public record ScreenView(String updateTime, String serverTime, String startedAt,
             List<String> companions, String sensorType, String sensorName, String address, Object value, String unit,
             Double alarmValue, String start, String end, Long seconds, boolean ongoing, String source, boolean unreported, String closeReason,
             int repeatCount,
-            String firstStart, boolean durationEstimated, boolean readingLost, String recoveredSince, String mergedFromId, boolean low) {}
+            String firstStart, boolean durationEstimated, boolean readingLost, String recoveredSince, String mergedFromId, boolean low,
+            String sensorCode) {}
 
     /** 一小时的计数；授权的矿报警都没载入过时全是 null。 */
     public record HourRow(String hour, Integer alarm, Integer fault, Integer info, Integer alarmPrev, Integer faultPrev) {}

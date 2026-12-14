@@ -17,6 +17,7 @@ import java.util.Objects;
 import java.util.Set;
 
 import com.xkjt.aqjk.config.AqjkProperties.Mine;
+import com.xkjt.aqjk.oracle.DbTime;
 import com.xkjt.aqjk.screen.Codes.Level;
 import com.xkjt.aqjk.screen.DbSnapshot.Part;
 import com.xkjt.aqjk.screen.MineFacts.GasAt;
@@ -254,8 +255,8 @@ final class SnapshotBuilder {
         Set<String> liveOver = new HashSet<>(); // 确实正在进行的超限（同一事件里有超限时主报警就是超限）
         for (LiveAlarm a : live)
             if (Codes.T_OVER.equals(a.event().type())) liveOver.add(a.event().key());
-        List<Double> ch4Trend = trend(m.code(), SensorKind.CH4, sensors, stats, masks, events, liveOver, fill ? ch4At : null, fill, now);
-        List<Double> coTrend = trend(m.code(), SensorKind.CO, sensors, stats, masks, events, liveOver, fill ? coAt : null, fill, now);
+        TrendSeries ch4Trend = trend(m.code(), SensorKind.CH4, sensors, stats, masks, events, liveOver, fill ? ch4At : null, fill, now);
+        TrendSeries coTrend = trend(m.code(), SensorKind.CO, sensors, stats, masks, events, liveOver, fill ? coAt : null, fill, now);
 
         // ---- 快照里给的报警 ----
         List<AlarmEvent> recent = null;
@@ -281,8 +282,8 @@ final class SnapshotBuilder {
         }
 
         return new MineFacts(m.code(), m.name(), m.fullName(), m.region(), rtLoaded, alLoaded, lastUpload, lastSeen, offline,
-                sensors.size(), online, stations.size(), List.copyOf(kinds), ch4At, coAt, ch4Trend, coTrend, recent, ongoing, gasBefore,
-                rtLoaded && alLoaded ? removed : null, List.copyOf(sensors), List.copyOf(stationRows));
+                sensors.size(), online, stations.size(), List.copyOf(kinds), ch4At, coAt, ch4Trend.values(), coTrend.values(), recent, ongoing, gasBefore,
+                rtLoaded && alLoaded ? removed : null, List.copyOf(sensors), List.copyOf(stationRows), ch4Trend.peaks(), coTrend.peaks());
     }
 
     /**
@@ -492,15 +493,21 @@ final class SnapshotBuilder {
         return out;
     }
 
+    private record TrendSeries(List<Double> values, List<MineFacts.TrendPeak> peaks) {}
+
     /**
-     * 每小时最高值：这个矿这类气体各测点的 5 分钟最大值，去掉和遮挡时段重叠的段。当前小时（最后一个点）矿在线时再并进
+     * 每小时最高值及其来源测点：这个矿这类气体各测点的 5 分钟最大值，去掉和遮挡时段重叠的段。当前小时（最后一个点）矿在线时再并进
      * 此刻最高值和当前小时里这类气体超限的峰值（#18：刚过整点几分钟还没有统计）。统计没补齐时整条是空的（不是 0）。
      */
-    private List<Double> trend(String mine, SensorKind kind, List<Sensor> sensors, StatBook stats, Map<String, List<Span>> masks,
+    private TrendSeries trend(String mine, SensorKind kind, List<Sensor> sensors, StatBook stats, Map<String, List<Span>> masks,
             List<AlarmEvent> events, Set<String> liveOver, GasAt nowAt, boolean fill, LocalDateTime now) {
         int n = p.trendHours();
         Double[] out = new Double[n];
-        if (stats == null || !stats.loaded()) return Collections.unmodifiableList(Arrays.asList(out));
+        MineFacts.TrendPeak[] peaks = new MineFacts.TrendPeak[n];
+        if (stats == null || !stats.loaded()) {
+            return new TrendSeries(Collections.unmodifiableList(Arrays.asList(out)),
+                    Collections.unmodifiableList(Arrays.asList(peaks)));
+        }
         LocalDateTime hourStart = now.truncatedTo(ChronoUnit.HOURS);
         LocalDateTime first = hourStart.minusHours(n - 1);
         for (Sensor s : sensors) {
@@ -510,12 +517,21 @@ final class SnapshotBuilder {
                 if (masked(slot, mask)) continue;
                 int i = (int) ChronoUnit.HOURS.between(first, slot.start().truncatedTo(ChronoUnit.HOURS));
                 if (i < 0 || i >= n) continue;
-                if (out[i] == null || slot.max() > out[i]) out[i] = slot.max();
+                if (out[i] == null || slot.max() > out[i]) {
+                    out[i] = slot.max();
+                    peaks[i] = new MineFacts.TrendPeak(slot.max(), s.code(), s.address(), DbTime.fmt(slot.start()));
+                }
             }
         }
         if (fill) {
             Double v = out[n - 1];
-            if (nowAt != null) v = v == null ? nowAt.value() : Math.max(v, nowAt.value());
+            MineFacts.TrendPeak pk = peaks[n - 1];
+            if (nowAt != null && (v == null || nowAt.value() > v)) {
+                v = nowAt.value();
+                if (nowAt.sensor() != null) {
+                    pk = new MineFacts.TrendPeak(nowAt.value(), nowAt.sensor(), nowAt.address(), DbTime.fmt(now));
+                }
+            }
             for (AlarmEvent e : events) {
                 if (e.gas() != kind || !Codes.T_OVER.equals(e.type()) || e.maxValue() == null) continue;
                 // 没结束的只认确实正在超限的（和实时表对上的那条）：12-11 0 点连真库看到 5 月、9 月没结束的孤儿超限
@@ -524,11 +540,16 @@ final class SnapshotBuilder {
                 if (!e.overlaps(hourStart, now.plusSeconds(1), now)) continue;
                 // 和标校、断线遮挡时段重叠的不算：统计那几段已经遮掉了，峰值不能从这里加回来
                 if (overlapsMask(e, masks.getOrDefault(e.sensor(), List.of()), now)) continue;
-                v = v == null ? e.maxValue() : Math.max(v, e.maxValue());
+                if (v == null || e.maxValue() > v) {
+                    v = e.maxValue();
+                    pk = new MineFacts.TrendPeak(e.maxValue(), e.sensor(), e.address(), DbTime.fmt(e.start()));
+                }
             }
             out[n - 1] = v;
+            peaks[n - 1] = pk;
         }
-        return Collections.unmodifiableList(Arrays.asList(out));
+        return new TrendSeries(Collections.unmodifiableList(Arrays.asList(out)),
+                Collections.unmodifiableList(Arrays.asList(peaks)));
     }
 
     private static boolean masked(StatBook.Slot slot, List<Span> mask) {

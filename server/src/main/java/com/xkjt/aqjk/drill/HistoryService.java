@@ -107,11 +107,19 @@ public class HistoryService {
             throw new IllegalArgumentException("未找到该矿或无权访问：" + mineCode);
         }
 
-        // 查找实时表缓存中的测点元数据（含阈值与最新值）
+        // 查找实时表缓存中的测点元数据（含阈值与最新值）；已删历史测点回退取历史报警表中的安装位置
         Sensor cachedSensor = findSensor(scope, mineCode, sensorCode);
         SensorRules rules = cache.rules();
+        List<Rows.Alarm> rawAlarmRows = port.loadSensorAlarms(mine.db(), sensorCode, from, to);
+        String alarmAddress = rawAlarmRows.stream()
+                .map(Rows.Alarm::address)
+                .filter(a -> a != null && !a.isBlank())
+                .findFirst()
+                .orElse(null);
         String sType = cachedSensor != null ? cachedSensor.type() : Codes.typeFromCode(sensorCode);
-        String address = cachedSensor != null ? cachedSensor.address() : sensorCode;
+        String address = cachedSensor != null && cachedSensor.address() != null && !cachedSensor.address().isBlank()
+                ? cachedSensor.address()
+                : (alarmAddress != null ? alarmAddress : sensorCode);
         SensorKind gas = rules.envGas(mineCode, sType, address);
         String typeName = SensorTypes.name(sType, gas);
         boolean analog = cachedSensor != null
@@ -196,7 +204,7 @@ public class HistoryService {
         }
 
         // 查询历史报警与背景带（矿上 Oracle + 本机 SQLite 平台判出）
-        List<Band> bands = loadBands(scope, mine.db(), sensorCode, cachedSensor, rules, from, to);
+        List<Band> bands = buildBands(scope, rawAlarmRows, sensorCode, cachedSensor, rules, from, to);
         Double avgVal = valCnt > 0 ? Math.round((sum / valCnt) * 1000.0) / 1000.0 : null;
         HistorySummary summary = new HistorySummary(maxVal, maxTime, minVal, minTime, avgVal,
                 rawCount, series.size(), downsampled, anyShifted, !useRaw && STAT_UNRELIABLE_MINES.contains(mineCode));
@@ -204,9 +212,8 @@ public class HistoryService {
         return new HistoryView(meta, mode, DbTime.fmt(from), DbTime.fmt(to), series, bands, summary);
     }
 
-    private List<Band> loadBands(AuthorizedMines scope, String dbKey, String sensorCode, Sensor cachedSensor,
+    private List<Band> buildBands(AuthorizedMines scope, List<Rows.Alarm> rawRows, String sensorCode, Sensor cachedSensor,
             SensorRules rules, LocalDateTime from, LocalDateTime to) {
-        List<Rows.Alarm> rawRows = port.loadSensorAlarms(dbKey, sensorCode, from, to);
         // 按 (sensor, type, start) 去重，保留最完整行（与 AlarmBook 一致）
         Map<String, List<Rows.Alarm>> grouped = new HashMap<>();
         for (Rows.Alarm a : rawRows) {
@@ -246,7 +253,7 @@ public class HistoryService {
             Long dur = best.end() == null ? null : Math.max(0, Duration.between(best.start(), best.end()).getSeconds());
             MineReportView rep = (reason != null || handle != null)
                     ? new MineReportView(reason, handle, addTime == null ? null : DbTime.fmt(addTime), addPeople) : null;
-            bands.add(new Band(e.getKey(), kind, best.type(), Codes.typeName(best.type()),
+            bands.add(new Band(e.getKey(), kind, best.type(), bandTypeName(best.type(), sType),
                     DbTime.fmt(best.start()), best.end() == null ? null : DbTime.fmt(best.end()), best.ended(), dur,
                     max, cachedSensor == null ? null : cachedSensor.alarmMax(),
                     SensorTypes.unit(best.unit(), sType, gas), false, AlarmEvent.MINE, false, rep));
@@ -255,7 +262,7 @@ public class HistoryService {
         // 并入 SQLite 平台判出、未对上矿上记录的报警
         for (AlarmEvent de : cache.loadDerivedEventsForSensor(scope, sensorCode, from, to)) {
             Long dur = de.end() == null ? null : Math.max(0, Duration.between(de.start(), de.end()).getSeconds());
-            bands.add(new Band(de.key(), "alarm", de.type(), Codes.typeName(de.type()),
+            bands.add(new Band(de.key(), "alarm", de.type(), bandTypeName(de.type(), de.sensorType()),
                     DbTime.fmt(de.start()), de.end() == null ? null : DbTime.fmt(de.end()), de.ended(), dur,
                     de.maxValue(), de.alarmValue(), SensorTypes.unit(de.unit(), de.sensorType(), de.gas()),
                     de.low(), de.source(), de.unreported(), null));
@@ -263,6 +270,11 @@ public class HistoryService {
 
         bands.sort(Comparator.comparing(Band::start).reversed());
         return bands;
+    }
+
+    /** 开关量的 001 报警优先显示真实状态语义（如风筒“无风”、局扇“停”、风门“开”），不再笼统写成“超限”。 */
+    private static String bandTypeName(String alarmType, String sensorType) {
+        return SensorTypes.eventTypeName(alarmType, sensorType);
     }
 
     private Sensor findSensor(AuthorizedMines scope, String mineCode, String sensorCode) {

@@ -3,11 +3,9 @@ package com.xkjt.aqjk.anomaly;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
-import java.util.TreeMap;
 
 import com.xkjt.aqjk.oracle.DbTime;
 import com.xkjt.aqjk.screen.Codes;
@@ -16,16 +14,14 @@ import com.xkjt.aqjk.screen.SensorKind;
 /**
  * F0 测点气体突变试算引擎（纯统计规则，严格规避专利 CN118013433A Pettitt 变点算法）。
  *
- * <p><b>专利规避与可解释性说明</b>：
- * 本引擎不使用任何秩和检验（Pettitt / Mann-Whitney U 统计量）或黑盒模型，全部采用可复算、可解释的确定性阈值与滑窗统计：
+ * <p><b>规则范围（聚焦短时亚报警突变，已下线按小时均值比高低的 C 类基线换台阶）</b>：
+ * 全部采用可复算、可解释的确定性阈值与滑窗统计：
  * <ol>
  * <li><b>A 类（亚报警阶跃跳变 A_JUMP）</b>：排除标校（007）及故障/断线（004/005/006/008）前后 15 分钟窗口后，
  *     相邻 5 分钟内有效原始读数（status==0）瞬时跃升达矿安〔2023〕26 号基准（甲烷 ≥ 0.20%、CO ≥ 5 ppm）、
  *     未触及报警门限且超出该测点滚动四分位距（IQR）3 倍以上。</li>
  * <li><b>B 类（亚报警瞬时尖峰 B_SPIKE）</b>：基于 5 分钟统计表 MAX_VALUE，在排除标校/故障窗口且未触及报警门限前提下，
  *     当段最大值较前后相邻段均值的较高者跃升 ≥ 0.20% CH4 或 ≥ 5 ppm CO，且前后相邻段平稳（差值 &lt; 0.6 倍门限）。</li>
- * <li><b>C 类（持续基线换台阶 C_STEP，双窗截尾中位数法）</b>：按小时聚合有效 5 分钟均值，比较前 6 小时基线中位数与随后连续 2 小时均值；
- *     仅当连续 2 小时均朝同一方向偏移 ≥ 0.05% CH4（或 ≥ 5 ppm CO）且超出前 6 小时基线 MAD×2.5 波动带且未回落时命中。</li>
  * </ol>
  *
  * <p><b>输出边界</b>：所有结果仅进入试算表 {@code gas_mutation_hit}，绝不进入正式报警统计或声音播报；文案仅客观陈述数值变化，
@@ -33,7 +29,7 @@ import com.xkjt.aqjk.screen.SensorKind;
  */
 public final class GasMutationEngine {
 
-    public static final String RULE_VERSION = "F0-v1-non-pettitt";
+    public static final String RULE_VERSION = "F0-v2-ab";
     public static final Set<String> STAT_UNRELIABLE_MINES = Set.of(
             "610301006605", // 郭家河
             "620823009201", // 新安
@@ -42,13 +38,11 @@ public final class GasMutationEngine {
 
     public static final double CH4_JUMP_DELTA = 0.20;
     public static final double CO_JUMP_DELTA = 5.0;
-    public static final double CH4_STEP_DELTA = 0.05;
-    public static final double CO_STEP_DELTA = 5.0;
     public static final Duration MASK_PAD = Duration.ofMinutes(15);
 
     private GasMutationEngine() {}
 
-    public enum MutationType { A_JUMP, B_SPIKE, C_STEP }
+    public enum MutationType { A_JUMP, B_SPIKE }
 
     /** 屏蔽窗口（标校、断线、故障前后各扩展 15 分钟）。 */
     public record MaskWindow(LocalDateTime from, LocalDateTime to) {
@@ -105,6 +99,7 @@ public final class GasMutationEngine {
             double delta = cur.value() - prev.value();
             if (delta < minDelta) continue;
             if (isMasked(cur.time(), masks) || isMasked(prev.time(), masks)) continue;
+            if (hasNearbyAlarm(sorted, i, limit)) continue; // 紧邻正式超限（上升沿/回落尾波）归属正式报警，不重复计为亚报警突变
             if (lastHitAt != null && Duration.between(lastHitAt, cur.time()).toMinutes() < 30) continue;
 
             // 自适应波动门槛：计算前最多 30 个正常点的四分位距 IQR，跳变必须 ≥ 3 × IQR
@@ -113,7 +108,7 @@ public final class GasMutationEngine {
 
             lastHitAt = cur.time();
             String uid = "A|" + ctx.sensorCode() + "|" + DbTime.fmt(cur.time());
-            String detail = String.format("读数在 %d 秒内由 %.2f%s 跃升至 %.2f%s（增量 +%.2f%s，未达报警值 %.2f%s）",
+            String detail = String.format("%d 秒内读数由 %.2f%s 突升至 %.2f%s（升幅 +%.2f%s，未达报警值 %.2f%s）",
                     Math.max(1, Duration.between(prev.time(), cur.time()).getSeconds()),
                     prev.value(), ctx.unit(), cur.value(), ctx.unit(), delta, ctx.unit(), limit, ctx.unit());
             hits.add(new MutationHit(uid, ctx.mineCode(), ctx.sensorCode(), ctx.sensorType(), ctx.address(),
@@ -148,11 +143,12 @@ public final class GasMutationEngine {
             // 前后相邻 5 分钟本身保持相对平稳，才算"瞬时尖峰"
             if (Math.abs(prev.avg() - next.avg()) > minSpike * 0.6) continue;
             if (isMasked(cur.slotStart(), masks)) continue;
+            if (hasNearbyStatOverLimit(sorted, i, limit)) continue; // 前后 15 分钟内已达报警值则归属正式报警，不计亚报警尖峰
             if (lastHitAt != null && Duration.between(lastHitAt, cur.slotStart()).toMinutes() < 30) continue;
 
             lastHitAt = cur.slotStart();
             String uid = "B|" + ctx.sensorCode() + "|" + DbTime.fmt(cur.slotStart());
-            String detail = String.format("5 分钟统计峰值 %.2f%s 较相邻基线 %.2f%s 瞬时抬升 +%.2f%s（未达报警值 %.2f%s）",
+            String detail = String.format("5 分钟内最大值 %.2f%s，较前后时段均值 %.2f%s 高出 +%.2f%s（未达报警值 %.2f%s）",
                     cur.max(), ctx.unit(), neighborHigh, ctx.unit(), delta, ctx.unit(), limit, ctx.unit());
             hits.add(new MutationHit(uid, ctx.mineCode(), ctx.sensorCode(), ctx.sensorType(), ctx.address(),
                     ctx.gasKind(), MutationType.B_SPIKE, cur.slotStart(), neighborHigh, cur.max(), delta,
@@ -161,64 +157,47 @@ public final class GasMutationEngine {
         return hits;
     }
 
-    /** C 类：双窗截尾中位数基线换台阶检测（非 Pettitt 算法：6 小时前窗 vs 连续 2 小时后窗）。 */
-    public static List<MutationHit> detectTypeC(SensorContext ctx, List<StatSample> stats, List<MaskWindow> masks) {
-        if (ctx.gasKind() != SensorKind.CH4 && ctx.gasKind() != SensorKind.CO) return List.of();
-        if (stats == null || stats.size() < 24) return List.of();
-
-        // 按自然小时汇总有效 5 分钟均值
-        TreeMap<LocalDateTime, List<Double>> hourly = new TreeMap<>();
-        for (StatSample s : stats) {
-            if (isMasked(s.slotStart(), masks)) continue;
-            LocalDateTime hr = s.slotStart().withMinute(0).withSecond(0).withNano(0);
-            hourly.computeIfAbsent(hr, k -> new ArrayList<>()).add(s.avg());
-        }
-        List<LocalDateTime> hours = new ArrayList<>(hourly.keySet());
-        if (hours.size() < 8) return List.of();
-
-        double minStep = ctx.gasKind() == SensorKind.CH4 ? CH4_STEP_DELTA : CO_STEP_DELTA;
-        List<MutationHit> hits = new ArrayList<>();
-        LocalDateTime lastHitHr = null;
-
-        for (int i = 6; i + 1 < hours.size(); i++) {
-            LocalDateTime h1 = hours.get(i);
-            LocalDateTime h2 = hours.get(i + 1);
-            if (!h2.equals(h1.plusHours(1))) continue;
-            if (Duration.between(hours.get(i - 6), h1).toHours() > 8) continue;
-            if (lastHitHr != null && Duration.between(lastHitHr, h1).toHours() < 6) continue;
-
-            double[] preVals = new double[6];
-            for (int k = 0; k < 6; k++) preVals[k] = trimmedMean(hourly.get(hours.get(i - 6 + k)));
-            double preMedian = median(preVals);
-            double preMad = mad(preVals, preMedian);
-
-            double post1 = trimmedMean(hourly.get(h1));
-            double post2 = trimmedMean(hourly.get(h2));
-            double d1 = post1 - preMedian;
-            double d2 = post2 - preMedian;
-            double threshold = Math.max(minStep, 2.5 * preMad);
-
-            // 连续两个小时均同向偏移并稳定超出波动带，防止单小时偶发抖动误判
-            boolean sameDir = (d1 > 0 && d2 > 0) || (d1 < 0 && d2 < 0);
-            if (!sameDir || Math.abs(d1) < threshold || Math.abs(d2) < threshold) continue;
-
-            lastHitHr = h1;
-            double postAvg = (post1 + post2) / 2.0;
-            double delta = postAvg - preMedian;
-            String uid = "C|" + ctx.sensorCode() + "|" + DbTime.fmt(h1);
-            String dirWord = delta > 0 ? "抬升" : "下降";
-            String detail = String.format("基线均值由前 6 小时 %.2f%s %s至 %.2f%s（变化 %+.2f%s，持续 ≥2 小时）",
-                    preMedian, ctx.unit(), dirWord, postAvg, ctx.unit(), delta, ctx.unit());
-            hits.add(new MutationHit(uid, ctx.mineCode(), ctx.sensorCode(), ctx.sensorType(), ctx.address(),
-                    ctx.gasKind(), MutationType.C_STEP, h1, preMedian, postAvg, delta,
-                    ctx.alarmLimit(), ctx.statUnreliable(), detail));
-        }
-        return hits;
-    }
-
     private static boolean isMasked(LocalDateTime t, List<MaskWindow> masks) {
         if (masks == null || masks.isEmpty()) return false;
         for (MaskWindow m : masks) if (m.covers(t)) return true;
+        return false;
+    }
+
+    /** 检查当前跳变前后 [-10m, +15m] 内是否存在真实超限读数或超限状态位，避免把正式报警的上升沿误算成"未报警突变"。 */
+    private static boolean hasNearbyAlarm(List<RawSample> sorted, int idx, double limit) {
+        LocalDateTime curTime = sorted.get(idx).time();
+        LocalDateTime winStart = curTime.minusMinutes(10);
+        LocalDateTime winEnd = curTime.plusMinutes(15);
+        for (int j = idx - 1; j >= 0; j--) {
+            RawSample r = sorted.get(j);
+            if (r.time().isBefore(winStart)) break;
+            if ((r.status() & Codes.ST_NOT_REAL) != 0) continue;
+            if (r.value() >= limit || (r.status() & Codes.ST_OVER) != 0) return true;
+        }
+        for (int j = idx + 1; j < sorted.size(); j++) {
+            RawSample r = sorted.get(j);
+            if (r.time().isAfter(winEnd)) break;
+            if ((r.status() & Codes.ST_NOT_REAL) != 0) continue;
+            if (r.value() >= limit || (r.status() & Codes.ST_OVER) != 0) return true;
+        }
+        return false;
+    }
+
+    /** 检查当前 5 分钟统计段前后 ±15 分钟内是否已有达报警门限的统计峰值。 */
+    private static boolean hasNearbyStatOverLimit(List<StatSample> sorted, int idx, double limit) {
+        LocalDateTime curTime = sorted.get(idx).slotStart();
+        LocalDateTime winStart = curTime.minusMinutes(15);
+        LocalDateTime winEnd = curTime.plusMinutes(15);
+        for (int j = idx - 1; j >= 0; j--) {
+            StatSample s = sorted.get(j);
+            if (s.slotStart().isBefore(winStart)) break;
+            if (s.max() >= limit) return true;
+        }
+        for (int j = idx + 1; j < sorted.size(); j++) {
+            StatSample s = sorted.get(j);
+            if (s.slotStart().isAfter(winEnd)) break;
+            if (s.max() >= limit) return true;
+        }
         return false;
     }
 
@@ -233,33 +212,5 @@ public final class GasMutationEngine {
         double q1 = arr[arr.length / 4];
         double q3 = arr[(arr.length * 3) / 4];
         return Math.max(0.0, q3 - q1);
-    }
-
-    static double trimmedMean(List<Double> values) {
-        if (values == null || values.isEmpty()) return 0.0;
-        double[] arr = values.stream().mapToDouble(Double::doubleValue).sorted().toArray();
-        if (arr.length <= 2) {
-            double s = 0;
-            for (double v : arr) s += v;
-            return s / arr.length;
-        }
-        int trim = Math.max(1, arr.length / 10);
-        if (trim * 2 >= arr.length) trim = 0;
-        double s = 0;
-        for (int i = trim; i < arr.length - trim; i++) s += arr[i];
-        return s / (arr.length - 2 * trim);
-    }
-
-    static double median(double[] values) {
-        double[] copy = Arrays.copyOf(values, values.length);
-        Arrays.sort(copy);
-        int mid = copy.length / 2;
-        return copy.length % 2 == 1 ? copy[mid] : (copy[mid - 1] + copy[mid]) / 2.0;
-    }
-
-    static double mad(double[] values, double med) {
-        double[] dev = new double[values.length];
-        for (int i = 0; i < values.length; i++) dev[i] = Math.abs(values[i] - med);
-        return median(dev);
     }
 }

@@ -173,6 +173,7 @@ public final class OracleDb implements AutoCloseable {
         long t0 = System.nanoTime();
         boolean failed = false;
         int timeout = (int) Math.max(1, p.timeoutOf(kind).toSeconds());
+        boolean evict = false;
         try (Connection c = ds.getConnection()) {
             try {
                 try (Statement st = c.createStatement()) {
@@ -182,18 +183,37 @@ public final class OracleDb implements AutoCloseable {
                 T r = work.run(new ReadSession(key, c, timeout, p.fetchSize(), p.maxRows()));
                 ok();
                 return r;
+            } catch (SQLException e) {
+                failed = true;
+                DbException de = translate(e, label);
+                if (de.kind() == DbException.Kind.UNAVAILABLE) evict = true;
+                fail(de);
+                throw de;
+            } catch (RuntimeException e) {
+                if (e instanceof DbException de) {
+                    failed = true;
+                    if (de.kind() == DbException.Kind.UNAVAILABLE) evict = true;
+                    fail(de);
+                    throw de;
+                }
+                if (isDriverRuntimeFault(e)) {
+                    failed = true;
+                    evict = true;
+                    DbException de = new DbException(key, DbException.Kind.UNAVAILABLE,
+                            name + "「" + label + "」：数据库连接闪断，请稍后重试", e);
+                    fail(de);
+                    throw de;
+                }
+                throw e;
             } finally {
-                rollbackQuietly(c);
+                if (evict) evictQuietly(c);
+                else rollbackQuietly(c);
             }
         } catch (SQLException e) {
             failed = true;
             DbException de = translate(e, label);
             fail(de);
             throw de;
-        } catch (DbException e) {
-            failed = true;
-            fail(e);
-            throw e;
         } finally {
             long ms = (System.nanoTime() - t0) / 1_000_000;
             metrics.record(key, label, ms, failed, p.slowQuery().toMillis());
@@ -213,7 +233,16 @@ public final class OracleDb implements AutoCloseable {
         }
         if (!got) throw new DbException(key, DbException.Kind.BUSY, name + "查询的人太多，请稍后再试");
         try {
-            return read(QueryKind.HISTORY, label, work);
+            try {
+                return read(QueryKind.HISTORY, label, work);
+            } catch (DbException e) {
+                // 网络闪断导致池里旧连接损坏（如 ojdbc 空指针/断连）：踢掉坏连接后换新连接静默重试一次
+                if (e.kind() == DbException.Kind.UNAVAILABLE) {
+                    log.warn("{} 在线查询「{}」连接闪断，换新连接重试一次：{}", name, label, e.getMessage());
+                    return read(QueryKind.HISTORY, label, work);
+                }
+                throw e;
+            }
         } finally {
             online.release();
         }
@@ -283,10 +312,36 @@ public final class OracleDb implements AutoCloseable {
         }
     }
 
+    private void evictQuietly(Connection c) {
+        if (ds instanceof HikariDataSource h) {
+            try {
+                h.evictConnection(c);
+            } catch (Exception ignore) {
+                // 连接已损坏，交由连接池清理
+            }
+        } else {
+            rollbackQuietly(c);
+        }
+    }
+
+    /** 识别 Oracle JDBC / Hikari 驱动内部因网络闪断抛出的运行时异常（例如 ojdbc19 的 this.accessors 为空 NPE）。 */
+    static boolean isDriverRuntimeFault(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            StackTraceElement[] st = t.getStackTrace();
+            if (st != null && st.length > 0) {
+                String cls = st[0].getClassName();
+                if (cls.startsWith("oracle.jdbc.") || cls.startsWith("oracle.net.") || cls.startsWith("com.zaxxer.hikari.")) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static void rollbackQuietly(Connection c) {
         try {
             c.rollback();
-        } catch (SQLException ignore) {
+        } catch (Exception ignore) {
             // 连接已经断了：Hikari 会把它扔掉
         }
     }

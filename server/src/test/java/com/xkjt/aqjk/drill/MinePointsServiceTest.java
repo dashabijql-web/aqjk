@@ -64,13 +64,17 @@ class MinePointsServiceTest {
                 3, 3, 2, kinds, new MineFacts.GasAt(0.15, 1.0, "1101采面回风", sCh4),
                 new MineFacts.GasAt(45.0, 24.0, "一采区轨道上山回风", sCo),
                 List.of(0.15), List.of(45.0), List.of(liveCo), List.of(live), List.of(), List.of(),
-                List.of(ch4, fan, co), List.of(st1, st2));
+                List.of(ch4, fan, co), List.of(st1, st2),
+                List.of(new MineFacts.TrendPeak(0.15, sCh4, "1101采面回风", "2026-12-13 13:55:00")),
+                List.of(new MineFacts.TrendPeak(45.0, sCo, "一采区轨道上山回风", "2026-12-13 13:55:00")));
         DbSnapshot snap = new DbSnapshot("sg", "陕甘库", 1L, Instant.now(), NOW,
                 DbSnapshot.Part.NEVER, DbSnapshot.Part.NEVER, DbSnapshot.Part.NEVER, DbSnapshot.Part.NEVER,
                 Map.of(XINAN, mf));
 
         MinePointsView view = MinePointsService.project(snap, mf, rules());
         assertThat(view.mine().code()).isEqualTo(XINAN);
+        assertThat(view.mine().ch4TrendPeaks()).hasSize(1);
+        assertThat(view.mine().ch4TrendPeaks().get(0).sensor()).isEqualTo(sCh4);
         assertThat(view.mine().ongoingAlarms()).isEqualTo(1);
         assertThat(view.mine().stationsTotal()).isEqualTo(2);
         assertThat(view.mine().stationsAbnormal()).isEqualTo(2); // st1 有报警(warn)，st2 直流备电(warn)

@@ -4,7 +4,7 @@
       <span><i class="now" />每小时报警</span>
       <span><i class="prev" />前一天同时段</span>
     </div>
-    <div ref="el" class="chart" />
+    <div ref="el" class="chart" :class="{ clickable: !empty }" />
     <!-- 授权的矿报警一个都没载入（A6：数全是 null）：不画贴地的 0，写一句 -->
     <div v-if="empty" class="empty">报警数据未载入</div>
   </div>
@@ -15,11 +15,37 @@ import { ref, computed } from 'vue'
 import { useChart, tooltipStyle } from '../../utils/echarts'
 import { NUM_FONT } from '../../config/fonts'
 import { T, onIntroAt } from '../../composables/useIntro'
+import { parseWallMs, fmtWallMs, beijingNowMs } from '../../utils/historyWindow'
 
-const props = defineProps({ trend: { type: Array, required: true } })
+const props = defineProps({
+  trend: { type: Array, required: true },
+  updateTime: { type: String, default: '' },
+})
+const emit = defineEmits(['select-hour'])
 const el = ref(null)
 const empty = computed(() => props.trend.every((t) => t.alarm == null))
 const n = (v) => (v == null ? '—' : v)
+
+let lastClickAt = 0
+function triggerHour(idx) {
+  if (empty.value || idx < 0 || idx >= props.trend.length) return
+  const nowClick = Date.now()
+  if (nowClick - lastClickAt < 350) return
+  lastClickAt = nowClick
+  const t = props.trend[idx]
+  const refMs = parseWallMs(props.updateTime)
+  const baseMs = Number.isFinite(refMs) ? refMs : beijingNowMs()
+  const curHourMs = Math.floor(baseMs / 3600_000) * 3600_000
+  const startMs = curHourMs - (props.trend.length - 1 - idx) * 3600_000
+  const endMs = startMs + 3600_000
+  emit('select-hour', {
+    from: fmtWallMs(startMs),
+    to: fmtWallMs(endMs),
+    alarm: t.alarm || 0,
+    fault: t.fault || 0,
+    hour: t.hour,
+  })
+}
 
 // 冷色：历史统计不用红橙；实线是近 24 小时，虚线是再往前 24 小时
 const { replay } = useChart(el, () => ({
@@ -31,7 +57,7 @@ const { replay } = useChart(el, () => ({
     axisPointer: { type: 'line', lineStyle: { color: 'rgba(140, 220, 255, 0.4)' } },
     formatter: (ps) => {
       const t = props.trend[ps[0].dataIndex]
-      return `${t.hour.replace('时', ':00')} 起这一小时<br/>报警 <b>${n(t.alarm)}</b>（前一天 ${n(t.alarmPrev)}）<br/><span style="color:#8fb0d2">设备故障 ${n(t.fault)}</span>`
+      return `${t.hour.replace('时', ':00')} 起这一小时<br/>报警 <b>${n(t.alarm)}</b>（前一天 ${n(t.alarmPrev)}）<br/><span style="color:#8fb0d2">设备故障 ${n(t.fault)}</span><br/><span style="color:#4fd8ff;font-size:12px">点击查看该小时明细 ›</span>`
     },
   },
   xAxis: {
@@ -78,7 +104,17 @@ const { replay } = useChart(el, () => ({
       },
     },
   ],
-}), () => props.trend)
+}), () => props.trend, (chart) => {
+  const onTap = (params) => {
+    const pt = [params.offsetX, params.offsetY]
+    if (!chart.containPixel('grid', pt)) return
+    const coord = chart.convertFromPixel({ seriesIndex: 1 }, pt)
+    const idx = Array.isArray(coord) ? Math.round(coord[0]) : -1
+    triggerHour(idx)
+  }
+  chart.getZr().on('click', onTap)
+  chart.getZr().on('dblclick', onTap)
+})
 // 入场（⑥）：左翼第 2 块滑进来时折线从左往右重画一遍
 onIntroAt(T.wing + T.wingStep, replay)
 </script>
@@ -90,5 +126,6 @@ onIntroAt(T.wing + T.wingStep, replay)
 .legend i { width: 14px; height: 0; border-top: 2px solid #4fd8ff; }
 .legend i.prev { border-top: 1.5px dashed rgba(150, 175, 205, 0.8); }
 .chart { position: absolute; inset: 0; }
+.chart.clickable { cursor: pointer; }
 .empty { position: absolute; left: 30px; right: 8px; top: 30px; bottom: 24px; display: flex; align-items: center; justify-content: center; font-size: 14px; letter-spacing: 1px; color: var(--data-light); }
 </style>

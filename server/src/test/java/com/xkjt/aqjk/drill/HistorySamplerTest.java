@@ -61,19 +61,34 @@ class HistorySamplerTest {
     }
 
     @Test
-    void 开关量跳变压缩只留首尾与变化点() {
-        List<RawPoint> sw = List.of(
-                new RawPoint(T0, 1.0, "1", 0, false),
-                new RawPoint(T0.plusMinutes(1), 1.0, "1", 0, false),
-                new RawPoint(T0.plusMinutes(2), 1.0, "1", 0, false),
-                new RawPoint(T0.plusMinutes(3), 0.0, "0", 0, false),
-                new RawPoint(T0.plusMinutes(4), 0.0, "0", 0, false),
-                new RawPoint(T0.plusMinutes(5), 1.0, "1", 0, false),
-                new RawPoint(T0.plusMinutes(6), 1.0, "1", 0, false));
+    void 开关量跳变压缩只留首尾与变化点_且持续30分钟状态不变绝不误标成断线() {
+        List<RawPoint> sw = new ArrayList<>();
+        // 连续 30 分钟每分钟一条正常“有风”读数（无任何断线）
+        for (int m = 0; m < 30; m++) sw.add(new RawPoint(T0.plusMinutes(m), 1.0, "1", 0, false));
+        // 第 30～31 分钟变“无风”
+        sw.add(new RawPoint(T0.plusMinutes(30), 0.0, "0", 0, false));
+        sw.add(new RawPoint(T0.plusMinutes(31), 0.0, "0", 0, false));
+        // 第 32～46 分钟恢复“有风”
+        for (int m = 32; m <= 46; m++) sw.add(new RawPoint(T0.plusMinutes(m), 1.0, "1", 0, false));
+
         SampledRaw r = HistorySampler.compressSwitchRaw(sw);
         assertThat(r.downsampled()).isTrue();
         assertThat(r.points()).extracting(RawPoint::time).containsExactly(
-                T0, T0.plusMinutes(3), T0.plusMinutes(5), T0.plusMinutes(6));
+                T0, T0.plusMinutes(30), T0.plusMinutes(32), T0.plusMinutes(46));
+        assertThat(r.points()).noneMatch(RawPoint::gapAfter);
+
+        // 真正存在 25 分钟原始静默停传时，仍需准确保留断弧前后两点并标 gapAfter=true
+        List<RawPoint> withGap = List.of(
+                new RawPoint(T0, 1.0, "1", 0, false),
+                new RawPoint(T0.plusMinutes(1), 1.0, "1", 0, false),
+                new RawPoint(T0.plusMinutes(26), 1.0, "1", 0, false),
+                new RawPoint(T0.plusMinutes(27), 1.0, "1", 0, false));
+        SampledRaw rg = HistorySampler.compressSwitchRaw(withGap);
+        assertThat(rg.points()).extracting(RawPoint::time).containsExactly(
+                T0, T0.plusMinutes(1), T0.plusMinutes(26), T0.plusMinutes(27));
+        assertThat(rg.points().get(0).gapAfter()).isFalse();
+        assertThat(rg.points().get(1).gapAfter()).isTrue();
+        assertThat(rg.points().get(2).gapAfter()).isFalse();
     }
 
     @Test

@@ -33,11 +33,15 @@
         </section>
         <section style="--i: 1">
           <WingTitle title="近 24 小时报警" :sub="trendSub.text" :sub-class="trendSub.cls" :sub-title="trendSub.title" />
-          <TrendChart :trend="data.trend24h" />
+          <TrendChart
+            :trend="data.trend24h"
+            :update-time="data.updateTime"
+            @select-hour="(h) => drill.openAlarms({ from: h.from, to: h.to, level: h.alarm > 0 ? 'alarm' : (h.fault > 0 ? 'fault' : 'all'), tab: 'list' })"
+          />
         </section>
         <PatrolCard class="patrol" style="--i: 2" :mine="focusMine" :alarms="data.alarms" :mines="data.mines" :index="focusIndex" :total="data.mines.length" :paused="paused" :period="wait" :cycle="cycle" :update-time="data.updateTime" :db="focusMine && H.byDb.value[focusMine.db]"
           @mouseenter="hoverCard = true" @mouseleave="hoverCard = false"
-          @pop-hover="(ms) => popHover('patrol', focus, ms)" @pop-pin="popPin('patrol', focus)" @pop-leave="popLeave" @open-mine="drill.openMine" />
+          @pop-hover="(ms) => popHover('patrol', focus, ms)" @pop-pin="popPin('patrol', focus)" @pop-leave="popLeave" @open-mine="drill.openMine" @open-history="drill.openHistory" />
       </aside>
 
       <!-- 地图下方：传感器在线（2026-12-09 领导要） -->
@@ -154,6 +158,7 @@ import MagnifierLens from '../components/a/MagnifierLens.vue'
 import CommandDeck from '../components/drill/CommandDeck.vue'
 import BriefDeck from '../components/drill/BriefDeck.vue'
 import { liveOf, platformLive } from '../utils/alarmText'
+import { resolveAlarmSensor, computeAlarmWindow } from '../utils/historyWindow'
 import { useAlarmMoment } from '../composables/useAlarmMoment'
 import { useStatNotice } from '../composables/useStatNotice'
 import { provideIntro, introVars, T } from '../composables/useIntro'
@@ -178,26 +183,17 @@ const emit = defineEmits(['toggle-sound', 'logout', 'auth-lost'])
 const drill = useDrill()
 const deckAnyOpen = computed(() => drill.open.value || drill.briefOpen.value)
 
-function shiftMinStr(ts, deltaMin) {
-  if (!ts) return null
-  const d = new Date(ts.replace(' ', 'T'))
-  if (Number.isNaN(d.getTime())) return null
-  d.setMinutes(d.getMinutes() + deltaMin)
-  const p = (n) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
-}
-
 function openAlarmHistory(a) {
   if (!a) return
   const mineCode = a.mineCode || a.mine
   const mineName = a.mineName || ''
-  const sensor = a.sensorCode || a.sensor || (mineCode ? `${mineCode}01${typeof a.value === 'number' ? 'MN' : 'KG'}${a.sensorType || '0004'}01` : '')
+  const sensor = resolveAlarmSensor(a, { mock: props.mock })
   if (!sensor) {
     if (mineCode) drill.openMine(mineCode, mineName)
     return
   }
-  const from = shiftMinStr(a.start, -30)
-  const to = a.end ? shiftMinStr(a.end, 30) : shiftMinStr(a.start, 60)
+  const { from, to } = computeAlarmWindow(a, data.value?.updateTime)
+  const focusLabel = a.type === '001' && typeof a.value === 'string' ? a.value : (a.typeName || '报警')
   drill.openHistory({
     mineCode,
     mineName,
@@ -206,7 +202,7 @@ function openAlarmHistory(a) {
     from,
     to,
     focusTime: a.start,
-    focusLabel: a.typeName || '报警',
+    focusLabel,
     alarmWindow: true,
     preset: 'alarm',
   })

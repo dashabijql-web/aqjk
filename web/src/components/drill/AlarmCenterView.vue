@@ -303,6 +303,7 @@ import { echarts, tooltipStyle } from '../../utils/echarts'
 import { REGIONS } from '../../config/mines'
 import { fetchAlarms, fetchBriefs } from '../../api/drill'
 import { duration } from '../../utils/format'
+import { computeAlarmWindow, formatAlarmTag } from '../../utils/historyWindow'
 import TacticalSelect from './ui/TacticalSelect.vue'
 import ToggleSwitch from './ui/ToggleSwitch.vue'
 import SegmentedBar from './ui/SegmentedBar.vue'
@@ -314,6 +315,8 @@ const props = defineProps({
   initialTab: { type: String, default: 'list' },
   initialLevel: { type: String, default: 'alarm' },
   initialStatus: { type: String, default: 'all' },
+  initialFrom: { type: String, default: '' },
+  initialTo: { type: String, default: '' },
   screenData: { type: Object, default: null },
   mock: Boolean,
 })
@@ -477,17 +480,8 @@ function toggleExpand(k) {
   expandedKey.value = expandedKey.value === k ? null : k
 }
 
-function shiftMin(ts, delta) {
-  if (!ts) return null
-  const d = new Date(ts.replace(' ', 'T'))
-  if (Number.isNaN(d.getTime())) return null
-  d.setMinutes(d.getMinutes() + delta)
-  return fmtDt(d)
-}
-
 function openCurve(r) {
-  const from = shiftMin(r.start, -30)
-  const to = r.end ? shiftMin(r.end, 30) : shiftMin(r.start, 60)
+  const { from, to } = computeAlarmWindow(r, props.screenData?.updateTime)
   emit('open-history', {
     mineCode: r.mine,
     mineName: r.mineName,
@@ -496,7 +490,7 @@ function openCurve(r) {
     from,
     to,
     focusTime: r.start,
-    focusLabel: `${r.sensorTypeName}${r.typeName}`,
+    focusLabel: formatAlarmTag(r.sensorTypeName, r.typeName),
     alarmWindow: true,
     preset: 'alarm',
   })
@@ -767,9 +761,17 @@ watch(activeTab, async (t) => {
 })
 
 onMounted(async () => {
-  const r = computeRange('24h')
-  rangeFrom.value = r.from
-  rangeTo.value = r.to
+  if (props.initialFrom && props.initialTo) {
+    timePreset.value = 'custom'
+    rangeFrom.value = props.initialFrom
+    rangeTo.value = props.initialTo
+    customFrom.value = toInputDt(props.initialFrom)
+    customTo.value = toInputDt(props.initialTo)
+  } else {
+    const r = computeRange('24h')
+    rangeFrom.value = r.from
+    rangeTo.value = r.to
+  }
   loadAlarms()
   try {
     const b = await fetchBriefs(props.mock, props.screenData)

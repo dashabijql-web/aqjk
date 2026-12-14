@@ -157,4 +157,17 @@ public final class SensorTypes {
     public static boolean analog(String type) {
         return type != null && (type.startsWith("0") || type.startsWith("3"));
     }
+
+    /**
+     * 报警/故障显示名：开关量的 001 报警优先用国家标准真实报警状态词（如风门“开”、风筒“无风”、局扇“停”），
+     * 不再笼统写成“超限”；4002 电源状态仍保留“供电异常”。
+     */
+    public static String eventTypeName(String alarmType, String sensorType) {
+        if (Codes.T_OVER.equals(alarmType) && !analog(sensorType)
+                && (sensorType == null || !Codes.FAULT_SENSOR_TYPES.contains(sensorType))) {
+            String text = alarmText(sensorType);
+            if (text != null && !text.isBlank()) return text;
+        }
+        return Codes.typeName(alarmType, sensorType);
+    }
 }

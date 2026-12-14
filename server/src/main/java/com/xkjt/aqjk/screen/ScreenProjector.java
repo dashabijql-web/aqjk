@@ -36,6 +36,7 @@ import com.xkjt.aqjk.screen.Incidents.Repeat;
 import com.xkjt.aqjk.screen.MineFacts.GasAt;
 import com.xkjt.aqjk.screen.MineFacts.KindCount;
 import com.xkjt.aqjk.screen.MineFacts.LiveAlarm;
+import com.xkjt.aqjk.screen.MineFacts.TrendPeak;
 import com.xkjt.aqjk.screen.ScreenView.AlarmRow;
 import com.xkjt.aqjk.screen.ScreenView.DbHealth;
 import com.xkjt.aqjk.screen.ScreenView.GasNow;
@@ -242,7 +243,9 @@ public class ScreenProjector {
                 known ? f.sensors() : null, known ? f.sensorsOnline() : null, known ? f.stations() : null,
                 alarmNow, faultNow, day == null ? null : day.alarmToday(), day == null ? null : day.faultToday(), ch4, co,
                 f == null ? nulls() : align(f.ch4Trend(), s.now(), now), f == null ? nulls() : align(f.coTrend(), s.now(), now),
-                events == null ? null : AlarmTally.gasOver(events, SensorKind.CO, now, HOURS, merge), coLine, before, removed);
+                events == null ? null : AlarmTally.gasOver(events, SensorKind.CO, now, HOURS, merge), coLine, before, removed,
+                f == null ? nullPeaks() : alignList(f.ch4TrendPeaks(), s.now(), now),
+                f == null ? nullPeaks() : alignList(f.coTrendPeaks(), s.now(), now));
     }
 
     private static Double positive(Double v) {
@@ -275,19 +278,28 @@ public class ScreenProjector {
      * 后面补 null——那几个小时没数据）。
      */
     static List<Double> align(List<Double> trend, LocalDateTime snapNow, LocalDateTime now) {
+        return alignList(trend, snapNow, now);
+    }
+
+    static <T> List<T> alignList(List<T> trend, LocalDateTime snapNow, LocalDateTime now) {
+        if (trend == null) return Collections.unmodifiableList(Collections.nCopies(HOURS, null));
         long shift = ChronoUnit.HOURS.between(snapNow.truncatedTo(ChronoUnit.HOURS), now.truncatedTo(ChronoUnit.HOURS));
         if (shift == 0) return trend;
         int n = trend.size();
-        Double[] out = new Double[n];
+        List<T> out = new ArrayList<>(Collections.nCopies(n, null));
         for (int i = 0; i < n; i++) {
             long j = i + shift;
-            if (j >= 0 && j < n) out[i] = trend.get((int) j);
+            if (j >= 0 && j < n) out.set(i, trend.get((int) j));
         }
-        return Collections.unmodifiableList(Arrays.asList(out));
+        return Collections.unmodifiableList(out);
     }
 
     private static List<Double> nulls() {
         return Collections.unmodifiableList(Arrays.asList(new Double[HOURS]));
+    }
+
+    private static List<TrendPeak> nullPeaks() {
+        return Collections.unmodifiableList(Arrays.asList(new TrendPeak[HOURS]));
     }
 
     // ---- kpi、片区 ----
@@ -441,7 +453,7 @@ public class ScreenProjector {
                 e.gas() == null ? null : e.gas().key, List.copyOf(companions), st, SensorTypes.name(st, e.gas()), e.address(),
                 value, SensorTypes.unit(e.unit(), st, e.gas()), SensorTypes.analog(st) ? e.alarmValue() : null, DbTime.fmt(e.start()), end,
                 seconds, ongoing, e.source(), e.unreported(), ongoing ? null : e.closeReason(), times, DbTime.fmt(firstStart), estimated, readingLost, recoveredSince, mergedFrom,
-                e.low() && e.alarmValue() != null);
+                e.low() && e.alarmValue() != null, e.sensor());
     }
 
     private static String level(Level lv) {

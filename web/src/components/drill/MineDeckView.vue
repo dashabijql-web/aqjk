@@ -117,14 +117,25 @@
         <!-- 24 小时气体浓度波形 -->
         <section class="gas-card hud-panel stagger-item" style="--si:1">
           <div class="sec-hd">
-            <div class="ttl">近 24 小时全矿气体浓度峰值波形</div>
+            <div class="ttl">
+              近 24 小时全矿气体浓度峰值波形
+              <span class="sub">悬停看测点 · 点击直查曲线</span>
+            </div>
             <div class="gas-ctrl">
-              <span class="peak-readout">
+              <button
+                type="button"
+                class="peak-readout"
+                :class="{ clickable: !!gasPeak.peak?.sensor }"
+                :disabled="!gasPeak.peak?.sensor"
+                :title="gasPeak.peak?.address ? `峰值测点：${gasPeak.peak.address}（点击直查该测点 24h 曲线）` : ''"
+                @click="openTrendPeak(gasPeak.peak)"
+              >
                 24h 峰值
                 <b class="num" :class="{ over: gasPeak.over }">{{ gasPeak.text }}</b>
                 <small>{{ gasKind === 'ch4' ? '%CH4' : 'ppm' }}</small>
                 <template v-if="gasLimit"> · 报警线 <span class="num">{{ gasLimit }}</span></template>
-              </span>
+                <span v-if="gasPeak.peak?.sensor" class="pk-go">查曲线 ›</span>
+              </button>
               <SegmentedBar
                 v-model="gasKind"
                 size="sm"
@@ -135,7 +146,7 @@
               />
             </div>
           </div>
-          <div ref="gasChartEl" class="gas-chart" />
+          <div ref="gasChartEl" class="gas-chart" :class="{ clickable: hasClickableGasPeak }" />
         </section>
 
         <!-- 7 类重点传感器在线阵列（点击直达全矿测点筛选） -->
@@ -182,7 +193,7 @@
               :class="[a.level === 'FAULT' ? 'fault' : 'alarm', { derived: a.unreported }]"
             >
               <div class="ac-r1">
-                <span class="st-pill" :class="a.level === 'FAULT' ? 'fault' : 'alarm'">{{ a.sensorTypeName }}{{ a.typeName }}</span>
+                <span class="st-pill" :class="a.level === 'FAULT' ? 'fault' : 'alarm'">{{ formatAlarmTag(a.sensorTypeName, a.typeName) }}</span>
                 <span v-if="a.unreported" class="st-pill alarm dashed">{{ a.source === 'STAT' ? '统计' : '实时值' }}</span>
                 <span v-if="a.repeatCount > 1" class="st-pill cyan num">反复 {{ a.repeatCount }} 次</span>
                 <span class="ac-dur num">已持续 {{ formatDur(a.durationSeconds) }}</span>
@@ -225,7 +236,7 @@
             <EmptyState v-if="!payload.recentEnded.length" compact title="近 24 小时暂无已结束报警" />
             <div v-for="e in payload.recentEnded" :key="e.key" class="end-row">
               <div class="er-r1">
-                <span class="st-pill" :class="e.level === 'FAULT' ? 'fault' : 'alarm'">{{ e.sensorTypeName }}{{ e.typeName }}</span>
+                <span class="st-pill" :class="e.level === 'FAULT' ? 'fault' : 'alarm'">{{ formatAlarmTag(e.sensorTypeName, e.typeName) }}</span>
                 <span v-if="e.unreported" class="st-pill alarm dashed">{{ e.source === 'STAT' ? '统计' : '实时值' }}</span>
                 <span v-if="e.repeatCount > 1" class="rep-mini num">×{{ e.repeatCount }}</span>
                 <span class="er-addr" :title="e.address">{{ e.address }}</span>
@@ -255,6 +266,32 @@
               >
                 {{ rf.label }}
               </button>
+              <button
+                type="button"
+                class="rule-toggle"
+                :class="{ open: anomRuleOpen }"
+                @click="anomRuleOpen = !anomRuleOpen"
+              >
+                {{ anomRuleOpen ? '收起规则 ▴' : '判定规则 ▾' }}
+              </button>
+            </div>
+            <div v-if="anomRuleOpen" class="rule-drawer">
+              <div class="rd-item">
+                <b>读数死数</b>
+                <span>模拟量持续收到新时间戳，但数值超过 <em>120 分钟</em>纹丝不动（甲烷/CO 正常 0 值基线自动豁免）。</span>
+              </div>
+              <div class="rd-item">
+                <b>频繁断线</b>
+                <span>近 24 小时内同一测点断线累计达 <em>5 次</em>及以上。</span>
+              </div>
+              <div class="rd-item">
+                <b>反复越限</b>
+                <span>近 24 小时内同一测点超限或断电累计达 <em>5 次</em>及以上。</span>
+              </div>
+              <div class="rd-item">
+                <b>数据停传</b>
+                <span>整矿上传中断，或矿井在线但单个测点超过 <em>120 分钟</em>无新读数。</span>
+              </div>
             </div>
             <EmptyState v-if="!filteredAnomalies.length" kind="calm" compact title="当前无待核查异常线索" sub="死数、频繁断线、反复越限与静默扫描均正常" />
             <div v-for="item in filteredAnomalies" :key="item.uid || item.id" class="anom-card" :class="item.severity?.toLowerCase()">
@@ -278,19 +315,41 @@
             </div>
           </div>
 
-          <!-- 页签 3：F0 突变试算（专利规避非 Pettitt 试算，严格独立） -->
+          <!-- 页签 3：F0 突变试算（严格与正式报警隔离） -->
           <div v-else class="dock-body deck-scroll">
             <div class="trial-banner">
-              <span class="st-pill cyan dashed">试算 · 不计入正式报警</span>
-              <span>采用非 Pettitt 稳健分段算法（{{ mutations?.ruleVersion || 'F0-v1' }}），仅作通风趋势辅助复核</span>
+              <span class="st-pill cyan dashed">试算 · 不计报警</span>
+              <span class="tb-txt">筛查未达报警线的异常飙升（读数突升 / 5分钟尖峰）</span>
+              <button
+                type="button"
+                class="rule-toggle"
+                :class="{ open: mutRuleOpen }"
+                @click="mutRuleOpen = !mutRuleOpen"
+              >
+                {{ mutRuleOpen ? '收起规则 ▴' : '判定规则 ▾' }}
+              </button>
+            </div>
+            <div v-if="mutRuleOpen" class="rule-drawer">
+              <div class="rd-item">
+                <b>读数突升 <small>每分钟原始读数 · 查近 6h</small></b>
+                <span>相邻 5 分钟内读数突然上涨（甲烷 ≥ <em>0.20%</em> 或 CO ≥ <em>5 ppm</em>），且涨幅达到该测点前 30 分钟正常晃动幅度（去掉最高/最低四分之一后的波动范围）的 <em>3 倍</em>以上。</span>
+              </div>
+              <div class="rd-item">
+                <b>5分钟尖峰 <small>5 分钟内最大值 · 查近 48h</small></b>
+                <span>矿上按秒统计的 5 分钟最大值，比前后相邻两段均值高出甲烷 ≥ <em>0.20%</em> 或 CO ≥ <em>5 ppm</em>，且前后两段平稳——专门抓两次每分钟采点之间一闪而过的短时尖峰。</span>
+              </div>
+              <div class="rd-item muted">
+                <b>统一排除</b>
+                <span>前后 <em>15 分钟</em>内已触发正式超限/断电，或处于标校、断线、设备故障期间的，一律不计入突变；结果仅作通风复核参考，不计入正式报警。</span>
+              </div>
             </div>
             <div v-if="mutations?.mineStatUnreliable" class="unreliable-note">
-              提示：本矿 5 分钟统计表存在重复/缺失，B 类与 C 类试算结果请结合 24h 原始曲线核对。
+              提示：本矿 5 分钟统计数据存在重复/缺失，「5分钟尖峰」请结合 24h 原始曲线核对。
             </div>
             <EmptyState v-if="!mutations?.items?.length" kind="calm" compact title="近 7 日未筛出显著气体突变样本" />
             <div v-for="m in (mutations?.items || [])" :key="m.uid || m.id" class="mut-card">
               <div class="mu-r1">
-                <span class="st-pill cyan">{{ m.typeName }}</span>
+                <span class="st-pill cyan" :title="mutationTip(m.type)">{{ m.typeName }}</span>
                 <span class="st-pill" :class="m.gasKind === 'CH4' ? 'normal' : 'fault'">{{ m.gasKind }}</span>
                 <span class="mu-delta num">
                   {{ fmtNum(m.baselineVal) }} → <b>{{ fmtNum(m.peakVal) }}</b>
@@ -438,6 +497,7 @@ import { echarts, tooltipStyle } from '../../utils/echarts'
 import { REGIONS } from '../../config/mines'
 import { fetchMinePoints, fetchMineAnomalies, fetchMineMutations } from '../../api/drill'
 import { duration } from '../../utils/format'
+import { computeAlarmWindow, parseWallMs, fmtWallMs, beijingNowMs, formatAlarmTag } from '../../utils/historyWindow'
 import SegmentedBar from './ui/SegmentedBar.vue'
 import TelemetryRing from './ui/TelemetryRing.vue'
 import StationMatrix from './ui/StationMatrix.vue'
@@ -462,6 +522,8 @@ const mutations = ref(null)
 const gasKind = ref('ch4')
 const intelTab = ref(props.initialTab || 'ended')
 const anomalyRuleFilter = ref('ALL')
+const anomRuleOpen = ref(false)
+const mutRuleOpen = ref(false)
 const selectedStation = ref('')
 const selectedType = ref(props.initialFilterType || 'all')
 const statusFilter = ref('all')
@@ -532,6 +594,12 @@ const gasSeries = computed(() => {
   if (!m) return []
   return (gasKind.value === 'ch4' ? m.ch4Trend : m.coTrend) || []
 })
+const gasPeaks = computed(() => {
+  const m = payload.value?.mine
+  if (!m) return []
+  return (gasKind.value === 'ch4' ? m.ch4TrendPeaks : m.coTrendPeaks) || []
+})
+const hasClickableGasPeak = computed(() => gasPeaks.value.some((p) => !!p?.sensor))
 const gasLimit = computed(() => {
   const m = payload.value?.mine
   if (!m) return null
@@ -539,11 +607,23 @@ const gasLimit = computed(() => {
   return m.coAt?.alarm > 0 ? m.coAt.alarm : 24
 })
 const gasPeak = computed(() => {
-  const vals = gasSeries.value.filter((x) => x != null)
-  if (!vals.length) return { text: '—', over: false }
-  const max = Math.max(...vals)
+  const list = gasSeries.value
+  let max = -Infinity
+  let maxIdx = -1
+  for (let i = 0; i < list.length; i++) {
+    const x = list[i]
+    if (x != null && x >= max) {
+      max = x
+      maxIdx = i
+    }
+  }
+  if (maxIdx < 0) return { text: '—', over: false, peak: null }
   const over = gasLimit.value != null && max >= gasLimit.value
-  return { text: gasKind.value === 'ch4' ? max.toFixed(2) : String(Math.round(max * 10) / 10), over }
+  return {
+    text: gasKind.value === 'ch4' ? max.toFixed(2) : String(Math.round(max * 10) / 10),
+    over,
+    peak: gasPeaks.value[maxIdx] || null,
+  }
 })
 
 const SUBTYPE_HINT = {
@@ -612,7 +692,16 @@ const filteredPoints = computed(() => {
       if (kw && !`${p.address} ${p.code} ${p.typeName}`.toLowerCase().includes(kw)) return false
       return true
     })
-    .sort((a, b) => (rank[a.statusState] ?? 9) - (rank[b.statusState] ?? 9))
+    .sort((a, b) => {
+      const dr = (rank[a.statusState] ?? 9) - (rank[b.statusState] ?? 9)
+      if (dr !== 0) return dr
+      if (a.analog && b.analog) {
+        const av = a.value ?? -Infinity
+        const bv = b.value ?? -Infinity
+        if (av !== bv) return bv - av
+      }
+      return 0
+    })
 })
 
 function isOver(g) { return !!(g && g.alarm > 0 && g.value >= g.alarm) }
@@ -620,14 +709,10 @@ function unitClean(u) { return u === '%CH4' ? '%' : (u || '') }
 function shortTime(ts) { return ts ? ts.slice(5, 16) : '—' }
 function formatDur(sec) { return sec == null ? '—' : duration(sec) }
 function fmtNum(v) { return v == null ? '—' : (Math.abs(v) < 5 ? Number(v).toFixed(2) : Number(v).toFixed(1)) }
-
-function shiftMinutes(ts, deltaMin) {
-  if (!ts) return null
-  const d = new Date(ts.replace(' ', 'T'))
-  if (Number.isNaN(d.getTime())) return null
-  d.setMinutes(d.getMinutes() + deltaMin)
-  const p = (n) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+function mutationTip(type) {
+  if (type === 'A_JUMP') return '每分钟原始读数在 5 分钟内突然上涨（甲烷 ≥0.20% 或 CO ≥5ppm，且超过平时晃动幅度的 3 倍），前后 15 分钟未触发报警'
+  if (type === 'B_SPIKE') return '矿上 5 分钟统计中的最大值突然冒尖（较前后两段高出甲烷 ≥0.20% 或 CO ≥5ppm），用于捕捉两次采点之间一闪而过的短时尖峰'
+  return ''
 }
 
 function openPointCurve(p) {
@@ -641,8 +726,7 @@ function openPointCurve(p) {
 }
 
 function openAlarmCurve(a) {
-  const from = shiftMinutes(a.start, -30)
-  const to = a.end ? shiftMinutes(a.end, 30) : shiftMinutes(a.start, 60)
+  const { from, to } = computeAlarmWindow(a, props.screenData?.updateTime)
   emit('open-history', {
     mineCode: props.mineCode,
     mineName: payload.value?.mine?.name || '',
@@ -651,15 +735,23 @@ function openAlarmCurve(a) {
     from,
     to,
     focusTime: a.start,
-    focusLabel: `${a.sensorTypeName}${a.typeName}`,
+    focusLabel: formatAlarmTag(a.sensorTypeName, a.typeName),
     alarmWindow: true,
     preset: 'alarm',
   })
 }
 
 function openFocusCurve(sensor, address, focusTime, focusLabel) {
-  const from = shiftMinutes(focusTime, -180)
-  const to = shiftMinutes(focusTime, 120)
+  const focusMs = parseWallMs(focusTime)
+  const refNow = parseWallMs(props.screenData?.updateTime)
+  const nowMs = Number.isFinite(refNow) ? refNow : beijingNowMs()
+  let from = null
+  let to = null
+  if (Number.isFinite(focusMs)) {
+    const endMs = Math.max(focusMs + 60 * 1000, Math.min(nowMs, focusMs + 120 * 60 * 1000))
+    from = fmtWallMs(focusMs - 180 * 60 * 1000)
+    to = fmtWallMs(endMs)
+  }
   emit('open-history', {
     mineCode: props.mineCode,
     mineName: payload.value?.mine?.name || '',
@@ -669,7 +761,7 @@ function openFocusCurve(sensor, address, focusTime, focusLabel) {
     to,
     focusTime,
     focusLabel,
-    preset: 'custom',
+    preset: from && to ? 'custom' : '24h',
   })
 }
 
@@ -748,12 +840,40 @@ function hourLabels(len) {
   })
 }
 
+function openTrendPeak(pk) {
+  if (!pk?.sensor) return
+  const m = payload.value?.mine
+  const unit = gasKind.value === 'ch4' ? '%' : 'ppm'
+  const valTxt = gasKind.value === 'ch4' ? Number(pk.value).toFixed(2) : Number(pk.value).toFixed(1)
+  emit('open-history', {
+    mineCode: props.mineCode,
+    mineName: m?.name || '',
+    sensor: pk.sensor,
+    address: pk.address || pk.sensor,
+    focusTime: pk.time || null,
+    focusLabel: `${gasKind.value === 'ch4' ? '甲烷' : 'CO'}峰值 ${valTxt}${unit}`,
+    preset: '24h',
+  })
+}
+
+function onGasChartClick(params) {
+  if (!gasChart) return
+  const pt = [params.offsetX, params.offsetY]
+  if (!gasChart.containPixel('grid', pt)) return
+  const coord = gasChart.convertFromPixel({ seriesIndex: 0 }, pt)
+  const idx = Array.isArray(coord) ? Math.round(coord[0]) : -1
+  if (idx < 0 || idx >= gasPeaks.value.length) return
+  openTrendPeak(gasPeaks.value[idx])
+}
+
 function renderGasChart() {
   if (!gasChartEl.value || props.mode !== 'overview') return
   if (!gasChart) {
     gasChart = echarts.init(gasChartEl.value)
+    gasChart.getZr().on('click', onGasChartClick)
   }
   const d = gasSeries.value
+  const peaks = gasPeaks.value
   const labels = hourLabels(d.length || 24)
   const unit = gasKind.value === 'ch4' ? '%' : 'ppm'
   const limit = gasLimit.value
@@ -782,11 +902,20 @@ function renderGasChart() {
         if (v == null || v === '-') return `<div style="color:#8fb0d2">${p.axisValue} · 无数据</div>`
         const over = limit != null && v >= limit
         const txt = gasKind.value === 'ch4' ? Number(v).toFixed(2) : Number(v).toFixed(1)
+        const pk = peaks[p.dataIndex]
+        const addrHtml = pk?.address
+          ? `<div style="color:#dff3ff;font-size:12.5px;margin-top:4px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">测点：${pk.address}</div>`
+          : ''
+        const clickHtml = pk?.sensor
+          ? `<div style="color:#6ee4ff;font-size:11.5px;margin-top:4px">点击直查该测点 24h 曲线 ›</div>`
+          : ''
         return `<div style="font-size:13px">
           <div style="color:#8fb0d2;margin-bottom:3px">${p.axisValue} 小时最高值</div>
           <div><b style="font-family:var(--num);font-size:18px;color:${over ? '#ff6b7f' : '#22e4ff'}">${txt}</b> ${unit}
           ${over ? '<span style="color:#ff6b7f;margin-left:6px">超限</span>' : ''}</div>
+          ${addrHtml}
           ${limit ? `<div style="color:#6f8aa8;font-size:12px;margin-top:2px">参考报警值 ${limit} ${unit}</div>` : ''}
+          ${clickHtml}
         </div>`
       },
     },
@@ -843,6 +972,7 @@ function renderGasChart() {
 
 function disposeChart() {
   if (gasChart) {
+    gasChart.getZr().off('click', onGasChartClick)
     gasChart.dispose()
     gasChart = null
   }
@@ -1055,9 +1185,30 @@ onBeforeUnmount(disposeChart)
 
 /* 24h 气体波形卡 */
 .gas-card { flex: 1; min-height: 248px; display: flex; flex-direction: column; padding: 13px 16px 10px; }
+.gas-card .ttl { display: flex; align-items: baseline; gap: 10px; }
+.gas-card .ttl .sub { font-size: 11.5px; font-weight: 400; color: var(--ink-4); }
 .gas-ctrl { display: flex; align-items: center; gap: 14px; }
-.peak-readout { font-size: 12.5px; color: var(--ink-3); }
+.peak-readout {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  padding: 2px 7px;
+  font-family: var(--cn);
+  font-size: 12.5px;
+  color: var(--ink-3);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  transition: border-color 0.15s, background 0.15s;
+}
+.peak-readout.clickable { cursor: pointer; }
+.peak-readout.clickable:hover {
+  background: rgba(34, 228, 255, 0.12);
+  border-color: rgba(79, 216, 255, 0.42);
+}
+.peak-readout .pk-go { margin-left: 5px; font-size: 11.5px; color: var(--st-cyan-soft); }
 .peak-readout b { font-size: 17px; color: var(--st-cyan); margin: 0 2px; }
+.gas-chart.clickable { cursor: pointer; }
 .peak-readout b.over { color: var(--st-alarm-hi); }
 .gas-chart { flex: 1; min-height: 190px; width: 100%; }
 
@@ -1199,6 +1350,45 @@ onBeforeUnmount(disposeChart)
   border: 1px dashed rgba(79, 216, 255, 0.35);
   border-radius: 2px;
 }
+.tb-txt { flex: 1; min-width: 0; }
+.rule-toggle {
+  flex: none;
+  margin-left: auto;
+  height: 22px;
+  padding: 0 8px;
+  font-family: var(--cn);
+  font-size: 11.5px;
+  color: var(--st-cyan-soft);
+  background: rgba(34, 228, 255, 0.1);
+  border: 1px solid rgba(79, 216, 255, 0.34);
+  border-radius: 2px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.rule-toggle:hover, .rule-toggle.open {
+  color: #fff;
+  background: rgba(34, 228, 255, 0.22);
+  border-color: var(--st-cyan);
+}
+.rule-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 11px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink-2);
+  background: rgba(6, 22, 48, 0.88);
+  border: 1px solid rgba(79, 216, 255, 0.28);
+  border-left: 2.5px solid var(--st-cyan);
+  border-radius: 2px;
+}
+.rd-item { display: flex; flex-direction: column; gap: 2px; }
+.rd-item b { font-size: 12px; font-weight: 600; color: var(--st-cyan-soft); }
+.rd-item b small { margin-left: 6px; font-size: 11px; font-weight: 400; color: var(--ink-4); }
+.rd-item em { font-style: normal; color: #fff; font-weight: 600; }
+.rd-item.muted { padding-top: 6px; border-top: 1px dashed rgba(79, 216, 255, 0.18); color: var(--ink-3); }
+.rd-item.muted b { color: var(--ink-2); }
 .unreliable-note {
   padding: 6px 9px;
   font-size: 12px;

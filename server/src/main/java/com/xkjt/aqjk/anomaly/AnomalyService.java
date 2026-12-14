@@ -97,6 +97,7 @@ public class AnomalyService {
         List<DbSnapshot> snaps = cache.internalSnapshots();
         if (snaps.isEmpty()) return 0;
         List<MutationHit> allHits = new ArrayList<>();
+        List<String> scannedMines = new ArrayList<>();
         LocalDateTime overallFrom = null, overallTo = null;
 
         for (DbSnapshot snap : snaps) {
@@ -123,17 +124,20 @@ public class AnomalyService {
                 if (mf.events() != null) {
                     for (AlarmEvent ev : mf.events()) {
                         if (!gasSensors.containsKey(ev.sensor())) continue;
-                        if (Codes.T_CALIBRATE.equals(ev.type()) || Codes.T_BREAK.equals(ev.type())
+                        if (Codes.T_OVER.equals(ev.type()) || Codes.T_CUTOFF.equals(ev.type())
+                                || Codes.T_CALIBRATE.equals(ev.type()) || Codes.T_BREAK.equals(ev.type())
                                 || Codes.T_STATION_POWER.equals(ev.type()) || Codes.T_STATION_DOWN.equals(ev.type())
                                 || Codes.T_OVER_RANGE.equals(ev.type())) {
                             LocalDateTime ms = ev.start().minus(GasMutationEngine.MASK_PAD);
-                            LocalDateTime me = (ev.end() != null ? ev.end() : ev.start().plusMinutes(30)).plus(GasMutationEngine.MASK_PAD);
+                            LocalDateTime rawEnd = ev.end() != null ? ev.end() : (to.isAfter(ev.start()) ? to : ev.start().plusMinutes(30));
+                            LocalDateTime me = rawEnd.plus(GasMutationEngine.MASK_PAD);
                             masksBySensor.computeIfAbsent(ev.sensor(), k -> new ArrayList<>()).add(new MaskWindow(ms, me));
                         }
                     }
                 }
             }
             if (gasSensors.isEmpty() || mineCodes.isEmpty()) continue;
+            scannedMines.addAll(mineCodes);
 
             // 按 6 小时礼貌分块拉取 5 分钟统计（走 STARTTIME 索引）
             Map<String, List<StatSample>> statsBySensor = new HashMap<>();
@@ -158,7 +162,7 @@ public class AnomalyService {
                 cur = next;
             }
 
-            // 执行 B 类（统计尖峰）与 C 类（非 Pettitt 基线换台阶），并挑选近 6 小时有波动的候选点查 A 类原始跳变
+            // 执行 B 类（统计尖峰），并挑选近 6 小时有波动的候选点查 A 类原始跳变（已下线 C 类小时均值基线换台阶）
             List<SensorContext> rawCandidates = new ArrayList<>();
             LocalDateTime rawFrom = to.minusHours(6);
             for (var entry : statsBySensor.entrySet()) {
@@ -167,7 +171,6 @@ public class AnomalyService {
                 List<MaskWindow> masks = masksBySensor.getOrDefault(ctx.sensorCode(), List.of());
                 List<StatSample> samples = entry.getValue();
                 allHits.addAll(GasMutationEngine.detectTypeB(ctx, samples, masks));
-                allHits.addAll(GasMutationEngine.detectTypeC(ctx, samples, masks));
 
                 double recentMax = -1, recentMin = Double.MAX_VALUE;
                 for (StatSample sp : samples) {
@@ -200,7 +203,7 @@ public class AnomalyService {
 
         if (overallFrom != null && overallTo != null) {
             store.saveMutationBatch(DbTime.fmt(overallFrom), DbTime.fmt(overallTo),
-                    GasMutationEngine.RULE_VERSION, allHits, System.currentTimeMillis());
+                    GasMutationEngine.RULE_VERSION, allHits, scannedMines, System.currentTimeMillis());
             log.info("F0 突变试算巡检完成（{} ~ {}，共检出试算样本 {} 条）",
                     DbTime.fmt(overallFrom), DbTime.fmt(overallTo), allHits.size());
         }
@@ -275,9 +278,8 @@ public class AnomalyService {
 
     static String mutationTypeName(GasMutationEngine.MutationType t) {
         return switch (t) {
-            case A_JUMP -> "A类 · 瞬时跳变";
-            case B_SPIKE -> "B类 · 统计尖峰";
-            case C_STEP -> "C类 · 基线换台阶";
+            case A_JUMP -> "读数突升";
+            case B_SPIKE -> "5分钟尖峰";
         };
     }
 }

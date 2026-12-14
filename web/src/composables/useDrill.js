@@ -61,6 +61,8 @@ export function useDrill() {
       tab: opts.tab || 'list',
       level: opts.level || 'alarm',
       status: opts.status || 'all',
+      from: opts.from || '',
+      to: opts.to || '',
     }
     stack.value = [frame]
   }

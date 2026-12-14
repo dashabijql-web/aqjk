@@ -171,6 +171,22 @@ class OracleDbTest {
         assertTrue(three.await(3, TimeUnit.SECONDS)); // 第一轮抛了异常，后面照样跑
     }
 
+    @Test
+    void onlineRetriesOnceOnTransientDisconnect() {
+        open();
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        jdbc.responder = sql -> {
+            if (attempts.incrementAndGet() == 1) {
+                throw new SQLException("ORA-12151: TNS:received bad packet type from network layer", "08006", 12151);
+            }
+            return List.<Object[]>of(new Object[] { "ok" });
+        };
+        List<String> res = db.online("测点历史报警", s -> s.list("select 1 from dual", rs -> rs.getString(1)));
+        assertEquals(List.of("ok"), res);
+        assertEquals(2, attempts.get());
+        assertEquals(0, db.health().failsInRow());
+    }
+
     private static void waitFor(java.util.function.BooleanSupplier cond) throws InterruptedException {
         long end = System.currentTimeMillis() + 3000;
         while (!cond.getAsBoolean()) {

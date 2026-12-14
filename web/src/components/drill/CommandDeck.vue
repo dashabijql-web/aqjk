@@ -90,12 +90,14 @@
 
             <AlarmCenterView
               v-else-if="current.view === 'alarms'"
-              key="alarms"
+              :key="'alarms-' + (current.from || '') + '-' + (current.to || '') + '-' + (current.level || '')"
               :initial-mine-code="current.mineCode"
               :initial-region="current.region"
               :initial-tab="current.tab"
               :initial-level="current.level"
               :initial-status="current.status"
+              :initial-from="current.from"
+              :initial-to="current.to"
               :screen-data="screenData"
               :mock="mock"
               @open-mine="(code, name) => $emit('open-mine', code, name)"

@@ -315,7 +315,7 @@ public class AlarmCenterService {
             out.add(new AlarmRow(
                     main.key(), main.mine(), mine == null ? main.mine() : mine.name(), mine == null ? "" : mine.region(),
                     main.sensor(), main.sensorType(), SensorTypes.name(main.sensorType(), main.gas()),
-                    main.address(), main.type(), Codes.typeName(main.type()), companions, main.level().name(),
+                    main.address(), main.type(), SensorTypes.eventTypeName(main.type(), main.sensorType()), companions, main.level().name(),
                     DbTime.fmt(main.start()), maxEnd == null ? null : DbTime.fmt(maxEnd), DbTime.fmt(first.start()),
                     ended, ongoing, carried, missingEnd, dur, displayVal, main.alarmValue(),
                     SensorTypes.unit(main.unit(), main.sensorType(), main.gas()), main.low(),
@@ -332,7 +332,7 @@ public class AlarmCenterService {
             out.add(new AlarmRow(
                     e.key(), e.mine(), mine == null ? e.mine() : mine.name(), mine == null ? "" : mine.region(),
                     e.sensor(), e.sensorType(), SensorTypes.name(e.sensorType(), e.gas()),
-                    e.address(), e.type(), Codes.typeName(e.type()), List.of(), "CALIBRATE",
+                    e.address(), e.type(), SensorTypes.eventTypeName(e.type(), e.sensorType()), List.of(), "CALIBRATE",
                     DbTime.fmt(e.start()), e.end() == null ? null : DbTime.fmt(e.end()), DbTime.fmt(e.start()),
                     e.ended(), false, false, missingEnd, dur, e.maxValue(), e.alarmValue(),
                     SensorTypes.unit(e.unit(), e.sensorType(), e.gas()), e.low(),

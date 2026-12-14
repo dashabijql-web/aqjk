@@ -150,6 +150,7 @@ class ScreenProjectorTest {
         assertThat(v.alarms()).hasSize(1);
         AlarmRow r = v.alarms().get(0);
         assertThat(r.type()).isEqualTo("001");
+        assertThat(r.sensorCode()).isEqualTo(c);
         assertThat(r.companions()).containsExactly("002");
         assertThat(r.value()).isEqualTo(289.0); // 已结束的模拟量给报警期间最大值
         assertThat(r.seconds()).isEqualTo(660L);

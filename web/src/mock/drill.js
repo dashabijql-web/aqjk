@@ -357,6 +357,18 @@ function generateMineCatalog(mine, screenData) {
       coAt: screenMine?.coAt || { value: Math.max(...coTrend.filter((x) => x != null), 0), alarm: 24, address: points.find((p) => p.type === '0004')?.address || '', sensor: points.find((p) => p.type === '0004')?.code },
       ch4Trend,
       coTrend,
+      ch4TrendPeaks: ch4Trend.map((v, i) => {
+        if (v == null) return null
+        const ch4Pts = points.filter((p) => p.type === '0001')
+        const pt = ch4Pts[i % Math.max(1, ch4Pts.length)]
+        return pt ? { value: v, sensor: pt.code, address: pt.address, time: fmtDt(new Date(now.getTime() - (ch4Trend.length - 1 - i) * 3600000)) } : null
+      }),
+      coTrendPeaks: coTrend.map((v, i) => {
+        if (v == null) return null
+        const coPts = points.filter((p) => p.type === '0004')
+        const pt = coPts[i % Math.max(1, coPts.length)]
+        return pt ? { value: v, sensor: pt.code, address: pt.address, time: fmtDt(new Date(now.getTime() - (coTrend.length - 1 - i) * 3600000)) } : null
+      }),
       kinds: [
         { kind: 'CH4', total: 68, online: 68 },
         { kind: 'CO', total: 42, online: 41 },
@@ -860,30 +872,22 @@ export function getMockMineMutations(mineCode, screenData) {
   const items = [
     {
       id: 201, uid: `B|${co.code}|1`, mine: mine.code, mineName: mine.name, sensor: co.code, sensorType: '0004',
-      address: co.address, gasKind: 'CO', type: 'B_SPIKE', typeName: 'B类 · 统计尖峰',
+      address: co.address, gasKind: 'CO', type: 'B_SPIKE', typeName: '5分钟尖峰',
       eventTime: fmtDt(new Date(now.getTime() - 4.2 * 3600000)),
       baselineVal: 0.5, peakVal: 14.0, deltaVal: 13.5, alarmLimit: co.alarmMax || 24,
       statUnreliable: unreliable,
-      detail: `5 分钟统计峰值 14.00ppm 较相邻基线 0.50ppm 瞬时抬升 +13.50ppm（未达报警值 ${co.alarmMax || 24}ppm）`,
-    },
-    {
-      id: 202, uid: `C|${ch4.code}|2`, mine: mine.code, mineName: mine.name, sensor: ch4.code, sensorType: ch4.type,
-      address: ch4.address, gasKind: 'CH4', type: 'C_STEP', typeName: 'C类 · 基线换台阶',
-      eventTime: fmtDt(new Date(now.getTime() - 9.5 * 3600000)),
-      baselineVal: 0.11, peakVal: 0.21, deltaVal: 0.10, alarmLimit: ch4.alarmMax || 1.0,
-      statUnreliable: unreliable,
-      detail: '基线均值由前 6 小时 0.11%CH4 抬升至 0.21%CH4（变化 +0.10%CH4，持续 ≥2 小时）',
+      detail: `5 分钟内最大值 14.00ppm，较前后时段均值 0.50ppm 高出 +13.50ppm（未达报警值 ${co.alarmMax || 24}ppm）`,
     },
     {
       id: 203, uid: `A|${ch4.code}|3`, mine: mine.code, mineName: mine.name, sensor: ch4.code, sensorType: ch4.type,
-      address: ch4.address, gasKind: 'CH4', type: 'A_JUMP', typeName: 'A类 · 瞬时跳变',
+      address: ch4.address, gasKind: 'CH4', type: 'A_JUMP', typeName: '读数突升',
       eventTime: fmtDt(new Date(now.getTime() - 18.2 * 3600000)),
       baselineVal: 0.13, peakVal: 0.37, deltaVal: 0.24, alarmLimit: ch4.alarmMax || 1.0,
       statUnreliable: false,
-      detail: '读数在 60 秒内由 0.13%CH4 跃升至 0.37%CH4（增量 +0.24%CH4，未达报警值 1.00%CH4）',
+      detail: '60 秒内读数由 0.13%CH4 突升至 0.37%CH4（升幅 +0.24%CH4，未达报警值 1.00%CH4）',
     },
   ]
-  return { trialOnly: true, ruleVersion: 'F0-v1-non-pettitt', mineStatUnreliable: unreliable, total: items.length, items }
+  return { trialOnly: true, ruleVersion: 'F0-v2-ab', mineStatUnreliable: unreliable, total: items.length, items }
 }
 
 function buildMockBriefForOffset(daysAgo, screenData) {

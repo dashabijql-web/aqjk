@@ -71,8 +71,15 @@
       <div class="k sk"><span title="每小时的最高值">近 24 小时{{ curve.name }}最高</span>
         <!-- 统计没载入 / 停了（只影响这条曲线，第十二轮第 4 题）：峰值那里写一句 -->
         <span v-if="statsNote" class="pk" :class="{ dqs: statsNote.data }">{{ statsNote.text }}</span>
+        <button
+          v-else-if="curve.peak && curve.peak.meta?.sensor"
+          type="button"
+          class="pk pk-btn"
+          :title="`峰值测点：${curve.peak.meta.address || curve.peak.meta.sensor}（点击直达历史曲线）`"
+          @click.stop="openPeakCurve(curve.peak.meta)"
+        >峰值 <b :class="{ over: curve.peak.over }">{{ curve.peak.text }}</b> {{ curve.unit }}<template v-if="curve.peak.hour"> · {{ curve.peak.hour }}时</template> <em>›</em></button>
         <span v-else-if="curve.peak" class="pk">峰值 <b :class="{ over: curve.peak.over }">{{ curve.peak.text }}</b> {{ curve.unit }}<template v-if="curve.peak.hour"> · {{ curve.peak.hour }}时</template></span></div>
-      <div ref="el" class="chart" />
+      <div ref="el" class="chart" :class="{ clickable: curve.hasPeaks }" />
     </div>
     <div class="ft">
       <span v-if="rtFrozen" class="dqs">数据停于 {{ dq.rtP.stop }}（{{ lagText(dq.rtP.lag) }}）</span>
@@ -108,7 +115,7 @@ const props = defineProps({
   updateTime: { type: String, default: '' }, // 数据更新时间：曲线最后一个点是这一刻所在的整点（不用浏览器自己的钟，跨整点时差 1 分钟会错 1 小时）
   db: { type: Object, default: null }, // 这个矿所在库的状态（useDataHealth 的 dbHealth）：曲线载入了没有
 })
-defineEmits(['pop-hover', 'pop-pin', 'pop-leave', 'open-mine'])
+const emit = defineEmits(['pop-hover', 'pop-pin', 'pop-leave', 'open-mine', 'open-history'])
 const el = ref(null)
 const now = useNow()
 // 这个矿进行中的报警、故障（和右上、浮框一个取法）
@@ -157,9 +164,11 @@ const limit = (g) => (g && g.value && g.alarm > 0 ? g.alarm : null)
 // 新安和百贯沟的 CO 几乎每天超限，这时 CO 曲线更有用）；否则画甲烷
 const curve = computed(() => {
   const m = props.mine
-  if (!m) return { name: '甲烷', unit: '%', data: [] }
+  if (!m) return { name: '甲烷', unit: '%', co: false, data: [], peaks: [], hasPeaks: false, alarm: null, peak: null }
   const co = !!(m.coAt?.value > 0 || m.coAlarm24h > 0)
   const data = (co ? m.coTrend : m.ch4Trend) || []
+  const peaks = (co ? m.coTrendPeaks : m.ch4TrendPeaks) || []
+  const hasPeaks = peaks.some((p) => p?.sensor)
   // 甲烷的报警值（0.5～1.5%）比读数高几十倍，画出来曲线就压平了，不画；报警值是 0 或空的也不画、不判超限
   const alarm = co && m.coTrendAlarm > 0 ? m.coTrendAlarm : null
   let peak = null
@@ -168,10 +177,38 @@ const curve = computed(() => {
     const v = Math.max(...vals)
     const i = data.lastIndexOf(v)
     // 一整天都是 0：只写"峰值 0"，不写几点（说不上哪个小时最高）
-    peak = { text: co ? String(v) : v.toFixed(2), hour: v > 0 ? hourOf(i, data.length) : '', over: alarm != null && v >= alarm }
+    peak = {
+      text: co ? String(v) : v.toFixed(2),
+      hour: v > 0 ? hourOf(i, data.length) : '',
+      over: alarm != null && v >= alarm,
+      meta: peaks[i] || null,
+    }
   }
-  return { name: co ? ' CO ' : '甲烷', unit: co ? 'ppm' : '%', co, data, alarm, peak }
+  return { name: co ? ' CO ' : '甲烷', unit: co ? 'ppm' : '%', co, data, peaks, hasPeaks, alarm, peak }
 })
+
+let lastJumpAt = 0
+function openPeakCurve(pk) {
+  if (!pk?.sensor || !props.mine) return
+  const nowMs = Date.now()
+  if (nowMs - lastJumpAt < 350) return
+  lastJumpAt = nowMs
+  const { co, unit } = curve.value
+  const valTxt = co ? Number(pk.value).toFixed(1) : Number(pk.value).toFixed(2)
+  emit('open-history', {
+    mineCode: props.mine.code,
+    mineName: props.mine.name,
+    sensor: pk.sensor,
+    address: pk.address || pk.sensor,
+    focusTime: pk.time || null,
+    focusLabel: `${co ? 'CO' : '甲烷'}峰值 ${valTxt}${unit}`,
+    preset: '24h',
+  })
+}
+
+function escHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+}
 
 // 第 i 个点是几点（最后一个是当前这个小时）；不是今天的写"昨天"
 function hourOf(i, len) {
@@ -196,14 +233,18 @@ const { replay } = useChart(el, () => {
       position: (pt, _p, _d, _r, size) => [Math.min(Math.max(pt[0] - size.contentSize[0] / 2, 0), size.viewSize[0] - size.contentSize[0]), -size.contentSize[1] - 6],
       formatter: (ps) => {
         const p = ps[0]
-        const { co, unit, data: arr, alarm: am } = curve.value
+        const { co, unit, data: arr, peaks, alarm: am } = curve.value
         const v = p.value
         const h = `${hourOf(p.dataIndex, arr.length)}时`
         if (v == null || v === '-') return `${h} · <span style="color:#8fb0d2">无数据</span>`
         const over = am != null && v >= am
         const txt = co ? String(v) : Number(v).toFixed(2)
         const tail = am != null ? `<span style="color:#7f9cbd"> · 报警值 ${am} ${unit}</span>` : ''
-        return `${h} · 最高 <b style="font-family:var(--num);font-size:15px;color:${over ? '#ff6b7f' : '#f4faff'}">${txt}</b> ${unit}${over ? ' <span style="color:#ff6b7f">超限</span>' : ''}${tail}`
+        const pk = peaks[p.dataIndex]
+        const sensorLine = pk?.address
+          ? `<div style="margin-top:3px;font-size:12px;color:#8fe9ff;max-width:300px;white-space:normal;line-height:1.35">测点：${escHtml(pk.address)} <span style="color:#6f8aa8">· 点击/双击看曲线</span></div>`
+          : ''
+        return `<div>${h} · 最高 <b style="font-family:var(--num);font-size:15px;color:${over ? '#ff6b7f' : '#f4faff'}">${txt}</b> ${unit}${over ? ' <span style="color:#ff6b7f">超限</span>' : ''}${tail}</div>${sensorLine}`
       },
     },
     xAxis: { type: 'category', show: false, boundaryGap: false, data: d.map((_, i) => i) },
@@ -229,7 +270,18 @@ const { replay } = useChart(el, () => {
       data: d.map((v, i) => (v != null && d[i - 1] == null && d[i + 1] == null ? { value: v, itemStyle: { color: alarm != null && v >= alarm ? RED : CYAN } } : null)),
     }],
   }
-}, () => props.mine?.code + curve.value.co + curve.value.data.join() + curve.value.alarm)
+}, () => props.mine?.code + curve.value.co + curve.value.data.join() + curve.value.alarm + (curve.value.hasPeaks ? 1 : 0), (chart) => {
+  const handleTrigger = (params) => {
+    const pt = [params.offsetX, params.offsetY]
+    if (!chart.containPixel('grid', pt)) return
+    const coord = chart.convertFromPixel({ seriesIndex: 0 }, pt)
+    const idx = Array.isArray(coord) ? Math.round(coord[0]) : -1
+    if (idx < 0 || idx >= curve.value.peaks.length) return
+    openPeakCurve(curve.value.peaks[idx])
+  }
+  chart.getZr().on('click', handleTrigger)
+  chart.getZr().on('dblclick', handleTrigger)
+})
 // 入场（⑥）：左翼第 3 块（巡视卡）滑进来时小曲线重画一遍
 onIntroAt(T.wing + 2 * T.wingStep, replay)
 </script>
@@ -308,7 +360,19 @@ onIntroAt(T.wing + 2 * T.wingStep, replay)
 .sum.fault .sg { color: #ffc47e; }
 .spark { margin-top: 10px; }
 .chart { height: 46px; }
-.sk { display: flex; justify-content: space-between; white-space: nowrap; }
+.chart.clickable { cursor: pointer; }
+.sk { display: flex; justify-content: space-between; align-items: center; white-space: nowrap; }
+.pk-btn {
+  padding: 0;
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+.pk-btn em { font-style: normal; color: #4fd8ff; margin-left: 2px; }
+.pk-btn:hover { color: #ffffff; }
 .pk b { font-family: var(--num); font-size: 15px; font-weight: 600; color: #cfe6ff; }
 .pk b.over { color: #ff6b7f; }
 .pk.dqs { color: var(--data-light); }

@@ -57,28 +57,29 @@ public final class HistorySampler {
     }
 
     /**
-     * 开关量原始读数跳变压缩：只保留首点、状态或读数变化点、断弧前后点以及尾点。
+     * 开关量原始读数跳变压缩：先在完整原始序列上标注真实断线/超 15 分钟停传断弧，
+     * 再压缩连续相同状态（仅保留首尾、状态/读数跳变点、真实断弧前后点），
+     * 既优化前端渲染与列表阅读，又绝不把“正常持续不变超过 15 分钟”误标成断线。
      */
     public static SampledRaw compressSwitchRaw(List<RawPoint> sorted) {
         if (sorted == null || sorted.isEmpty()) return new SampledRaw(List.of(), 0, false);
         int rawCount = sorted.size();
+        List<RawPoint> marked = markRawGaps(sorted);
         List<RawPoint> kept = new ArrayList<>();
         RawPoint prev = null;
-        for (int i = 0; i < sorted.size(); i++) {
-            RawPoint cur = sorted.get(i);
+        for (int i = 0; i < marked.size(); i++) {
+            RawPoint cur = marked.get(i);
             boolean first = (i == 0);
-            boolean last = (i == sorted.size() - 1);
+            boolean last = (i == marked.size() - 1);
             boolean changed = prev != null && (!safeEq(prev.rawValue(), cur.rawValue()) || prev.status() != cur.status());
-            boolean gap = prev != null && Duration.between(prev.time(), cur.time()).compareTo(GAP_BREAK) > 0;
-            if (first || last || changed || gap) {
-                if (gap && prev != null && (kept.isEmpty() || kept.get(kept.size() - 1) != prev)) {
-                    kept.add(prev);
-                }
+            boolean afterRawGap = prev != null && prev.gapAfter();
+            boolean beforeRawGap = cur.gapAfter();
+            if (first || last || changed || afterRawGap || beforeRawGap) {
                 kept.add(cur);
             }
             prev = cur;
         }
-        return new SampledRaw(markRawGaps(kept), rawCount, kept.size() < rawCount);
+        return new SampledRaw(kept, rawCount, kept.size() < rawCount);
     }
 
     /**

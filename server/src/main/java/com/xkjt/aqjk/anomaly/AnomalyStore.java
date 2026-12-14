@@ -83,10 +83,24 @@ public class AnomalyStore {
         return jdbc.query(sql.toString(), (rs, i) -> findingRow(rs), params.toArray());
     }
 
-    /** 持久化一批 F0 突变试算命中（严格隔离在 gas_mutation_* 表，绝不写入 derived_alarm）。 */
+    /** 持久化一批 F0 突变试算命中（严格隔离在 gas_mutation_* 表，绝不写入 derived_alarm；同时清理已下线的历史 C 类记录及本次重算窗内失效旧样本）。 */
     public long saveMutationBatch(String fromTime, String toTime, String ruleVersion, List<MutationHit> hits, long nowMs) {
+        return saveMutationBatch(fromTime, toTime, ruleVersion, hits, List.of(), nowMs);
+    }
+
+    public long saveMutationBatch(String fromTime, String toTime, String ruleVersion, List<MutationHit> hits,
+            Collection<String> scannedMines, long nowMs) {
         int reliable = (int) hits.stream().filter(h -> !h.statUnreliable()).count();
         return db.tx().execute(st -> {
+            jdbc.update("DELETE FROM gas_mutation_hit WHERE mutation_type NOT IN ('A_JUMP', 'B_SPIKE')");
+            if (scannedMines != null && !scannedMines.isEmpty()) {
+                String marks = scannedMines.stream().map(x -> "?").collect(Collectors.joining(","));
+                List<Object> delParams = new ArrayList<>(scannedMines);
+                delParams.add(fromTime);
+                delParams.add(toTime);
+                jdbc.update("DELETE FROM gas_mutation_hit WHERE mine_code IN (" + marks + ") AND event_time >= ? AND event_time <= ?",
+                        delParams.toArray());
+            }
             jdbc.update("""
                     INSERT INTO gas_mutation_batch (from_time, to_time, rule_version, total_hits, reliable_hits, created_at)
                     VALUES (?, ?, ?, ?, ?, ?)""",
@@ -112,12 +126,12 @@ public class AnomalyStore {
         });
     }
 
-    /** 查询单矿 F0 突变试算命中列表（最新在前）。 */
+    /** 查询单矿 F0 突变试算命中列表（最新在前，仅返回仍在运行的 A/B 类）。 */
     public List<StoredMutation> listMutations(String mineCode, String typeFilter, int limit) {
         StringBuilder sql = new StringBuilder(
                 "SELECT id, hit_uid, mine_code, sensor_code, sensor_type, address, gas_kind, mutation_type,"
                 + " event_time, baseline_val, peak_val, delta_val, alarm_limit, stat_unreliable, detail"
-                + " FROM gas_mutation_hit WHERE mine_code = ?");
+                + " FROM gas_mutation_hit WHERE mine_code = ? AND mutation_type IN ('A_JUMP', 'B_SPIKE')");
         List<Object> params = new ArrayList<>();
         params.add(mineCode);
         if (typeFilter != null && !typeFilter.isBlank() && !"all".equalsIgnoreCase(typeFilter)) {

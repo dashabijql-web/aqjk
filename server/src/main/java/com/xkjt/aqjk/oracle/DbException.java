@@ -42,7 +42,10 @@ public class DbException extends RuntimeException {
             if (t instanceof SQLException s && s.getErrorCode() == 942) return Kind.MISSING_TABLE;
         if (e instanceof SQLTimeoutException || e.getErrorCode() == 1013) return Kind.TIMEOUT;
         String state = e.getSQLState();
-        if (e instanceof SQLTransientConnectionException || (state != null && state.startsWith("08")) || e.getErrorCode() == 17002)
+        int code = e.getErrorCode();
+        if (e instanceof SQLTransientConnectionException
+                || (state != null && state.startsWith("08"))
+                || code == 17002 || code == 17008 || code == 17410 || code == 12151 || code == 3113 || code == 3114)
             return Kind.UNAVAILABLE;
         return Kind.SQL;
     }
