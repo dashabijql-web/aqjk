@@ -68,7 +68,14 @@
       <template v-else>当前无进行中报警 · 今日报警 <b class="num">{{ mine.alarmToday ?? '—' }}</b> 次</template>
     </div>
     <div class="spark">
-      <div class="k sk"><span title="每小时的最高值">近 24 小时{{ curve.name }}最高</span>
+      <div class="k sk">
+        <span class="sk-l">
+          <span title="每小时的最高值">近 24h</span>
+          <span class="gas-sw" role="tablist">
+            <button type="button" :class="{ on: !curve.co }" @click.stop="manualGas = 'ch4'">甲烷<i v-if="curve.ch4Over" class="ov-dot" title="近 24h 甲烷曾达报警值" /></button>
+            <button type="button" :class="{ on: curve.co }" @click.stop="manualGas = 'co'">CO<i v-if="curve.coOver" class="ov-dot" title="近 24h CO 曾达报警值" /></button>
+          </span>
+        </span>
         <!-- 统计没载入 / 停了（只影响这条曲线，第十二轮第 4 题）：峰值那里写一句 -->
         <span v-if="statsNote" class="pk" :class="{ dqs: statsNote.data }">{{ statsNote.text }}</span>
         <button
@@ -95,7 +102,7 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useChart, tooltipStyle } from '../../utils/echarts'
 import { useNow, serverNow } from '../../composables/useNow'
 import { lagText } from '../../composables/useDataHealth'
@@ -160,17 +167,41 @@ const where = (g) => (g && g.value ? g.address || '' : '')
 // 报警值写在小标题后面（2026-12-12：原来跟在位置后面，位置一长就成了"报警值…"，看不到数）
 const limit = (g) => (g && g.value && g.alarm > 0 ? g.alarm : null)
 
-// 小曲线画甲烷还是 CO：此刻 CO 有读数、或近 24 小时有过 CO 超限，就画 CO（真实情况甲烷平时很低、
-// 新安和百贯沟的 CO 几乎每天超限，这时 CO 曲线更有用）；否则画甲烷
+// 小曲线手动切换（换矿时自动复位，由风险优先级自动决定默认展示甲烷还是 CO）
+const manualGas = ref(null)
+watch(() => props.mine?.code, () => { manualGas.value = null })
+
+function maxVal(arr) {
+  let max = null
+  for (const x of arr || []) {
+    if (x != null && (max == null || x > max)) max = x
+  }
+  return max
+}
+
+// 风险优先：甲烷 24h 曾超限最优先看甲烷；否则 CO 曾超限看 CO；均未超限时默认看甲烷（仅当甲烷为 0 且 CO ≥ 5ppm 时看 CO）
 const curve = computed(() => {
   const m = props.mine
-  if (!m) return { name: '甲烷', unit: '%', co: false, data: [], peaks: [], hasPeaks: false, alarm: null, peak: null }
-  const co = !!(m.coAt?.value > 0 || m.coAlarm24h > 0)
+  if (!m) return { name: '甲烷', unit: '%', co: false, ch4Over: false, coOver: false, data: [], peaks: [], hasPeaks: false, alarm: null, peak: null }
+  const ch4Limit = m.ch4At?.alarm > 0 ? m.ch4At.alarm : 1.0
+  const coLimit = m.coTrendAlarm > 0 ? m.coTrendAlarm : (m.coAt?.alarm > 0 ? m.coAt.alarm : 24)
+  const ch4Max = maxVal(m.ch4Trend)
+  const coMax = maxVal(m.coTrend)
+  const ch4Over = !!(over(m.ch4At) || (ch4Max != null && ch4Max >= ch4Limit))
+  const coOver = !!(over(m.coAt) || m.coAlarm24h > 0 || (coMax != null && coMax >= coLimit))
+  const autoCo = ch4Over
+    ? false
+    : coOver
+      ? true
+      : ((ch4Max == null || ch4Max <= 0) && ((m.coAt?.value || 0) >= 5 || (coMax != null && coMax >= 5)))
+  const co = manualGas.value != null ? manualGas.value === 'co' : autoCo
   const data = (co ? m.coTrend : m.ch4Trend) || []
   const peaks = (co ? m.coTrendPeaks : m.ch4TrendPeaks) || []
   const hasPeaks = peaks.some((p) => p?.sensor)
-  // 甲烷的报警值（0.5～1.5%）比读数高几十倍，画出来曲线就压平了，不画；报警值是 0 或空的也不画、不判超限
-  const alarm = co && m.coTrendAlarm > 0 ? m.coTrendAlarm : null
+  // 甲烷平时数值很低，仅在曾接近/超过报警值时画报警线避免把曲线压平；CO 照常画报警线
+  const alarm = co
+    ? (coLimit > 0 ? coLimit : null)
+    : (ch4Max != null && ch4Max >= ch4Limit * 0.5 ? ch4Limit : null)
   let peak = null
   const vals = data.filter((x) => x != null) // 缺数据的小时是 null，不参与峰值
   if (vals.length) {
@@ -184,7 +215,7 @@ const curve = computed(() => {
       meta: peaks[i] || null,
     }
   }
-  return { name: co ? ' CO ' : '甲烷', unit: co ? 'ppm' : '%', co, data, peaks, hasPeaks, alarm, peak }
+  return { name: co ? ' CO ' : '甲烷', unit: co ? 'ppm' : '%', co, ch4Over, coOver, data, peaks, hasPeaks, alarm, peak }
 })
 
 let lastJumpAt = 0
@@ -361,7 +392,39 @@ onIntroAt(T.wing + 2 * T.wingStep, replay)
 .spark { margin-top: 10px; }
 .chart { height: 46px; }
 .chart.clickable { cursor: pointer; }
-.sk { display: flex; justify-content: space-between; align-items: center; white-space: nowrap; }
+.sk { display: flex; justify-content: space-between; align-items: center; gap: 6px; white-space: nowrap; }
+.sk-l { display: inline-flex; align-items: center; gap: 6px; }
+.gas-sw {
+  display: inline-flex;
+  padding: 1px;
+  background: rgba(6, 20, 42, 0.72);
+  border: 1px solid rgba(79, 216, 255, 0.24);
+  border-radius: 2px;
+}
+.gas-sw button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  padding: 0 6px;
+  font-family: inherit;
+  font-size: 11.5px;
+  color: #7f9cbd;
+  background: transparent;
+  border: none;
+  border-radius: 1px;
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s;
+}
+.gas-sw button:hover { color: #dff3ff; }
+.gas-sw button.on { color: #f4faff; background: rgba(34, 228, 255, 0.22); }
+.ov-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #ff4d64;
+  box-shadow: 0 0 5px #ff4d64;
+}
 .pk-btn {
   padding: 0;
   font-family: inherit;

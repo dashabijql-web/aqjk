@@ -114,39 +114,53 @@
           </div>
         </section>
 
-        <!-- 24 小时气体浓度波形 -->
+        <!-- 24 小时气体浓度波形（甲烷 CH4 与一氧化碳 CO 左右双图同屏独立展示） -->
         <section class="gas-card hud-panel stagger-item" style="--si:1">
           <div class="sec-hd">
             <div class="ttl">
               近 24 小时全矿气体浓度峰值波形
-              <span class="sub">悬停看测点 · 点击直查曲线</span>
-            </div>
-            <div class="gas-ctrl">
-              <button
-                type="button"
-                class="peak-readout"
-                :class="{ clickable: !!gasPeak.peak?.sensor }"
-                :disabled="!gasPeak.peak?.sensor"
-                :title="gasPeak.peak?.address ? `峰值测点：${gasPeak.peak.address}（点击直查该测点 24h 曲线）` : ''"
-                @click="openTrendPeak(gasPeak.peak)"
-              >
-                24h 峰值
-                <b class="num" :class="{ over: gasPeak.over }">{{ gasPeak.text }}</b>
-                <small>{{ gasKind === 'ch4' ? '%CH4' : 'ppm' }}</small>
-                <template v-if="gasLimit"> · 报警线 <span class="num">{{ gasLimit }}</span></template>
-                <span v-if="gasPeak.peak?.sensor" class="pk-go">查曲线 ›</span>
-              </button>
-              <SegmentedBar
-                v-model="gasKind"
-                size="sm"
-                :items="[
-                  { value: 'ch4', label: '甲烷 CH4' },
-                  { value: 'co', label: '一氧化碳 CO' },
-                ]"
-              />
+              <span class="sub">甲烷与 CO 独立纵轴同屏对比 · 悬停看测点 · 点击直查曲线</span>
             </div>
           </div>
-          <div ref="gasChartEl" class="gas-chart" :class="{ clickable: hasClickableGasPeak }" />
+          <div class="gas-split">
+            <div class="gas-pane">
+              <div class="gp-hd">
+                <span class="gp-tag"><i class="gp-dot ch4" />甲烷 CH4</span>
+                <button
+                  type="button"
+                  class="peak-readout"
+                  :class="{ clickable: !!ch4Peak.peak?.sensor }"
+                  :disabled="!ch4Peak.peak?.sensor"
+                  :title="ch4Peak.peak?.address ? `峰值测点：${ch4Peak.peak.address}（点击直查该测点 24h 曲线）` : ''"
+                  @click="openTrendPeak('ch4', ch4Peak.peak)"
+                >
+                  24h 峰值 <b class="num" :class="{ over: ch4Peak.over }">{{ ch4Peak.text }}</b><small>%</small>
+                  <template v-if="ch4Limit"> · 报警线 <span class="num">{{ ch4Limit }}</span></template>
+                  <span v-if="ch4Peak.peak?.sensor" class="pk-go">查曲线 ›</span>
+                </button>
+              </div>
+              <div ref="ch4ChartEl" class="gas-chart" :class="{ clickable: hasCh4Peak }" />
+            </div>
+
+            <div class="gas-pane">
+              <div class="gp-hd">
+                <span class="gp-tag"><i class="gp-dot co" />一氧化碳 CO</span>
+                <button
+                  type="button"
+                  class="peak-readout"
+                  :class="{ clickable: !!coPeak.peak?.sensor }"
+                  :disabled="!coPeak.peak?.sensor"
+                  :title="coPeak.peak?.address ? `峰值测点：${coPeak.peak.address}（点击直查该测点 24h 曲线）` : ''"
+                  @click="openTrendPeak('co', coPeak.peak)"
+                >
+                  24h 峰值 <b class="num" :class="{ over: coPeak.over }">{{ coPeak.text }}</b><small>ppm</small>
+                  <template v-if="coLimit"> · 报警线 <span class="num">{{ coLimit }}</span></template>
+                  <span v-if="coPeak.peak?.sensor" class="pk-go">查曲线 ›</span>
+                </button>
+              </div>
+              <div ref="coChartEl" class="gas-chart" :class="{ clickable: hasCoPeak }" />
+            </div>
+          </div>
         </section>
 
         <!-- 7 类重点传感器在线阵列（点击直达全矿测点筛选） -->
@@ -519,7 +533,6 @@ const payload = ref(null)
 const anomalies = ref(null)
 const mutations = ref(null)
 
-const gasKind = ref('ch4')
 const intelTab = ref(props.initialTab || 'ended')
 const anomalyRuleFilter = ref('ALL')
 const anomRuleOpen = ref(false)
@@ -589,25 +602,21 @@ const kindCards = computed(() => {
   })
 })
 
-const gasSeries = computed(() => {
+const ch4Series = computed(() => payload.value?.mine?.ch4Trend || [])
+const coSeries = computed(() => payload.value?.mine?.coTrend || [])
+const ch4Peaks = computed(() => payload.value?.mine?.ch4TrendPeaks || [])
+const coPeaks = computed(() => payload.value?.mine?.coTrendPeaks || [])
+const hasCh4Peak = computed(() => ch4Peaks.value.some((p) => !!p?.sensor))
+const hasCoPeak = computed(() => coPeaks.value.some((p) => !!p?.sensor))
+const ch4Limit = computed(() => {
   const m = payload.value?.mine
-  if (!m) return []
-  return (gasKind.value === 'ch4' ? m.ch4Trend : m.coTrend) || []
+  return !m ? null : (m.ch4At?.alarm > 0 ? m.ch4At.alarm : 1.0)
 })
-const gasPeaks = computed(() => {
+const coLimit = computed(() => {
   const m = payload.value?.mine
-  if (!m) return []
-  return (gasKind.value === 'ch4' ? m.ch4TrendPeaks : m.coTrendPeaks) || []
+  return !m ? null : (m.coAt?.alarm > 0 ? m.coAt.alarm : 24)
 })
-const hasClickableGasPeak = computed(() => gasPeaks.value.some((p) => !!p?.sensor))
-const gasLimit = computed(() => {
-  const m = payload.value?.mine
-  if (!m) return null
-  if (gasKind.value === 'ch4') return m.ch4At?.alarm > 0 ? m.ch4At.alarm : 1.0
-  return m.coAt?.alarm > 0 ? m.coAt.alarm : 24
-})
-const gasPeak = computed(() => {
-  const list = gasSeries.value
+function calcGasPeak(kind, list, peaks, limit) {
   let max = -Infinity
   let maxIdx = -1
   for (let i = 0; i < list.length; i++) {
@@ -618,13 +627,15 @@ const gasPeak = computed(() => {
     }
   }
   if (maxIdx < 0) return { text: '—', over: false, peak: null }
-  const over = gasLimit.value != null && max >= gasLimit.value
+  const over = limit != null && max >= limit
   return {
-    text: gasKind.value === 'ch4' ? max.toFixed(2) : String(Math.round(max * 10) / 10),
+    text: kind === 'ch4' ? max.toFixed(2) : String(Math.round(max * 10) / 10),
     over,
-    peak: gasPeaks.value[maxIdx] || null,
+    peak: peaks[maxIdx] || null,
   }
-})
+}
+const ch4Peak = computed(() => calcGasPeak('ch4', ch4Series.value, ch4Peaks.value, ch4Limit.value))
+const coPeak = computed(() => calcGasPeak('co', coSeries.value, coPeaks.value, coLimit.value))
 
 const SUBTYPE_HINT = {
   '0001': '低浓',
@@ -807,13 +818,8 @@ async function loadAll(silent = false) {
     payload.value = pts
     anomalies.value = an
     mutations.value = mu
-    if (!silent) {
-      // 首次进入智能默认选择更有信息量的气体波形：如果 CO 有明显读数优先展示 CO
-      const hasCo = (pts.mine?.coAt?.value || 0) >= 8 || (pts.mine?.coTrend || []).some((v) => v != null && v >= 15)
-      gasKind.value = hasCo ? 'co' : 'ch4'
-    }
     await nextTick()
-    renderGasChart()
+    renderGasCharts()
   } catch (e) {
     if (seq !== reqSeq) return
     if (e.name === 'AuthLost') {
@@ -826,9 +832,12 @@ async function loadAll(silent = false) {
   }
 }
 
-// ---- 24h 气体波形 ECharts ----
-const gasChartEl = ref(null)
-let gasChart = null
+// ---- 24h 气体双波形 ECharts（左甲烷 CH4，右一氧化碳 CO） ----
+const ch4ChartEl = ref(null)
+const coChartEl = ref(null)
+let ch4Chart = null
+let coChart = null
+let lastPeakClickAt = 0
 
 function hourLabels(len) {
   const baseStr = payload.value?.mine?.dataTime || props.screenData?.updateTime
@@ -840,57 +849,57 @@ function hourLabels(len) {
   })
 }
 
-function openTrendPeak(pk) {
+function openTrendPeak(kind, pk) {
   if (!pk?.sensor) return
+  const nowClick = Date.now()
+  if (nowClick - lastPeakClickAt < 300) return
+  lastPeakClickAt = nowClick
   const m = payload.value?.mine
-  const unit = gasKind.value === 'ch4' ? '%' : 'ppm'
-  const valTxt = gasKind.value === 'ch4' ? Number(pk.value).toFixed(2) : Number(pk.value).toFixed(1)
+  const unit = kind === 'ch4' ? '%' : 'ppm'
+  const valTxt = kind === 'ch4' ? Number(pk.value).toFixed(2) : Number(pk.value).toFixed(1)
   emit('open-history', {
     mineCode: props.mineCode,
     mineName: m?.name || '',
     sensor: pk.sensor,
     address: pk.address || pk.sensor,
     focusTime: pk.time || null,
-    focusLabel: `${gasKind.value === 'ch4' ? '甲烷' : 'CO'}峰值 ${valTxt}${unit}`,
+    focusLabel: `${kind === 'ch4' ? '甲烷' : 'CO'}峰值 ${valTxt}${unit}`,
     preset: '24h',
   })
 }
 
-function onGasChartClick(params) {
-  if (!gasChart) return
-  const pt = [params.offsetX, params.offsetY]
-  if (!gasChart.containPixel('grid', pt)) return
-  const coord = gasChart.convertFromPixel({ seriesIndex: 0 }, pt)
-  const idx = Array.isArray(coord) ? Math.round(coord[0]) : -1
-  if (idx < 0 || idx >= gasPeaks.value.length) return
-  openTrendPeak(gasPeaks.value[idx])
+function bindGasClick(chart, kind, peaksRef) {
+  const onTap = (params) => {
+    const pt = [params.offsetX, params.offsetY]
+    if (!chart.containPixel('grid', pt)) return
+    const coord = chart.convertFromPixel({ seriesIndex: 0 }, pt)
+    const idx = Array.isArray(coord) ? Math.round(coord[0]) : -1
+    const peaks = peaksRef.value
+    if (idx < 0 || idx >= peaks.length) return
+    openTrendPeak(kind, peaks[idx])
+  }
+  chart.getZr().on('click', onTap)
+  chart.getZr().on('dblclick', onTap)
 }
 
-function renderGasChart() {
-  if (!gasChartEl.value || props.mode !== 'overview') return
-  if (!gasChart) {
-    gasChart = echarts.init(gasChartEl.value)
-    gasChart.getZr().on('click', onGasChartClick)
-  }
-  const d = gasSeries.value
-  const peaks = gasPeaks.value
+function renderOneGasChart(chart, kind, d, peaks, limit) {
   const labels = hourLabels(d.length || 24)
-  const unit = gasKind.value === 'ch4' ? '%' : 'ppm'
-  const limit = gasLimit.value
+  const unit = kind === 'ch4' ? '%' : 'ppm'
   const vals = d.filter((v) => v != null)
   const dataMax = vals.length ? Math.max(...vals) : 0
-  const showLimit = limit != null && (gasKind.value === 'co' || dataMax >= limit * 0.4)
+  const showLimit = limit != null && (kind === 'co' || dataMax >= limit * 0.4)
   const rawMax = showLimit
     ? Math.max(dataMax * 1.22, limit * 1.2)
-    : Math.max(gasKind.value === 'ch4' ? 0.35 : 10, dataMax * 1.32)
+    : Math.max(kind === 'ch4' ? 0.35 : 10, dataMax * 1.32)
   const yMax = rawMax <= 1 ? Math.ceil(rawMax * 10) / 10
     : rawMax <= 10 ? Math.ceil(rawMax)
       : rawMax <= 100 ? Math.ceil(rawMax / 10) * 10
         : Math.ceil(rawMax / 20) * 20
+  const baseColor = kind === 'ch4' ? '#22e4ff' : '#38c7ff'
 
-  gasChart.setOption({
+  chart.setOption({
     animationDuration: 460,
-    grid: { left: 46, right: 18, top: 22, bottom: 26 },
+    grid: { left: 40, right: 14, top: 18, bottom: 24 },
     tooltip: {
       ...tooltipStyle,
       trigger: 'axis',
@@ -901,7 +910,7 @@ function renderGasChart() {
         const v = p.value
         if (v == null || v === '-') return `<div style="color:#8fb0d2">${p.axisValue} · 无数据</div>`
         const over = limit != null && v >= limit
-        const txt = gasKind.value === 'ch4' ? Number(v).toFixed(2) : Number(v).toFixed(1)
+        const txt = kind === 'ch4' ? Number(v).toFixed(2) : Number(v).toFixed(1)
         const pk = peaks[p.dataIndex]
         const addrHtml = pk?.address
           ? `<div style="color:#dff3ff;font-size:12.5px;margin-top:4px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">测点：${pk.address}</div>`
@@ -910,8 +919,8 @@ function renderGasChart() {
           ? `<div style="color:#6ee4ff;font-size:11.5px;margin-top:4px">点击直查该测点 24h 曲线 ›</div>`
           : ''
         return `<div style="font-size:13px">
-          <div style="color:#8fb0d2;margin-bottom:3px">${p.axisValue} 小时最高值</div>
-          <div><b style="font-family:var(--num);font-size:18px;color:${over ? '#ff6b7f' : '#22e4ff'}">${txt}</b> ${unit}
+          <div style="color:#8fb0d2;margin-bottom:3px">${p.axisValue} ${kind === 'ch4' ? '甲烷' : 'CO'}最高值</div>
+          <div><b style="font-family:var(--num);font-size:18px;color:${over ? '#ff6b7f' : baseColor}">${txt}</b> ${unit}
           ${over ? '<span style="color:#ff6b7f;margin-left:6px">超限</span>' : ''}</div>
           ${addrHtml}
           ${limit ? `<div style="color:#6f8aa8;font-size:12px;margin-top:2px">参考报警值 ${limit} ${unit}</div>` : ''}
@@ -925,7 +934,7 @@ function renderGasChart() {
       data: labels,
       axisLine: { lineStyle: { color: 'rgba(79, 216, 255, 0.22)' } },
       axisTick: { show: false },
-      axisLabel: { color: '#7f9cbd', fontSize: 11, fontFamily: 'var(--num)', interval: 2 },
+      axisLabel: { color: '#7f9cbd', fontSize: 11, fontFamily: 'var(--num)', interval: 5 },
     },
     yAxis: {
       type: 'value',
@@ -940,7 +949,7 @@ function renderGasChart() {
       seriesIndex: 0,
       dimension: 1,
       pieces: [
-        { gte: -1, lt: limit ?? 1e6, color: '#22e4ff' },
+        { gte: -1, lt: limit ?? 1e6, color: baseColor },
         { gte: limit ?? 1e6, lte: 1e7, color: '#ff3d57' },
       ],
     },
@@ -948,13 +957,13 @@ function renderGasChart() {
       type: 'line',
       smooth: 0.35,
       symbol: 'circle',
-      symbolSize: 6,
+      symbolSize: 5,
       showSymbol: false,
       data: d,
-      lineStyle: { width: 2.2, shadowColor: 'rgba(34, 228, 255, 0.45)', shadowBlur: 8 },
+      lineStyle: { width: 2, shadowColor: 'rgba(34, 228, 255, 0.4)', shadowBlur: 6 },
       areaStyle: {
         color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-          { offset: 0, color: 'rgba(34, 228, 255, 0.32)' },
+          { offset: 0, color: 'rgba(34, 228, 255, 0.28)' },
           { offset: 0.85, color: 'rgba(34, 228, 255, 0.03)' },
           { offset: 1, color: 'rgba(34, 228, 255, 0)' },
         ]),
@@ -962,7 +971,7 @@ function renderGasChart() {
       markLine: showLimit ? {
         silent: true,
         symbol: 'none',
-        label: { formatter: `报警线 ${limit}${unit}`, color: '#ff8091', fontSize: 11, position: 'insideEndTop' },
+        label: { formatter: `报警线 ${limit}${unit}`, color: '#ff8091', fontSize: 10.5, position: 'insideEndTop' },
         lineStyle: { color: 'rgba(255, 61, 87, 0.65)', type: [4, 4], width: 1.2 },
         data: [{ yAxis: limit }],
       } : undefined,
@@ -970,11 +979,32 @@ function renderGasChart() {
   }, true)
 }
 
+function renderGasCharts() {
+  if (props.mode !== 'overview') return
+  if (ch4ChartEl.value) {
+    if (!ch4Chart) {
+      ch4Chart = echarts.init(ch4ChartEl.value)
+      bindGasClick(ch4Chart, 'ch4', ch4Peaks)
+    }
+    renderOneGasChart(ch4Chart, 'ch4', ch4Series.value, ch4Peaks.value, ch4Limit.value)
+  }
+  if (coChartEl.value) {
+    if (!coChart) {
+      coChart = echarts.init(coChartEl.value)
+      bindGasClick(coChart, 'co', coPeaks)
+    }
+    renderOneGasChart(coChart, 'co', coSeries.value, coPeaks.value, coLimit.value)
+  }
+}
+
 function disposeChart() {
-  if (gasChart) {
-    gasChart.getZr().off('click', onGasChartClick)
-    gasChart.dispose()
-    gasChart = null
+  if (ch4Chart) {
+    ch4Chart.dispose()
+    ch4Chart = null
+  }
+  if (coChart) {
+    coChart.dispose()
+    coChart = null
   }
 }
 
@@ -991,13 +1021,12 @@ watch(() => props.screenData?.updateTime, (ut, prev) => {
 watch(() => props.mode, async (m) => {
   if (m === 'overview') {
     await nextTick()
-    renderGasChart()
+    renderGasCharts()
   } else {
     disposeChart()
   }
 })
 watch(() => props.initialFilterType, (t) => { if (t) selectedType.value = t })
-watch(gasKind, () => renderGasChart())
 
 onMounted(loadAll)
 onBeforeUnmount(disposeChart)
@@ -1183,22 +1212,58 @@ onBeforeUnmount(disposeChart)
   text-overflow: ellipsis;
 }
 
-/* 24h 气体波形卡 */
-.gas-card { flex: 1; min-height: 248px; display: flex; flex-direction: column; padding: 13px 16px 10px; }
+/* 24h 气体双波形卡 */
+.gas-card { flex: 1; min-height: 256px; display: flex; flex-direction: column; padding: 12px 14px 10px; }
 .gas-card .ttl { display: flex; align-items: baseline; gap: 10px; }
 .gas-card .ttl .sub { font-size: 11.5px; font-weight: 400; color: var(--ink-4); }
-.gas-ctrl { display: flex; align-items: center; gap: 14px; }
+.gas-split {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 6px;
+}
+.gas-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 7px 10px 4px;
+  background: rgba(4, 15, 32, 0.56);
+  border: 1px solid rgba(79, 216, 255, 0.14);
+  border-radius: 2px;
+}
+.gp-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 2px;
+}
+.gp-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-1);
+  white-space: nowrap;
+}
+.gp-dot { width: 7px; height: 7px; border-radius: 50%; }
+.gp-dot.ch4 { background: #22e4ff; box-shadow: 0 0 6px #22e4ff; }
+.gp-dot.co { background: #38c7ff; box-shadow: 0 0 6px #38c7ff; }
 .peak-readout {
   display: inline-flex;
   align-items: baseline;
   gap: 3px;
-  padding: 2px 7px;
+  padding: 1px 6px;
   font-family: var(--cn);
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--ink-3);
   background: transparent;
   border: 1px solid transparent;
   border-radius: 2px;
+  white-space: nowrap;
   transition: border-color 0.15s, background 0.15s;
 }
 .peak-readout.clickable { cursor: pointer; }
@@ -1206,11 +1271,11 @@ onBeforeUnmount(disposeChart)
   background: rgba(34, 228, 255, 0.12);
   border-color: rgba(79, 216, 255, 0.42);
 }
-.peak-readout .pk-go { margin-left: 5px; font-size: 11.5px; color: var(--st-cyan-soft); }
-.peak-readout b { font-size: 17px; color: var(--st-cyan); margin: 0 2px; }
-.gas-chart.clickable { cursor: pointer; }
+.peak-readout .pk-go { margin-left: 4px; font-size: 11px; color: var(--st-cyan-soft); }
+.peak-readout b { font-size: 15.5px; color: var(--st-cyan); margin: 0 1px; }
 .peak-readout b.over { color: var(--st-alarm-hi); }
-.gas-chart { flex: 1; min-height: 190px; width: 100%; }
+.gas-chart { flex: 1; min-height: 168px; width: 100%; }
+.gas-chart.clickable { cursor: pointer; }
 
 /* 7 类传感器矩阵 */
 .kinds-card { flex: none; padding: 12px 16px 14px; }
