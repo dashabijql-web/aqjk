@@ -11,7 +11,8 @@ export function useDrill() {
   // 路由栈：每一帧为
   //   { view: 'mine', mineCode, mineName, mode: 'overview' | 'points', tab?: 'ended' | 'anomaly' | 'mutation', filterType?: string }
   //   { view: 'history', mineCode, mineName, sensor, address, from?, to?, focusTime?, focusLabel?, alarmWindow? }
-  //   { view: 'alarms', mineCode?, region?, tab?: 'list' | 'analytics', level?, status? }
+  //   { view: 'alarms', id, mineCode?, region?, tab?: 'list' | 'analytics', level?, status?, from?, to?, ... }
+  let frameSeq = 1
   const stack = ref([])
   const briefOpen = ref(false)
   const briefUnread = ref(true)
@@ -55,6 +56,7 @@ export function useDrill() {
   function openAlarms(opts = {}) {
     briefOpen.value = false
     const frame = {
+      id: frameSeq++,
       view: 'alarms',
       mineCode: opts.mineCode || '',
       region: opts.region || '',
@@ -65,6 +67,12 @@ export function useDrill() {
       to: opts.to || '',
     }
     stack.value = [frame]
+  }
+
+  function patchCurrent(patch) {
+    if (!stack.value.length || !patch) return
+    const lastIdx = stack.value.length - 1
+    stack.value = [...stack.value.slice(0, lastIdx), { ...stack.value[lastIdx], ...patch }]
   }
 
   function openHistory(opts) {
@@ -151,6 +159,7 @@ export function useDrill() {
     switchMine,
     setMineMode,
     openAlarms,
+    patchCurrent,
     openHistory,
     back,
     goBreadcrumb,

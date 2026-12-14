@@ -98,6 +98,7 @@
       @open-mine="drill.openMine"
       @open-history="drill.openHistory"
       @open-alarms="drill.openAlarms"
+      @patch-current="drill.patchCurrent"
       @open-brief="drill.openBrief"
       @auth-lost="(c) => emit('auth-lost', c)"
     />

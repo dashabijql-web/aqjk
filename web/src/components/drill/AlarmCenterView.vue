@@ -120,6 +120,15 @@
         />
 
         <button type="button" class="tac-btn" @click="onFilterChange">刷新</button>
+        <button
+          v-if="hasActiveFilter"
+          type="button"
+          class="tac-btn reset-btn"
+          title="恢复默认筛选（全部授权矿井 · 报警 · 全部传感器 · 近 24h）"
+          @click="resetFilters"
+        >
+          重置筛选
+        </button>
       </div>
 
       <div v-if="timePreset === 'custom'" class="custom-bar">
@@ -242,25 +251,25 @@
       <div class="ana-card hud-panel stagger-item" style="--si:0">
         <div class="sec-hd">
           <div class="ttl">报警与故障时序趋势</div>
-          <span class="sub">{{ analytics?.granularity === 'hour' ? '按小时汇总' : '按自然日汇总' }}</span>
+          <span class="sub">{{ analytics?.granularity === 'hour' ? '按小时汇总 · 点击柱体看明细' : '按自然日汇总 · 点击柱体看明细' }}</span>
         </div>
-        <div ref="trendEl" class="ana-chart" />
+        <div ref="trendEl" class="ana-chart clickable" />
       </div>
 
       <div class="ana-card hud-panel stagger-item" style="--si:1">
         <div class="sec-hd">
           <div class="ttl">各矿报警 / 故障 / 标校三色构成</div>
-          <span class="sub">点击任意柱体筛选该矿</span>
+          <span class="sub">{{ scopeKey.startsWith('mine:') ? '再点当前柱体恢复全矿' : '点击柱体筛选单矿 · 再点恢复' }}</span>
         </div>
-        <div ref="mineEl" class="ana-chart" />
+        <div ref="mineEl" class="ana-chart clickable" />
       </div>
 
       <div class="ana-card hud-panel stagger-item" style="--si:2">
         <div class="sec-hd">
           <div class="ttl">报警类型 × 传感器 Top 10</div>
-          <span class="sub">按本时段报警频次降序</span>
+          <span class="sub">按本时段报警频次降序 · 点击看明细</span>
         </div>
-        <div ref="catEl" class="ana-chart" />
+        <div ref="catEl" class="ana-chart clickable" />
       </div>
 
       <div class="ana-card hud-panel stagger-item" style="--si:3">
@@ -303,7 +312,7 @@ import { echarts, tooltipStyle } from '../../utils/echarts'
 import { REGIONS } from '../../config/mines'
 import { fetchAlarms, fetchBriefs } from '../../api/drill'
 import { duration } from '../../utils/format'
-import { computeAlarmWindow, formatAlarmTag } from '../../utils/historyWindow'
+import { computeAlarmWindow, formatAlarmTag, parseWallMs, fmtWallMs } from '../../utils/historyWindow'
 import TacticalSelect from './ui/TacticalSelect.vue'
 import ToggleSwitch from './ui/ToggleSwitch.vue'
 import SegmentedBar from './ui/SegmentedBar.vue'
@@ -317,10 +326,11 @@ const props = defineProps({
   initialStatus: { type: String, default: 'all' },
   initialFrom: { type: String, default: '' },
   initialTo: { type: String, default: '' },
+  savedState: { type: Object, default: null },
   screenData: { type: Object, default: null },
   mock: Boolean,
 })
-const emit = defineEmits(['open-mine', 'open-history', 'open-brief', 'auth-lost'])
+const emit = defineEmits(['open-mine', 'open-history', 'open-brief', 'state-change', 'auth-lost'])
 
 const LEVEL_OPTIONS = [
   { value: 'alarm', label: '报警' },
@@ -341,7 +351,7 @@ const SENSOR_OPTIONS = [
   { value: '1002', label: '风门' },
   { value: '1003', label: '风筒' },
   { value: '1004', label: '设备开停' },
-  { value: '1005', label: '烟雾' },
+  { value: '1008', label: '烟雾' },
   { value: '4002', label: '电源状态' },
 ]
 
@@ -352,24 +362,25 @@ const STATUS_OPTIONS = [
   { value: 'unclosed', label: '未收结束(孤儿)' },
 ]
 
-const activeTab = ref(props.initialTab || 'list')
-const scopeKey = ref(props.initialMineCode ? `mine:${props.initialMineCode}` : props.initialRegion ? `region:${props.initialRegion}` : 'all')
-const level = ref(props.initialLevel || 'alarm')
-const sensorType = ref('all')
-const timePreset = ref('24h')
-const status = ref(props.initialStatus || 'all')
-const keyword = ref('')
-const rawMode = ref(false)
+const st0 = props.savedState || {}
+const activeTab = ref(st0.tab || props.initialTab || 'list')
+const scopeKey = ref(st0.scopeKey || (props.initialMineCode ? `mine:${props.initialMineCode}` : props.initialRegion ? `region:${props.initialRegion}` : 'all'))
+const level = ref(st0.level || props.initialLevel || 'alarm')
+const sensorType = ref(st0.sensorType || 'all')
+const timePreset = ref(st0.timePreset || ((st0.from || props.initialFrom) && (st0.to || props.initialTo) ? 'custom' : '24h'))
+const status = ref(st0.status || props.initialStatus || 'all')
+const keyword = ref(st0.keyword || '')
+const rawMode = ref(!!st0.rawMode)
 const customFrom = ref('')
 const customTo = ref('')
-const rangeFrom = ref('')
-const rangeTo = ref('')
+const rangeFrom = ref(st0.from || props.initialFrom || '')
+const rangeTo = ref(st0.to || props.initialTo || '')
 
 const loading = ref(false)
 const exporting = ref(false)
 const error = ref('')
 const data = ref(null)
-const page = ref(1)
+const page = ref(st0.page || 1)
 const pageSize = 50
 const expandedKey = ref(null)
 const latestBrief = ref(null)
@@ -380,6 +391,71 @@ const items = computed(() => data.value?.items || [])
 const total = computed(() => data.value?.total || 0)
 const analytics = computed(() => data.value?.analytics || null)
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
+const hasActiveFilter = computed(() => (
+  scopeKey.value !== 'all'
+  || level.value !== 'alarm'
+  || sensorType.value !== 'all'
+  || timePreset.value !== '24h'
+  || status.value !== 'all'
+  || !!keyword.value
+  || rawMode.value
+))
+
+function syncState() {
+  emit('state-change', {
+    tab: activeTab.value,
+    scopeKey: scopeKey.value,
+    level: level.value,
+    sensorType: sensorType.value,
+    timePreset: timePreset.value,
+    status: status.value,
+    keyword: keyword.value,
+    rawMode: rawMode.value,
+    from: rangeFrom.value,
+    to: rangeTo.value,
+    page: page.value,
+  })
+}
+
+function resetFilters() {
+  scopeKey.value = 'all'
+  level.value = 'alarm'
+  sensorType.value = 'all'
+  timePreset.value = '24h'
+  status.value = 'all'
+  keyword.value = ''
+  rawMode.value = false
+  page.value = 1
+  const r = computeRange('24h')
+  rangeFrom.value = r.from
+  rangeTo.value = r.to
+  syncState()
+  loadAlarms()
+}
+
+function parseBucketRange(label, granularity, fromStr, toStr) {
+  if (!label) return null
+  const toYear = (toStr || '').slice(0, 4) || String(new Date().getFullYear())
+  const fromYear = (fromStr || '').slice(0, 4) || toYear
+  const toMmDd = (toStr || '').slice(5, 10)
+  const mmdd = label.slice(0, 5)
+  const yr = (fromYear !== toYear && toMmDd && mmdd > toMmDd) ? fromYear : toYear
+  const startStr = granularity === 'hour' ? `${yr}-${label}:00` : `${yr}-${label} 00:00:00`
+  const startMs = parseWallMs(startStr)
+  if (!Number.isFinite(startMs)) return null
+  const spanMs = granularity === 'hour' ? 3600_000 : 24 * 3600_000
+  return { from: fmtWallMs(startMs), to: fmtWallMs(startMs + spanMs) }
+}
+
+function matchSensorOption(sensorTypeName) {
+  const name = (sensorTypeName || '').trim()
+  if (!name) return null
+  if (name === '甲烷') return 'ch4'
+  if (name === '一氧化碳') return 'co'
+  if (name === '主通风机' || name === '主要通风机') return '1010'
+  const hit = SENSOR_OPTIONS.find((o) => o.value !== 'all' && (o.label === name || name.includes(o.label) || o.label.includes(name)))
+  return hit ? hit.value : null
+}
 
 const scopeOptions = computed(() => {
   const mines = props.screenData?.mines || []
@@ -624,9 +700,46 @@ function renderAnalytics() {
   const ana = analytics.value
   if (!ana || activeTab.value !== 'analytics') return
 
-  // 1. 时序趋势
+  // 1. 时序趋势（点击某小时/某日柱体钻取该时段明细）
   if (trendEl.value) {
-    if (!trendChart) trendChart = echarts.init(trendEl.value)
+    if (!trendChart) {
+      trendChart = echarts.init(trendEl.value)
+      let lastTrendTap = 0
+      const openBucket = (idx, clickedSeriesName) => {
+        const nowTap = Date.now()
+        if (nowTap - lastTrendTap < 250) return
+        const tr = analytics.value?.trend || []
+        const b = tr[idx]
+        if (!b) return
+        const rng = parseBucketRange(b.label, analytics.value?.granularity, summary.value?.from || rangeFrom.value, summary.value?.to || rangeTo.value)
+        if (!rng) return
+        lastTrendTap = nowTap
+        timePreset.value = 'custom'
+        rangeFrom.value = rng.from
+        rangeTo.value = rng.to
+        customFrom.value = toInputDt(rng.from)
+        customTo.value = toInputDt(rng.to)
+        if (clickedSeriesName === '故障' || (b.alarmCount === 0 && b.faultCount > 0)) {
+          level.value = 'fault'
+        } else if (b.alarmCount > 0) {
+          level.value = 'alarm'
+        } else {
+          level.value = 'all'
+        }
+        activeTab.value = 'list'
+        page.value = 1
+        syncState()
+        loadAlarms()
+      }
+      trendChart.on('click', (p) => openBucket(p.dataIndex, p.seriesName))
+      trendChart.getZr().on('click', (params) => {
+        const pt = [params.offsetX, params.offsetY]
+        if (!trendChart.containPixel('grid', pt)) return
+        const coord = trendChart.convertFromPixel({ seriesIndex: 0 }, pt)
+        const idx = Array.isArray(coord) ? Math.round(coord[0]) : -1
+        if (idx >= 0) openBucket(idx, '')
+      })
+    }
     const tr = ana.trend || []
     trendChart.setOption({
       animationDuration: 450,
@@ -674,14 +787,15 @@ function renderAnalytics() {
     }, true)
   }
 
-  // 2. 各矿三色堆叠柱图（点击筛选单矿）
+  // 2. 各矿三色堆叠柱图（点击筛选单矿，再点当前单矿恢复全部授权矿井）
   if (mineEl.value) {
     if (!mineChart) {
       mineChart = echarts.init(mineEl.value)
       mineChart.on('click', (p) => {
         const mb = (analytics.value?.byMine || [])[p.dataIndex]
         if (mb?.mine) {
-          scopeKey.value = `mine:${mb.mine}`
+          const target = `mine:${mb.mine}`
+          scopeKey.value = scopeKey.value === target ? 'all' : target
           onFilterChange()
         }
       })
@@ -713,9 +827,29 @@ function renderAnalytics() {
     }, true)
   }
 
-  // 3. 类型 × 传感器 Top 10
+  // 3. 类型 × 传感器 Top 10（点击横条筛中该类传感器并切至明细列表）
   if (catEl.value) {
-    if (!catChart) catChart = echarts.init(catEl.value)
+    if (!catChart) {
+      catChart = echarts.init(catEl.value)
+      catChart.on('click', (p) => {
+        const cats = [...(analytics.value?.byCategory || [])].reverse()
+        const c = cats[p.dataIndex]
+        if (!c) return
+        level.value = 'alarm'
+        const opt = matchSensorOption(c.sensorTypeName)
+        if (opt) {
+          sensorType.value = opt
+          keyword.value = ''
+        } else {
+          sensorType.value = 'all'
+          keyword.value = c.sensorTypeName || ''
+        }
+        activeTab.value = 'list'
+        page.value = 1
+        syncState()
+        loadAlarms()
+      })
+    }
     const cats = [...(ana.byCategory || [])].reverse()
     catChart.setOption({
       animationDuration: 450,
@@ -751,6 +885,8 @@ function renderAnalytics() {
   }
 }
 
+watch([activeTab, scopeKey, level, sensorType, timePreset, status, keyword, rawMode, rangeFrom, rangeTo, page], syncState)
+
 watch(activeTab, async (t) => {
   if (t === 'analytics') {
     await nextTick()
@@ -761,17 +897,17 @@ watch(activeTab, async (t) => {
 })
 
 onMounted(async () => {
-  if (props.initialFrom && props.initialTo) {
-    timePreset.value = 'custom'
-    rangeFrom.value = props.initialFrom
-    rangeTo.value = props.initialTo
-    customFrom.value = toInputDt(props.initialFrom)
-    customTo.value = toInputDt(props.initialTo)
+  if (rangeFrom.value && rangeTo.value) {
+    if (timePreset.value === 'custom') {
+      customFrom.value = toInputDt(rangeFrom.value)
+      customTo.value = toInputDt(rangeTo.value)
+    }
   } else {
-    const r = computeRange('24h')
+    const r = computeRange(timePreset.value === 'custom' ? '24h' : timePreset.value)
     rangeFrom.value = r.from
     rangeTo.value = r.to
   }
+  syncState()
   loadAlarms()
   try {
     const b = await fetchBriefs(props.mock, props.screenData)
@@ -999,6 +1135,13 @@ onBeforeUnmount(disposeAnalytics)
 }
 .ana-card { display: flex; flex-direction: column; min-height: 0; padding: 12px 14px; }
 .ana-chart { flex: 1; min-height: 0; width: 100%; }
+.ana-chart.clickable { cursor: pointer; }
+.reset-btn {
+  color: var(--st-cyan-soft);
+  border-color: rgba(79, 216, 255, 0.42);
+  background: rgba(34, 228, 255, 0.12);
+}
+.reset-btn:hover { color: #fff; border-color: var(--st-cyan); background: rgba(34, 228, 255, 0.24); }
 
 .top-sensors { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; padding-right: 3px; }
 .ts-row {

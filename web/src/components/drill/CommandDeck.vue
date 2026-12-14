@@ -90,7 +90,7 @@
 
             <AlarmCenterView
               v-else-if="current.view === 'alarms'"
-              :key="'alarms-' + (current.from || '') + '-' + (current.to || '') + '-' + (current.level || '')"
+              :key="'alarms-' + (current.id || 0)"
               :initial-mine-code="current.mineCode"
               :initial-region="current.region"
               :initial-tab="current.tab"
@@ -98,11 +98,13 @@
               :initial-status="current.status"
               :initial-from="current.from"
               :initial-to="current.to"
+              :saved-state="current"
               :screen-data="screenData"
               :mock="mock"
               @open-mine="(code, name) => $emit('open-mine', code, name)"
               @open-history="(opts) => $emit('open-history', opts)"
               @open-brief="$emit('open-brief')"
+              @state-change="(patch) => $emit('patch-current', patch)"
               @auth-lost="(c) => $emit('auth-lost', c)"
             />
           </Transition>
@@ -127,7 +129,7 @@ const props = defineProps({
 })
 const emit = defineEmits([
   'back', 'close', 'go-crumb', 'switch-mine', 'set-mode',
-  'open-mine', 'open-history', 'open-alarms', 'open-brief', 'auth-lost',
+  'open-mine', 'open-history', 'open-alarms', 'patch-current', 'open-brief', 'auth-lost',
 ])
 
 const mineNameOf = (code, fallback) => {

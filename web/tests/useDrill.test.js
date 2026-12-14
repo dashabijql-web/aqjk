@@ -45,6 +45,24 @@ describe('useDrill single-layer Command Deck state machine', () => {
     expect(d.current.value.view).toBe('alarms')
   })
 
+  it('preserves alarm center 2x2 tab and filters via patchCurrent across history drill-down and back()', () => {
+    const d = useDrill()
+    d.openAlarms()
+    const origId = d.current.value.id
+    d.patchCurrent({ tab: 'analytics', scopeKey: 'mine:620823009202', timePreset: '7d' })
+    expect(d.current.value.id).toBe(origId)
+
+    d.openHistory({ mineCode: '620823009202', mineName: '百贯沟', sensor: 'S1', address: '2513CO' })
+    expect(d.current.value.view).toBe('history')
+
+    d.back()
+    expect(d.current.value.view).toBe('alarms')
+    expect(d.current.value.id).toBe(origId)
+    expect(d.current.value.tab).toBe('analytics')
+    expect(d.current.value.scopeKey).toBe('mine:620823009202')
+    expect(d.current.value.timePreset).toBe('7d')
+  })
+
   it('clears brief unread dot on open and prioritizes closing brief on back()', () => {
     const d = useDrill()
     expect(d.briefUnread.value).toBe(true)
