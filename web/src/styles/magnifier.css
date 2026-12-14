@@ -1,0 +1,99 @@
+.mag-lens {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 30;
+  width: var(--mag-diameter);
+  height: var(--mag-diameter);
+}
+
+.mag-lens, .mag-lens * {
+  pointer-events: none !important;
+}
+
+.mag-frame {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  opacity: 0;
+  transform: scale(0.84);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), opacity 150ms ease-out;
+  box-shadow: 0 8px 22px #000a, 0 0 12px #29cfe751, 0 0 28px #1597c333;
+}
+
+.mag-frame.mag-visible {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.mag-viewport {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  background: #020a1c;
+  transform: translateZ(0);
+}
+
+.mag-viewport > .mag-mirror-root {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: var(--mag-stage-width);
+  height: var(--mag-stage-height);
+  transform-origin: 0 0;
+  isolation: isolate;
+}
+
+.mag-mirror-root, .mag-mirror-root *,
+.mag-mirror-root::before, .mag-mirror-root::after,
+.mag-mirror-root *::before, .mag-mirror-root *::after {
+  animation: none !important;
+  transition: none !important;
+  pointer-events: none !important;
+}
+
+.mag-glass {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle, transparent 61%, #010a1b42 96%),
+    radial-gradient(ellipse 75% 38% at 35% 0%, #c2f6ff14 0%, transparent 76%);
+}
+
+.mag-ring {
+  position: absolute;
+  inset: -10px;
+  width: calc(100% + 20px);
+  height: calc(100% + 20px);
+  filter: drop-shadow(0 0 3px #1aceef84);
+}
+
+.mag-ring-track {
+  stroke: #6ee7ff72;
+  stroke-dasharray: 1 4;
+}
+
+.mag-ring-outer { stroke: #52e2ff; }
+.mag-ring-inner { stroke: #a3f3ff9e; stroke-width: 0.7; }
+.mag-ring-ticks { stroke: #c5faff; stroke-width: 1.4; }
+.mag-ring-dots { stroke: #86eeff; stroke-width: 2.5; stroke-linecap: round; }
+
+.mag-badge {
+  position: absolute;
+  bottom: 9px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: 2px 8px;
+  border: 1px solid #6de8ff6b;
+  border-radius: 999px;
+  background: #06152aeb;
+  color: #c5faff;
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mag-frame { transition: none; }
+}

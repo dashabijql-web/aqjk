@@ -1,6 +1,6 @@
 <template>
   <!-- 入场动画（⑥）：intro = 入场中（各块的 CSS 动画在下面"入场编排"一节），wait = 还在等地图和数据（动画停在第一帧，都看不见） -->
-  <div ref="rootEl" class="layout-a" :class="{ drilling, clear, zoomable, 'is-3d': V3D, intro: intro.phase !== 'done', wait: intro.phase === 'wait', 'keep-top': fromLogin }" :style="introVars">
+  <div ref="rootEl" class="layout-a" :class="{ drilling, clear, 'is-3d': V3D, intro: intro.phase !== 'done', wait: intro.phase === 'wait', 'keep-top': fromLogin }" :style="introVars">
     <!-- 底层：全屏地图（默认 2D；?v=3d 是 B 版 3D 地图，外围共用） -->
     <component :is="V3D ? MapStage3D : MapStage" class="map" v-bind="V3D ? { suspended: drilling || brief.open.value } : {}" :mines="data ? data.mines : []" :alarms="data ? data.alarms : []" :focus="focus" :paused="hovering"
       :fx="fx" :cam="cam" :go="intro.phase !== 'wait'" :suppress-tip="!!pop && pop.pinned" @select="select" @detail="openMine" @hover="(on) => (hoverMap = on)" @ready="mapReady = true" @open-alarms="openFromMap" />
@@ -9,7 +9,7 @@
     <!-- 地图矿点悬停提示挂在这里（MapTip 用 Teleport 送过来）：压在暗幕上面、两翼下面 -->
     <div id="map-tip-layer" class="tip-layer" />
 
-    <TopBar :brief-new="brief.unread.value" @brief="openBrief" :unread="unread" @center="openCenter()" @click="topClick" :zoom="clear ? zoomSwitch.on.value : null" @toggle-zoom="zoomSwitch.toggle" :mock="mock" :sound="sound" :fx="fx" :update-time="data?.updateTime" :refresh-seconds="refreshSeconds"
+    <TopBar :brief-new="brief.unread.value" @brief="openBrief" :unread="unread" @center="openCenter()" @click="topClick" :mock="mock" :sound="sound" :fx="fx" :update-time="data?.updateTime" :refresh-seconds="refreshSeconds"
       :health="H.top.value" :dbs="H.dbs.value" :restricted="restricted()" :link="link"
       :ringing="snd.ringing.value.length" :snooze-left="snd.snoozeLeft.value" :audio-ready="audioReady && !speechBlocked" :voice-ready="voiceReady" :user="user" @toggle-sound="$emit('toggle-sound')" @snooze="snd.snooze" @logout="$emit('logout')" />
 
@@ -95,8 +95,7 @@ import DailyBrief from '../components/a/DailyBrief.vue'
 import { useBrief } from '../composables/useBrief'
 import DrillFrame from '../components/a/DrillFrame.vue'
 import '../styles/clear.css'
-import '../styles/zoom.css'
-import { useZoom, useZoomSwitch } from '../composables/useZoom'
+import { useMagnifier } from '../composables/useMagnifier'
 import MapStage from '../components/a/MapStage.vue'
 // 3D 版用到 three.js，只在 ?v=3d 时才加载，2D 版不多下载
 const MapStage3D = defineAsyncComponent(() => import('../components/a/MapStage3D.vue'))
@@ -136,9 +135,6 @@ const emit = defineEmits(['toggle-sound', 'logout', 'lost'])
 // 首页默认的样子（2026-12-12 用户定）：A 的排布和大地图，不要毛玻璃、底栏和巡视卡不铺底板，读数放大、多列几条报警、底栏图标、
 // 地图的线到字底下淡掉、报警红光加强（styles/clear.css）。12-12 以前的老样子网址加 ?layout=a 还能打开
 const clear = !V3D && Q.get('layout') !== 'a'
-// 鼠标指到哪一块哪一块放大：顶栏右边的开关，默认开（composables/useZoom.js、styles/zoom.css）；只有现在这版首页有，老样子、3D 没有
-const zoomSwitch = useZoomSwitch()
-const zoomable = computed(() => clear && zoomSwitch.on.value)
 
 // ---- 数据新鲜度（A5）：按库判滞后 / 中断，给每个矿、片区挂上 dq；页面各处都用 data（加了 dq 的那份） ----
 const restricted = () => !!props.user && props.user.scope !== 'ALL' // 受限账号：不直接写库名（第十二轮 #3）
@@ -148,7 +144,6 @@ const brief = useBrief(data, props, emit)
 provide('brief', { ...brief, show: openBrief, jump: jumpBrief })
 function openBrief() {
   popClose()
-  zoom.close()
   brief.show()
 }
 function jumpBrief(point, date) {
@@ -199,7 +194,6 @@ const popPartial = computed(() => {
 
 // ---- 报警浮框（第九轮评审，2026-12-10）：全页一个，从哪儿打开都是它 ----
 // 悬停打开：停一会儿才弹（右上大卡 300ms，"另有…"一行、标题计数 150ms，巡视卡 150～200ms），离开触发的地方和浮框 220ms 后关；
-// 指到哪块哪块放大时（顶栏"放大 开"），右上、巡视卡的悬停不弹浮框（放大的那块自己就占着那儿），要看全部就点。
 // 点击打开 = 钉住：鼠标移开不关，点 ×、按 Esc、点外面、再点一下原来的入口才关。钉住时别处的悬停不顶掉它。
 // 浮框开着时自动巡视停住（看着某个矿的报警，巡视卡别换走）；切走窗口时悬停弹出的关掉；2 分钟没动鼠标键盘的也关掉，巡视接着走
 const pop = ref(null) // { src: feed / kpi / patrol / map, code: 只看哪个矿, pinned, tab: all / alarm / fault, at: 地图上的矿点坐标 }
@@ -209,7 +203,6 @@ let popTimer
 const samePop = (src, code) => !!pop.value && pop.value.src === src && (pop.value.code || null) === (code || null)
 function popHover(src, code = null, ms = 150) {
   clearTimeout(popTimer)
-  if (zoomable.value && (src === 'feed' || src === 'patrol')) return
   if (pop.value && (pop.value.pinned || samePop(src, code))) return
   popTimer = setTimeout(() => (pop.value = { src, code, pinned: false, tab: 'all', at: null }), ms)
 }
@@ -238,14 +231,12 @@ function openFromMap({ code, at }) {
   popPin('map', code, 'all', at)
 }
 const rootEl = ref(null)
-const zoom = useZoom(rootEl, { on: zoomable, blocked: () => intro.phase !== 'done' })
-provide('popK', computed(() => (zoomable.value ? 1.5 : 1))) // 点开的、悬停弹的框也放大（AlarmPopover、MapTip）
-watch(pop, (p) => p && zoom.close())
+useMagnifier(rootEl)
 let lastAct = Date.now()
 const onAct = () => (lastAct = Date.now())
 const onKey = (e) => {
   onAct()
-  if (e.key !== 'Escape') return
+  if (e.key !== 'Escape' || e.repeat) return
   if (brief.open.value) brief.close()
   else if (historyTarget.value) historyTarget.value = null
   else if (detailMine.value && pointsKind.value != null) pointsKind.value = null
@@ -254,6 +245,7 @@ const onKey = (e) => {
 }
 const onDown = (e) => {
   onAct()
+  if (e.button === 2) return
   const t = e.target
   if (!pop.value || (t.closest && (t.closest('.apop') || t.closest('[data-pop-trigger]')))) return
   popClose()
@@ -297,7 +289,6 @@ const drilling = computed(() => !!(detailMine.value || (center.value && data.val
 function openCenter(mode = 'default') {
   if (!data.value) return
   popClose()
-  zoom.close()
   hoverRoster.value = hoverMap.value = hoverCard.value = false
   detailCode.value = historyTarget.value = pointsKind.value = null
   center.value = mode
@@ -334,7 +325,6 @@ function openMine(code) {
   pointsKind.value = null
   if (!data.value?.mines.some(m => m.code === code)) return
   popClose()
-  zoom.close()
   hoverRoster.value = hoverMap.value = hoverCard.value = false
   detailCode.value = code
 }

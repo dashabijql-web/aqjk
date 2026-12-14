@@ -8,7 +8,7 @@
     <svg class="leaders" :viewBox="`0 0 ${w} ${h}`" :width="w" :height="h">
       <line v-for="l in leaders" :key="l.key" :class="{ off: off.has(l.key) }" :x1="l.x1" :y1="l.y1" :x2="l.x2" :y2="l.y2" :stroke="l.stroke" stroke-width="1" />
     </svg>
-    <div v-for="t in tags" :key="t.key + (fx && fx.code === t.key ? '/' + fx.key : '')" class="tag" :class="{ tipped: popK > 1 && t.key === tipCode, off: off.has(t.key), bump: fx && fx.code === t.key }" :data-k="t.key" :style="{ left: t.x + 'px', top: t.y + 'px' }">
+    <div v-for="t in tags" :key="t.key + (fx && fx.code === t.key ? '/' + fx.key : '')" class="tag" :class="{ off: off.has(t.key), bump: fx && fx.code === t.key }" :data-k="t.key" :style="{ left: t.x + 'px', top: t.y + 'px' }">
       <div class="box" :class="[t.cls, { plain: t.plain }]" :style="t.style"
         @click="t.code && $emit('select', t.code)" @dblclick="t.code && $emit('detail', t.code)" @mouseenter="t.code && (tagHover = t.code)" @mouseleave="tagHover = null">
         <span class="nm">{{ t.name }}</span>
@@ -22,7 +22,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, inject, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { MINES, HQ } from '../../config/mines'
 import MapTip from './MapTip.vue'
 import { liveOf, isFaultLevel } from '../../utils/alarmText'
@@ -41,7 +41,6 @@ const props = defineProps({
   pointHover: { type: String, default: null }, // 鼠标停在哪个矿点上（2D 是 ECharts 的点，3D 是拾取到的矿点、光柱）
   suppressTip: Boolean, // 钉住了报警浮框：悬停提示不弹（第九轮评审）
 })
-const popK = inject('popK', ref(1))
 const fxAt = computed(() => (props.fx && props.anchors ? props.anchors[props.fx.code] : null))
 const off = computed(() => new Set(props.hidden))
 const emit = defineEmits(['select', 'detail', 'hover', 'open-alarms'])
@@ -109,7 +108,7 @@ const derived = computed(() => {
   for (const a of liveOf(props.alarms, props.mines)) if (!isFaultLevel(a)) all[a.mineCode] = (all[a.mineCode] ?? true) && !!a.unreported
   return all
 })
-const tipGap = computed(() => 20 + props.pad + (tipDir.value !== 'bottom' ? 0 : popK.value > 1 ? 40 : 26)) // 放大时标牌悬停也变大，多让一点
+const tipGap = computed(() => 20 + props.pad + (tipDir.value === 'bottom' ? 26 : 0))
 const tags = computed(() => {
   if (!props.anchors) return []
   const byCode = Object.fromEntries(props.mines.map((m) => [m.code, m]))

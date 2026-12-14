@@ -13,7 +13,9 @@
       <!-- 数据新鲜度（A5，第十二轮第 6 题 1）：全部正常时和原来一样（绿点）；刚开机载入时青点慢闪；有库滞后 / 中断、或和后端连不上时，
            点变成靛紫空心脉冲，时间后面挂一个靛紫虚线胶囊（悬停列出各库的实时、报警、曲线），全恢复了就收起 -->
       <!-- 各库详情卡挂在"数据更新"和胶囊两处的悬停下（第十三轮 #14：全都正常时也能看，对账久未成功的灰注才看得到） -->
-      <span class="dqbox" :tabindex="dbs.length ? 0 : null">
+      <span class="dqbox" :class="{ 'show-dcard': healthHovered || healthFocused }" :tabindex="dbs.length ? 0 : null"
+        @mouseenter="healthHovered = true" @mouseleave="healthHovered = false"
+        @focus="healthFocused = true" @blur="healthFocused = false">
         <span class="upd" :class="dotCls"><i class="dot" />数据更新 <b class="num">{{ updateTime ? updateTime.slice(11) : '--:--:--' }}</b><template v-if="!health && !link"> · 每 {{ refreshSeconds }} 秒刷新</template></span>
         <span v-if="health && health.state === 'loading' && !link" class="loading">{{ health.text }}</span>
         <span v-else-if="health && !link" class="dq">{{ health.text }}</span>
@@ -57,7 +59,6 @@
       <!-- 还没解锁时本来就没出声，不放"静音"（第七轮评审） -->
       <button v-if="sound && audioReady && ringing" class="mute" title="当前在响的气体报警静音 10 分钟，期间新来的照常响" @click="$emit('snooze')">静音 10 分钟</button>
       <span v-else-if="sound && snoozeLeft" class="muted">静音剩 {{ Math.ceil(snoozeLeft / 60000) }} 分钟</span>
-      <button v-if="zoom != null" class="btn" :class="{ on: zoom }" :title="zoom ? '鼠标指到哪一块，哪一块就放大。点一下关掉' : '点一下打开：鼠标指到哪一块，哪一块就放大'" @click="$emit('toggle-zoom')">放大 {{ zoom ? '开' : '关' }}</button>
       <button class="brief-link" @click.stop="$emit('brief')">每日简报<i v-if="briefNew" aria-label="新简报" /></button>
       <button class="btn" :class="{ on: sound, warn: !sound && (ringing || snoozeLeft) }" :title="!sound && (ringing || snoozeLeft) ? '有甲烷 / CO 报警没结束，声音关着' : sound && !voiceReady ? '这台电脑没有中文语音，报警时只响提示音、不念' : sound ? '语音：' + voiceName() : ''" @click="$emit('toggle-sound')">{{ sound ? '声音 开' : '声音 关' }}</button>
       </template>
@@ -82,24 +83,27 @@ const props = defineProps({
   dbs: { type: Array, default: () => [] }, // 各库的状态（详情卡）
   restricted: Boolean, // 受限账号：不写库名
   link: { type: Object, default: null }, // 和后端连不上
-  zoom: { type: Boolean, default: null }, // 指到哪块哪块放大的开关；null = 这个版式没有，不显示
 })
-defineEmits(['brief', 'center', 'toggle-zoom', 'toggle-sound', 'snooze', 'logout'])
+defineEmits(['brief', 'center', 'toggle-sound', 'snooze', 'logout'])
+
+// 悬停或聚焦状态由 DOM 类保存，镜片里也能显示数据详情卡。
+const healthHovered = ref(false)
+const healthFocused = ref(false)
 
 // 账号菜单：点外面、按 Esc 收起
 const menu = ref(false)
 const acctEl = ref(null)
 const close = (e) => {
-  if (e.type === 'keydown' ? e.key === 'Escape' : !acctEl.value?.contains(e.target)) menu.value = false
+  if (e.type === 'keydown' ? e.key === 'Escape' && !e.repeat : e.button !== 2 && !acctEl.value?.contains(e.target)) menu.value = false
 }
 watch(menu, (open) => {
   const act = open ? 'addEventListener' : 'removeEventListener'
   window[act]('pointerdown', close, true)
-  window[act]('keydown', close, true)
+  window[act]('keydown', close)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('pointerdown', close, true)
-  window.removeEventListener('keydown', close, true)
+  window.removeEventListener('keydown', close)
 })
 
 const dotCls = computed(() => (props.link || (props.health && props.health.state !== 'loading') ? 'bad' : props.health ? 'loading' : ''))
@@ -230,7 +234,7 @@ h1 {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
   cursor: default;
 }
-.dqbox:hover .dcard, .dqbox:focus .dcard { display: flex; }
+.dqbox.show-dcard .dcard { display: flex; }
 .db { display: flex; flex-direction: column; gap: 2px; }
 .db b { font-size: 14px; font-weight: 500; color: #eaf4ff; }
 .db .r { display: flex; justify-content: space-between; gap: 16px; font-size: 13px; }

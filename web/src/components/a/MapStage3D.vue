@@ -27,6 +27,7 @@ import MapTags from './MapTags.vue'
 import ScsInset from './ScsInset.vue'
 import MapLegend from './MapLegend.vue'
 import { LITE } from '../../config/lite'
+import { registerCanvasFrames } from '../../utils/canvasFrames'
 
 const Q = new URLSearchParams(location.search)
 const STILL = Q.has('still') // 截图用：不推近、不漂移，画面停在固定的一帧
@@ -847,6 +848,7 @@ function onClick(e) {
   if (pointHover.value) emit(e.detail === 2 ? 'detail' : 'select', pointHover.value)
 }
 
+let canvasFrames
 function render(t) {
   clock = t
   if (view) { moveCamera(t); updateAnchors(); updatePick() }
@@ -855,6 +857,7 @@ function render(t) {
   alertFrame(t)
   if (LITE) renderer.render(scene, camera) // 低功耗模式：不走后处理（没有辉光）
   else composer.render()
+  canvasFrames.flush()
 }
 
 onMounted(async () => {
@@ -865,6 +868,9 @@ onMounted(async () => {
   renderer.setPixelRatio(dpr)
   renderer.setSize(W, H)
   el.value.appendChild(renderer.domElement)
+  canvasFrames = registerCanvasFrames(renderer.domElement, () => {
+    if (built && !started && !props.suspended) render(clock)
+  })
   el.value.addEventListener('pointermove', onPointerMove)
   el.value.addEventListener('pointerleave', onPointerLeave)
   el.value.addEventListener('click', onClick)

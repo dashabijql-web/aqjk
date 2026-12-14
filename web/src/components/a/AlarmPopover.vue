@@ -49,7 +49,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, nextTick, inject, onMounted, onUpdated, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUpdated, onBeforeUnmount } from 'vue'
 import { useNow, serverNow } from '../../composables/useNow'
 import { parseTime, duration, hhmmss } from '../../utils/format'
 import { what, full, valueText, liveOf, isFaultLevel, srcTag, limitText, startText, repeatText, backText, isLost, notRecovered } from '../../utils/alarmText'
@@ -185,31 +185,11 @@ function onLeave() {
 }
 
 // ---- 位置（1920×1080 逻辑像素；整页外面套了 scale，不读屏幕坐标） ----
-const K = inject('popK', { value: 1 }).value // 顶栏"放大 开"：整个浮框放大几倍，位置和最高多少都按放大后的算（拨开关时浮框会先关掉，打开那一刻读一次就行）
-const W = 520 * K
+const W = 520
 const box = ref(null)
 const h = ref(200)
 const measure = () => { if (box.value && box.value.offsetHeight) h.value = box.value.offsetHeight }
-const pos = computed(() => (K > 1 ? posBig() : posNormal()))
-// 放大后一般放不进矿点左右两边：左右、上、下挨个试，都放不下才压着矿点。底边可以伸到传感器板块上面
-function posBig() {
-  const H = h.value * K
-  const [x0, x1, y0, y1] = [430, 1470, topEdge.value, 1050]
-  const at = (left, top, maxH, origin = '0 0') => ({ left: left + 'px', top: top + 'px', maxHeight: Math.floor(maxH / K) + 'px', transform: `scale(${K})`, transformOrigin: origin })
-  if (props.src === 'patrol') return { left: '432px', bottom: '184px', maxHeight: Math.floor((1080 - 184 - y0) / K) + 'px', transform: `scale(${K})`, transformOrigin: '0 100%' }
-  if (props.src === 'map' && props.at) {
-    const [x, y] = props.at
-    const cx = Math.min(x1 - W, Math.max(x0, x - W / 2))
-    const sideTop = Math.min(y1 - H, Math.max(y0, y - 60))
-    if (x + 30 + W <= x1) return at(x + 30, sideTop, y1 - y0)
-    if (x - 30 - W >= x0) return at(x - 30 - W, sideTop, y1 - y0)
-    if (y - 36 - H >= y0) return at(cx, y - 36 - H, y1 - y0)
-    if (y + 60 + H <= y1) return at(cx, y + 60, y1 - y0)
-    return at(cx, sideTop, y1 - y0)
-  }
-  return at(1480 - W, y0, y1 - y0)
-}
-function posNormal() {
+const pos = computed(() => {
   // 巡视卡：贴左翼右边往右弹，底边 896（传感器板块顶边 906 上面）
   if (props.src === 'patrol') return { left: '420px', bottom: '184px', maxHeight: '540px' }
   // 地图：矿点在左半边往右弹、右半边往左弹，限在两翼之间、横幅下面、传感器板块上面
@@ -221,7 +201,7 @@ function posNormal() {
   }
   // 右上实时报警、顶部"当前报警"：贴右翼左边往左弹（右边 1480），顶边在 KPI 副行下面；横幅在时往下让，底边都是 874
   return { left: 1480 - W + 'px', top: topEdge.value + 'px', maxHeight: (874 - topEdge.value) + 'px' }
-}
+})
 
 // 列表没滚到底：底下加一道渐隐，看得出还能往下滚
 const list = ref(null)
