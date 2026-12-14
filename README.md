@@ -4,7 +4,9 @@
 
 ## 目录
 
+- `docs/使用说明书.md`：面向集团领导、调度值班员与运维人员的完整平台使用说明书（登录安全、首页态势、右键圆形光学放大镜、单矿/曲线/报警中心/每日简报与 FAQ）
 - `web/` 前端：Vue3 + Vite + ECharts，按 1920×1080 设计，自动等比缩放
+  - `src/components/a/MagnifierLens.vue` + `src/composables/useMagnifier.js`：全站圆形光学放大镜（右键开/关、`Alt+滚轮` 或 `+`/`-` 调 `1.5×～3.0×`、矢量 DOM 同步 + 2D/ECharts 画布同步 + 贴边防裁切 + `Shift+右键`/输入框/选字放行原生菜单）
   - `src/config/mines.js` 11 个矿的编码、片区、地图位置（改位置就改这里）
   - `src/config/dict.js` 报警类型、状态颜色（来自接入标准附录 B；现行《煤安监办〔2019〕42号 附件2》和 v1.13 这部分一样）
   - `src/mock/screen.js` 演示数据；结构就是以后 `/api/screen` 的返回结构。按 `src/mock/realData.js`（2026-12-07 查库整理的各矿真实报警构成和测点）模拟
