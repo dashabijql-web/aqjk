@@ -1,7 +1,7 @@
 import { HOUR, tick, stamp } from './history'
 
 export const levels = { ALARM: '报警', FAULT: '故障', INFO: '标校', WARN: '预警', OTHER: '其他' }
-export const states = { live: '进行中', done: '已恢复', missing: '未闭合', stat: '统计补检' }
+export const states = { live: '进行中', done: '已恢复', missing: '缺结束时间', stat: '统计补检' }
 export const names = r => [...new Set(r.items.map(i => i.name))]
 export const reports = (r, key) => [...new Set(r.items.map(i => i.report?.[key]).filter(Boolean))].join(' / ')
 export const statOnly = r => !!r.items?.length && r.items.every(item => item.estimated)
@@ -10,7 +10,7 @@ export function periodStart(value, hourly) {
   return tick(hourly ? `${text.slice(0, 13)}:00:00` : `${text.slice(0, 10)} 00:00:00`)
 }
 export const seconds = r => r.end && !r.missingEnd && !r.ongoing && !r.items?.some(item => item.estimated) ? (tick(r.end) - tick(r.start)) / 1000 : null
-export const state = r => [r.ongoing && '进行中', r.missingEnd && '未收结束', r.end && (statOnly(r) ? '统计补检' : '已恢复')].filter(Boolean).join(' · ')
+export const state = r => [r.ongoing && '进行中', r.missingEnd && '缺结束时间', r.end && (statOnly(r) ? '统计补检' : '已恢复')].filter(Boolean).join(' · ')
 export function duration(s) {
   if (s == null || s < 0) return '—'
   if (s < 60) return `${s} 秒`
@@ -36,6 +36,7 @@ export function prepare(data, view) {
 export function selectRows(rows, f) {
   const q = f.q.trim().toLowerCase()
   return rows.filter(r => (!f.area || r.region === f.area || r.mineCode === f.area) && (!f.sensor || r.sensorName === f.sensor) &&
+    (!f.fanOnly || r.fanPair) &&
     (!f.type || r.types.includes(f.type)) && (!q || r.search.includes(q)) && (!r.carried || f.state === 'live') &&
     (!f.state || (f.state === 'live' ? r.ongoing : f.state === 'done' ? !!r.end && !statOnly(r) : f.state === 'stat' ? statOnly(r) : r.missingEnd)))
 }

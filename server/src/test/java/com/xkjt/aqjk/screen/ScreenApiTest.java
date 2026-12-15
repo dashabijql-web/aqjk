@@ -373,12 +373,12 @@ class ScreenApiTest {
         var all = login("xkjt");
         mvc.perform(get("/api/briefs").session(one)).andExpect(jsonPath("$.dates").isEmpty()).andExpect(jsonPath("$.report").doesNotExist());
         mvc.perform(get("/api/briefs").session(all)).andExpect(jsonPath("$.report.mines").value(1))
-                .andExpect(jsonPath("$.report.overview").value("已收报警2次，故障0次。"));
+                .andExpect(jsonPath("$.report.overview").value("报警2次，故障0次；未发生主备风机同停。"));
         briefStore.record(day,at+1800000,5,1,at+900000,java.util.Set.of(ZHANG,XINAN),null);
         mvc.perform(get("/api/briefs").session(one)).andExpect(jsonPath("$.dates.length()").value(1))
-                .andExpect(jsonPath("$.report.overview").value("已收报警6789次，故障0次。"));
+                .andExpect(jsonPath("$.report.overview").value("报警6789次，故障0次；未发生主备风机同停。"));
         mvc.perform(get("/api/briefs").session(all)).andExpect(jsonPath("$.report.mines").value(2))
-                .andExpect(jsonPath("$.report.overview").value("已收报警6791次，故障0次。"));
+                .andExpect(jsonPath("$.report.overview").value("报警6791次，故障0次；未发生主备风机同停。"));
     }
 
     @Test void 简报同库隔离_指定范围才重用全文_最多三十个自然日() throws Exception {

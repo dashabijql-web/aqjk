@@ -19,6 +19,7 @@
       <input class="search" aria-label="搜索报警" v-model="filter.q" maxlength="100" placeholder="位置、编码、原因、处置" type="search"/>
       <div class="switches level">
         <button v-for="(name,key) in choices" :key="key" :aria-pressed="level===key" @click="level=key; filter.type=''">{{ name }}</button>
+        <button class="fan-filter" :aria-pressed="filter.fanOnly" @click="filter.fanOnly=!filter.fanOnly; level='ALL'; load()">主备同停</button>
       </div>
       <div class="fields">
       <select v-model="filter.area" aria-label="片区或矿井"><option value="">全部片区 / 矿井</option><optgroup v-for="region in regions" :key="region" :label="REGIONS[region].name"><option :value="region">{{ REGIONS[region].name }} · 全部</option><option v-for="m in data.mines.filter(m=>m.region===region)" :key="m.code" :value="m.code">{{ m.name }}</option></optgroup></select>
@@ -36,7 +37,7 @@
       </div>
       <div class="range" v-else-if="view">{{ view.from.slice(5,16) }} 至 {{ view.to.slice(5,16) }}</div>
       <div class="count-rule">
-        <label>计数口径<select aria-label="计数口径" v-model="raw" @change="load()"><option :value="false">首页口径</option><option :value="true">仅同时刻去重</option></select></label>
+        <label>统计方式<select aria-label="统计方式" v-model="raw" @change="load()"><option :value="false">合并短时反复报警</option><option :value="true">逐条展开显示</option></select></label>
         <p v-if="view">{{ rule }}</p>
       </div>
     </aside>
@@ -60,7 +61,7 @@
       <div v-if="expandedRow === rowKey(r)" class="row-detail">
         <div><b>完整测点</b><span>{{ r.sensorCode || '—' }}</span></div>
         <div><b>首次触发</b><span>{{ r.firstStart || r.start || '—' }}</span></div>
-        <div><b>结束时间</b><span>{{ r.end || (r.ongoing ? '进行中' : '未收结束') }}</span></div>
+        <div><b>结束时间</b><span>{{ r.end || (r.ongoing ? '进行中' : '缺结束时间') }}</span></div>
         <div><b>伴随报警</b><span>{{ r.types?.join('、') || '—' }}</span></div>
         <div><b>矿方原因</b><span>{{ r.reason || '未填' }}</span></div>
         <div><b>处置措施</b><span>{{ r.handle || '未填' }}</span></div>
@@ -99,7 +100,7 @@ function toggleBrief() {
 }
 const periods = [[24,'近 24 小时'],[168,'7 天'],[720,'30 天'],[0,'今日'],[-1,'自定义']]
 const choices = { ALARM:'报警', FAULT:'故障', INFO:'标校', ALL:'全部级别' }
-const defaults = () => ({ area:'',type:'',sensor:'',state:'',q:'' })
+const defaults = () => ({ area:'',type:'',sensor:'',state:'',q:'',fanOnly:false })
 const filter = reactive(defaults())
 const visible = ref(!props.paused)
 watch(()=>props.paused, paused=>{ visible.value=!paused }, {flush:'post'})
@@ -127,7 +128,7 @@ const rule = computed(() => view.value?.gapSeconds ? `同日间隔 < ${view.valu
 const hasFilters = computed(() => level.value !== 'ALARM' || Object.values(filter).some(Boolean) || hours.value !== 24)
 watch([filter,level], () => page.value=1)
 watch(pages, n => page.value=Math.min(n,page.value))
-function reset() { Object.assign(filter,defaults());level.value='ALARM' }
+function reset() { Object.assign(filter,defaults());level.value='ALARM';load() }
 function rowKey(r) { return `${r.mineCode}|${r.sensorCode}|${r.firstStart || r.start}` }
 function toggleRow(r) { expandedRow.value = expandedRow.value === rowKey(r) ? null : rowKey(r) }
 function choose(n) { hours.value=n; if(n!==-1) load() }

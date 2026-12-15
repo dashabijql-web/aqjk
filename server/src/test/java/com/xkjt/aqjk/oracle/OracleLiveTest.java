@@ -5,10 +5,24 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -93,6 +107,125 @@ class OracleLiveTest {
                 assertEquals(1L, (long) db.read(QueryKind.REALTIME, "取消后", s -> s.list("select 1 from dual", rs -> rs.getLong(1)).get(0)));
                 assertFalse(db.health().lastError() == null);
             }
+        }
+    }
+
+    /**
+     * 回归测试（2026-12-14 陕甘库卡死 11 分 39 秒）：连接中途变成半开黑洞（不回包也不发 FIN/RST）时，
+     * 即使 setQueryTimeout(1) 先触发了 cancel/sendInterrupt，驱动层 ReadTimeout(3s) 也必须兜底把读操作踢出来，
+     * 坏连接被踢掉后网络恢复能立刻用新连接继续查。
+     */
+    @Test
+    void blackholedConnectionStillTimesOutAfterQueryCancel() throws Exception {
+        Conn sg = conns().get("sg");
+        Matcher m = Pattern.compile("jdbc:oracle:thin:@([^:/]+):(\\d+)([:/].+)").matcher(sg.url());
+        assertTrue(m.matches(), "解析不了连接串：" + sg.url());
+        String host = m.group(1);
+        int port = Integer.parseInt(m.group(2));
+        String suffix = m.group(3);
+
+        try (BlackholeProxy proxy = new BlackholeProxy(host, port)) {
+            Conn proxied = new Conn(sg.key(), sg.name(),
+                    "jdbc:oracle:thin:@127.0.0.1:" + proxy.localPort() + suffix, sg.username(), sg.password(), sg.schema());
+            OracleProperties p = new OracleProperties(true, 1, 5, Duration.ofSeconds(5), Duration.ofSeconds(1), Duration.ofSeconds(2),
+                    Duration.ofSeconds(2), Duration.ofSeconds(3), 3, Duration.ofSeconds(3), 500, 500_000, Duration.ofSeconds(60),
+                    Duration.ofSeconds(60), Duration.ofSeconds(2));
+            ExecutorService exec = Executors.newSingleThreadExecutor();
+            try (OracleDb db = new OracleDb(proxied, p)) {
+                assertEquals(1L, (long) db.read(QueryKind.REALTIME, "探通",
+                        s -> s.list("select 1 from dual", rs -> rs.getLong(1)).get(0)));
+
+                proxy.freeze();
+                long t0 = System.nanoTime();
+                Future<DbException> f = exec.submit(() -> assertThrows(DbException.class,
+                        () -> db.read(QueryKind.REALTIME, "死连接兜底",
+                                s -> s.list("select 1 from dual", rs -> rs.getLong(1)))));
+                DbException e = f.get(10, TimeUnit.SECONDS);
+                long ms = (System.nanoTime() - t0) / 1_000_000;
+                System.out.printf("黑洞死连接兜底：%s，%d 毫秒，%s%n", e.kind(), ms, e.getMessage());
+                assertEquals(DbException.Kind.UNAVAILABLE, e.kind());
+                assertTrue(ms >= 2000 && ms < 8000, "ReadTimeout 应约 3 秒生效，实际 " + ms + " 毫秒");
+
+                proxy.resumeAndDropFrozen();
+                assertEquals(1L, (long) db.read(QueryKind.REALTIME, "恢复",
+                        s -> s.list("select 1 from dual", rs -> rs.getLong(1)).get(0)));
+            } finally {
+                exec.shutdownNow();
+            }
+        }
+    }
+
+    /** 最小本地 TCP 代理：freeze() 后停止转发数据但不关 TCP，用来复现防火墙静默丢包或网卡切换后的半开死连接。 */
+    private static final class BlackholeProxy implements AutoCloseable {
+        private final ServerSocket server;
+        private final AtomicBoolean frozen = new AtomicBoolean();
+        private final AtomicBoolean closed = new AtomicBoolean();
+        private final List<Socket> sockets = new CopyOnWriteArrayList<>();
+        private final ExecutorService threads = Executors.newCachedThreadPool();
+
+        BlackholeProxy(String targetHost, int targetPort) throws IOException {
+            this.server = new ServerSocket(0, 8, InetAddress.getLoopbackAddress());
+            threads.submit(() -> {
+                while (!closed.get()) {
+                    try {
+                        Socket client = server.accept();
+                        Socket upstream = new Socket(targetHost, targetPort);
+                        sockets.add(client);
+                        sockets.add(upstream);
+                        threads.submit(() -> pipe(client, upstream));
+                        threads.submit(() -> pipe(upstream, client));
+                    } catch (IOException ignored) {
+                        if (closed.get()) break;
+                    }
+                }
+            });
+        }
+
+        int localPort() {
+            return server.getLocalPort();
+        }
+
+        void freeze() {
+            frozen.set(true);
+        }
+
+        void resumeAndDropFrozen() {
+            frozen.set(false);
+            for (Socket s : sockets) closeQuietly(s);
+            sockets.clear();
+        }
+
+        private void pipe(Socket inSock, Socket outSock) {
+            byte[] buf = new byte[8192];
+            try (InputStream in = inSock.getInputStream(); OutputStream out = outSock.getOutputStream()) {
+                int n;
+                while ((n = in.read(buf)) >= 0) {
+                    if (frozen.get()) {
+                        // 静默吃掉后续字节、保持连接不断开（模拟对端失联）
+                        continue;
+                    }
+                    out.write(buf, 0, n);
+                    out.flush();
+                }
+            } catch (IOException ignored) {
+            } finally {
+                closeQuietly(inSock);
+                closeQuietly(outSock);
+            }
+        }
+
+        private static void closeQuietly(Socket s) {
+            try {
+                s.close();
+            } catch (IOException ignored) {}
+        }
+
+        @Override
+        public void close() throws IOException {
+            closed.set(true);
+            server.close();
+            for (Socket s : sockets) closeQuietly(s);
+            threads.shutdownNow();
         }
     }
 }

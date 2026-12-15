@@ -111,6 +111,12 @@ public final class OracleDb implements AutoCloseable {
         // ojdbc 19.x 的连接属性（名字从驱动的 OracleConnection 常量核对过）
         c.addDataSourceProperty("oracle.net.CONNECT_TIMEOUT", String.valueOf(p.connectTimeout().toMillis()));
         c.addDataSourceProperty("oracle.jdbc.ReadTimeout", String.valueOf(p.socketReadTimeout().toMillis()));
+        // 关掉 ojdbc 19.x 默认的 NIO 套接字（改走 NSProtocolStream + 原生 SO_TIMEOUT）：
+        // NSProtocolNIO.sendInterrupt() 在 setQueryTimeout 到点时会把 SO_TIMEOUT 定时器清掉且不重挂，
+        // 半开死连接上 cancel 送不到、ReadTimeout 又被清掉，采集线程会被一直卡到操作系统 TCP 超时（10+ 分钟）
+        c.addDataSourceProperty("oracle.jdbc.javaNetNio", "false");
+        // 取消查询改走带内（in-band）包：中间代理/防火墙/NAT 会吞掉 TCP OOB 紧急字节（实测托管库 1522 端口会丢）
+        c.addDataSourceProperty("oracle.net.disableOob", "true");
         c.addDataSourceProperty("defaultRowPrefetch", String.valueOf(p.fetchSize()));
         c.addDataSourceProperty("oracle.jdbc.defaultConnectionValidation", "SOCKET");
         // 库上 v$session 里能看出是谁连的

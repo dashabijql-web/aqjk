@@ -47,7 +47,7 @@ final class OracleSource implements Source {
      */
     static final String SENSORS_SQL = "select SENSOR_CODE, MINE_CODE, STATION_CODE, SENSOR_TYPE, SENSOR_ADDRESS, ALARM_MAX, SENSOR_VALUE_UNIT,"
             + " SENSOR_VALUE_NUM, SENSOR_VALUE_OTHER, WARN_STATUS, SENSOR_STATUS10, UPDATETIME_VALUE, ON_DES, OFF_DES,"
-            + " ALARM_MIN, DIS_ALARM_MAX, DIS_ALARM_MIN, CUTOFF_MAX, SENSOR_VALUE_TYPE from %s"
+            + " ALARM_MIN, DIS_ALARM_MAX, DIS_ALARM_MIN, CUTOFF_MAX, SENSOR_VALUE_TYPE, RELATE from %s"
             + " where IS_VALID = 'Y' and IS_NEW = 'Y' and MINE_CODE in (%s)";
 
     static final String MINES_SQL = "select MINE_CODE, LAST_TIME_SERVER from %s where MINE_CODE in (%s)";
@@ -345,7 +345,7 @@ final class OracleSource implements Source {
         return new Sensor(rs.getString(1), rs.getString(2), trim(rs.getString(3)), trim(rs.getString(4)), trim(rs.getString(5)),
                 parse(rs.getString(6)), trim(rs.getString(7)), num(rs, 8), trim(rs.getString(9)), trim(rs.getString(10)), status,
                 DbTime.parse(rs.getString(12)), trim(rs.getString(13)), trim(rs.getString(14)),
-                parse(rs.getString(15)), parse(rs.getString(16)), parse(rs.getString(17)), parse(rs.getString(18)), trim(rs.getString(19)));
+                parse(rs.getString(15)), parse(rs.getString(16)), parse(rs.getString(17)), parse(rs.getString(18)), trim(rs.getString(19)), trim(rs.getString(20)));
     }
 
     private static Double num(ResultSet rs, int i) throws SQLException {

@@ -64,12 +64,12 @@
             <button v-if="hoveredTime" class="latest" @click="backToLatest">回最新</button><button :disabled="page === 1" @click="page--">‹</button><small>{{ page }} / {{ pages }}</small><button :disabled="page >= pages" @click="page++">›</button>
           </h3>
           <div class="line th" :class="{raw:table.series.mode==='RAW'}"><span>{{ table.point.analog ? '采集时间' : '状态起点' }}</span><span>{{ table.series.mode === 'STATS' ? '最高' : '读数' }} {{ unitText(table.point.unit) }}</span><span>{{ table.point.analog ? '平均' : '保持至' }}</span><span>{{ table.point.analog ? '最低' : '状态值' }}</span><span>状态</span></div>
-          <div class="line" :class="{raw:table.series.mode==='RAW', focused: hoveredTime && rowNear(r)}" v-for="r in visible" :key="r.time" :ref="el => el ? rowRefs.set(r.time, el) : rowRefs.delete(r.time)" @mouseenter="hoveredTime=tick(r.time)"><time :title="r.reportedTime ? `原标注 ${r.reportedTime}` : ''">{{ r.time }}{{ r.reportedTime ? ' *' : '' }}</time><b>{{ r.text ?? r.value ?? '—' }}</b><span>{{ r.until?.slice(5) ?? r.avg ?? '—' }}</span><span>{{ table.point.analog ? r.min ?? '—' : r.value ?? '—' }}</span><span :class="{warn:r.missing}">{{ statusText(r) }}</span></div>
+          <div class="line" :class="{raw:table.series.mode==='RAW', focused: hoveredTime && rowNear(r)}" v-for="r in visible" :key="r.time" :ref="el => el ? rowRefs.set(r.time, el) : rowRefs.delete(r.time)" @mouseenter="hoveredTime=tick(r.time)"><time :title="r.reportedTime ? `原标注 ${r.reportedTime}` : ''">{{ r.time }}{{ r.reportedTime ? ' *' : '' }}</time><b>{{ r.text ?? r.value ?? '—' }}</b><span>{{ r.until?.slice(5) ?? r.avg ?? '—' }}</span><span>{{ table.point.analog ? r.min ?? '—' : r.value ?? '—' }}</span><span :class="{warn:r.missing}">{{ statusText(r, table.events) }}</span></div>
         </section>
         <section class="alarms"><h3>历史报警与故障<small>含标校 {{ table.events.length }} 条</small></h3>
           <div class="event-list">
             <article v-for="(a,i) in table.events" :key="i" :class="a.level">
-              <div><b>{{ a.name }}</b><time v-if="a.estimated">{{ a.start.slice(5) }} · 统计极值时刻</time><time v-else>{{ a.start.slice(5) }} — {{ a.end?.slice(5) || (a.ongoing ? '进行中' : '未收结束') }}</time>
+              <div><b>{{ a.name }}</b><time v-if="a.estimated">{{ a.start.slice(5) }} · 统计极值时刻</time><time v-else>{{ a.start.slice(5) }} — {{ a.end?.slice(5) || (a.ongoing ? '进行中' : '缺结束时间') }}</time>
                 <span v-if="a.peak != null">{{ a.low ? '最低' : '峰值' }} {{ a.peak }} {{ unitText(table.point.unit) }}</span></div>
               <small v-if="gaps[tab]?.includes(a)" class="gap">矿上上报 · 报警期间无有效原始读数</small>
               <small v-else-if="a.source !== 'MINE'">{{ a.source === 'STAT' ? '平台统计补检' : '平台实时判定' }}</small>

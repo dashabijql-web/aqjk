@@ -43,7 +43,7 @@
           </div>
           <div class="difference">
             <strong>{{ r.change>0 ? '+' : '' }}{{ r.change }}</strong> {{ r.gas==='CH4' ? '个百分点' : 'ppm' }}
-            <p>{{ r.gas==='CH4' ? '甲烷' : 'CO' }} · {{ r.kind==='C' ? '首小时变化' : '变化量' }}</p>
+            <p>{{ r.gas==='CH4' ? '甲烷' : 'CO' }} · 变化量</p>
           </div>
           <div class="scale">
             <span>{{ r.equal ? '恰好达线' : '超过初筛线' }}</span>

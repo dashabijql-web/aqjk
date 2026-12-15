@@ -11,7 +11,7 @@ import java.util.List;
  * @param serverTime 后端本机此刻的时钟，<b>每次请求现取</b>（不进缓存）；页面拿它减 health 里的 okAt 算滞后，不用浏览器的时钟（第十二轮 #11）
  * @param startedAt  后端启动的时刻（本机时钟）；页面拿 serverTime − startedAt 分"刚开机还在载入"和"一直没载入"（第十二轮 #12）
  */
-public record ScreenView(String updateTime, String serverTime, String startedAt, Kpi kpi, List<RegionRow> regions,
+    public record ScreenView(String updateTime, String serverTime, String startedAt, Kpi kpi, List<RegionRow> regions,
         List<MineRow> mines, List<KindRow> sensorKinds, List<AlarmRow> alarms, List<HourRow> trend24h, List<DbHealth> health) {
 
     /** 换上此刻的 serverTime（别的字段原样共用，缓存里那份不动）。 */

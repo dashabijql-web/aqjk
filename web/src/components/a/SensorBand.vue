@@ -9,7 +9,7 @@
       <span class="s" :title="RULE">重点 7 类 · 在线 / 总数 · 悬停看各矿</span>
     </div>
     <div class="cells">
-      <div v-for="k in kinds" :key="k.key" class="cell" :class="{ warn: k.online < k.total }" @mouseenter="hover = k.key" @mouseleave="hover = null">
+      <button v-for="k in kinds" :key="k.key" class="cell" :class="{ warn: k.online < k.total }" @mouseenter="hover = k.key" @mouseleave="hover = null" @click="(k.key === 'fanLocal' || k.key === 'fanMain') && emit('fan', k.key === 'fanLocal' ? 'LOCAL' : 'MAIN')">
         <div class="lb"><SensorIcon v-if="icons" :kind="k.key" />{{ k.name }}</div>
         <div class="v"><b class="num">{{ k.online ?? '—' }}</b><i>/{{ k.total ?? '—' }}</i></div>
         <!-- 片区：没取到（库断）写靛紫"—"、不变橙；没有这类测点写灰"—"；停住的旧数压暗（A5） -->
@@ -28,7 +28,7 @@
             </div>
           </template>
         </div>
-      </div>
+      </button>
     </div>
   </div>
 </template>
@@ -44,6 +44,7 @@ const props = defineProps({
   kinds: { type: Array, required: true },
   mines: { type: Array, default: () => [] }, // 带 dq 的矿（A5：标哪些矿的数据滞后 / 中断）
 })
+const emit = defineEmits(['fan'])
 const RULE = '有效测点里近 30 分钟有数据、状态不是故障类的算在线。局扇、主扇、设备开停数的是开停传感器个数，不是风机台数。"未载入"是数据库连不上、没取到；"未接入"是这个矿没有这类测点'
 const dqOf = (code) => props.mines.find((m) => m.code === code)?.dq || null
 // 悬停明细里矿名后面：（滞后）（中断）（载入中），和（离线）分开。

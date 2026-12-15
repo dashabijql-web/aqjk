@@ -9,6 +9,7 @@
     <div class="side left">
       <template v-if="!bare">
       <button class="center-link" @click.stop="$emit('center')">报警中心<i v-if="unread" aria-label="新报警" /></button>
+      <button class="fan-link" @click.stop="$emit('fans')">风机同停<span v-if="fanActive" class="fan-hot">{{ fanActive }}</span><span v-else-if="fanRecent" class="fan-recent">{{ fanRecent }}</span></button>
       <span v-if="mock" class="demo">演示数据</span>
       <!-- 数据新鲜度（A5，第十二轮第 6 题 1）：全部正常时和原来一样（绿点）；刚开机载入时青点慢闪；有库滞后 / 中断、或和后端连不上时，
            点变成靛紫空心脉冲，时间后面挂一个靛紫虚线胶囊（悬停列出各库的实时、报警、曲线），全恢复了就收起 -->
@@ -83,8 +84,10 @@ const props = defineProps({
   dbs: { type: Array, default: () => [] }, // 各库的状态（详情卡）
   restricted: Boolean, // 受限账号：不写库名
   link: { type: Object, default: null }, // 和后端连不上
+  fanActive: { type: Number, default: 0 },
+  fanRecent: { type: Number, default: 0 },
 })
-defineEmits(['brief', 'center', 'toggle-sound', 'snooze', 'logout'])
+defineEmits(['brief', 'center', 'fans', 'toggle-sound', 'snooze', 'logout'])
 
 // 悬停或聚焦状态由 DOM 类保存，镜片里也能显示数据详情卡。
 const healthHovered = ref(false)
@@ -121,6 +124,7 @@ const clock = computed(() => screenClock(now.value + (props.bare ? 0 : clockSkew
 .center-link {position:relative; background:none; color:#9feaff; font-size:17px; border:none; border-right:1px solid #254a67; padding:0 17px 0 0; cursor:pointer; white-space:nowrap;}
 .center-link:hover {color:white}
 .center-link i {position:absolute;right:7px;top:-3px;width:8px;height:8px;border-radius:50%;background:#ff334e;box-shadow:0 0 10px #ff1739}
+.fan-link {position:relative;background:none;border:0;border-left:1px solid #28516d;padding:0 9px 0 14px;color:#b3e8fa;white-space:nowrap;cursor:pointer;font:inherit;font-size:16px}.fan-link:hover{color:#fff}.fan-hot,.fan-recent{margin-left:4px;font:13px var(--num);border-radius:9px;padding:0 5px}.fan-hot{color:#fff;background:#d62945;animation:fanBlink 1.2s ease-in-out infinite}.fan-recent{color:#ffd092;background:#70471f}@keyframes fanBlink{50%{opacity:.4}}
 .top {
   position: absolute;
   left: 0;

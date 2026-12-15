@@ -21,7 +21,7 @@ describe('报警中心',()=>{
   })
   it('时长只取已恢复，孤儿不延长到现在',()=>{
     const r=selectRows(rows,{...filter,state:'missing'})[0]
-    expect(state(r)).toBe('未收结束')
+    expect(state(r)).toBe('缺结束时间')
     expect(seconds(r)).toBe(null)
     expect(period(0,to,r)).toEqual(['2026-12-09 23:30:00','2026-12-10 00:30:00'])
     const visible=selectRows(rows,filter)

@@ -1,6 +1,7 @@
 <template>
-  <section ref="dialog" tabindex="-1" class="overview" role="dialog" :aria-label="target ? `测点历史 · ${target.address}` : center ? '报警中心' : `${mine.name}单矿概览`">
-    <header v-if="target || center" class="trail">
+  <section ref="dialog" tabindex="-1" class="overview" role="dialog" :aria-label="fan ? '风机同停监控' : target ? `测点历史 · ${target.address}` : center ? '报警中心' : `${mine.name}单矿概览`">
+    <header v-if="fan" class="trail"><button @click="$emit('close')">← 全国大屏</button><strong>风机同停监控</strong><button class="prev" @click="$emit('close')">返回</button></header>
+    <header v-else-if="target || center" class="trail">
       <button @click="$emit('close')"><svg viewBox="0 0 24 24"><path d="m11 5-7 7 7 7m-7-7h16" /></svg>全国大屏</button><i/>
       <button v-if="center && target" @click="$emit('back')">报警中心</button>
       <button v-else-if="center && mine" @click="$emit('back-center')">报警中心</button>
@@ -17,13 +18,14 @@
           <i class="dot" :class="link || m.dq ? 'unknown' : m.status" />{{ m.name }}
         </button>
       </nav>
-      <button class="close" aria-label="关闭单矿概览" @click="$emit('close')"><svg viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5" /></svg></button>
+      <button class="fan-shortcut" @click="$emit('fan')">主备风机 ›</button><button class="close" aria-label="关闭单矿概览" @click="$emit('close')"><svg viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5" /></svg></button>
     </header>
 
-    <PointHistory v-if="target" :key="target.key" :target="target" :mine="mine" :data="data" :link="link" :mock="mock" @lost="$emit('lost',$event)" />
-    <AlarmCenter v-if="center" v-show="!target && !mine" :paused="!!target || !!mine" :mode="center" :hour-target="alarmHour" :data="data" :link="link" :mock="mock"
+    <FanDualStop v-if="fan" :mock="mock" :mine="mine?.code" :region="mine?.region" :initial-kind="fanKind" @history="$emit('history',$event)" @lost="$emit('lost',$event)" />
+    <PointHistory v-else-if="target" :key="target.key" :target="target" :mine="mine" :data="data" :link="link" :mock="mock" @lost="$emit('lost',$event)" />
+    <AlarmCenter v-else-if="center" v-show="!target && !mine" :paused="!!target || !!mine" :mode="center" :hour-target="alarmHour" :data="data" :link="link" :mock="mock"
       @history="$emit('alarm', $event)" @mine="$emit('mine', $event)" @lost="$emit('lost', $event)" />
-    <MineOverview v-else :target="target" :mock="mock" :points-kind="pointsKind" :mine="mine" :data="data" :link="link" :db="db"
+    <MineOverview v-else-if="!fan" :target="target" :mock="mock" :points-kind="pointsKind" :mine="mine" :data="data" :link="link" :db="db"
       @alarm="$emit('alarm', $event)" @history="$emit('history', $event)" @points="$emit('points', $event)" @lost="$emit('lost', $event)" />
   </section>
 </template>
@@ -32,9 +34,10 @@ import { onMounted, ref } from 'vue'
 import PointHistory from './PointHistory.vue'
 import MineOverview from './MineOverview.vue'
 import AlarmCenter from './AlarmCenter.vue'
-defineProps({ target: Object, alarmHour: Object, mock: Boolean, mine: Object, data: Object, db: Object, link: Object,
+import FanDualStop from './FanDualStop.vue'
+defineProps({ target: Object, alarmHour: Object, mock: Boolean, mine: Object, data: Object, db: Object, link: Object, fan: Boolean, fanKind: { type: String, default: 'ALL' },
   center: String, pointsKind: { type: String, default: null } })
-defineEmits(['change', 'close', 'points', 'lost', 'history', 'alarm', 'mine', 'back', 'back-center', 'overview'])
+defineEmits(['change', 'close', 'points', 'lost', 'history', 'alarm', 'mine', 'back', 'back-center', 'overview', 'fan'])
 const dialog = ref(null)
 onMounted(() => dialog.value.focus({ preventScroll: true }))
 </script>

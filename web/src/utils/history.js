@@ -167,7 +167,7 @@ export function historySymbols(data) {
   return { showSymbol: true, symbol: (value, params) => single(value, params.dataIndex) ? 'circle' : 'none' }
 }
 
-const readingStatus = r => {
+const readingStatus = (r, events = []) => {
   if (r.conflict) return '同刻数值冲突'
   if (r.missing) return '读数不可用'
   if (r.calibration || (Number(r.status) & 4)) return '标校'
@@ -175,11 +175,13 @@ const readingStatus = r => {
   if (!Number.isFinite(status)) return '—'
   const flags = []
   if (status & 1 || r.over) flags.push('超限')
-  if (status & 2 || r.powerOff) flags.push('断电')
+  const at = tick(r.time)
+  const inPowerCut = Number.isFinite(at) && events.some(e => e.type === '002' && tick(e.start) <= at && at <= tick(e.end || e.start))
+  if (status & 2 || r.powerOff || inPowerCut) flags.push('断电')
   if (status & 128 || r.fault) flags.push('故障')
   return flags.length ? flags.join(' · ') : status === 0 ? '正常' : '故障'
 }
-export const statusText = r => (r.carried ? '延续 · ' : '') + readingStatus(r)
+export const statusText = (r, events = []) => (r.carried ? '延续 · ' : '') + readingStatus(r, events)
 export function csvCell(v) {
   let s = String(v ?? '')
   if (typeof v === 'string' && /^\s*[=+@-]/.test(s)) s = "'" + s

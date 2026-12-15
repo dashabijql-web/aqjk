@@ -251,8 +251,8 @@ final class SnapshotBuilder {
             if (Codes.T_OVER.equals(a.event().type())) liveOver.add(a.event().key());
         List<Double> ch4Trend = trend(m.code(), SensorKind.CH4, sensors, stats, masks, events, liveOver, fill ? ch4At : null, fill, now);
         List<Double> coTrend = trend(m.code(), SensorKind.CO, sensors, stats, masks, events, liveOver, fill ? coAt : null, fill, now);
-        List<MineFacts.GasPeak> ch4Peaks = peaks(m.code(), SensorKind.CH4, sensors, stats, masks, now);
-        List<MineFacts.GasPeak> coPeaks = peaks(m.code(), SensorKind.CO, sensors, stats, masks, now);
+        List<MineFacts.GasPeak> ch4Peaks = peaks(m.code(), SensorKind.CH4, sensors, stats, masks, events, now);
+        List<MineFacts.GasPeak> coPeaks = peaks(m.code(), SensorKind.CO, sensors, stats, masks, events, now);
 
         // ---- 快照里给的报警 ----
         List<AlarmEvent> recent = null;
@@ -531,19 +531,33 @@ final class SnapshotBuilder {
     }
 
     private List<MineFacts.GasPeak> peaks(String mine, SensorKind kind, List<Sensor> sensors, StatBook stats,
-            Map<String, List<Span>> masks, LocalDateTime now) {
+            Map<String, List<Span>> masks, List<AlarmEvent> events, LocalDateTime now) {
         int n = p.trendHours();
-        if (stats == null || !stats.loaded()) return List.of();
         LocalDateTime first = now.truncatedTo(ChronoUnit.HOURS).minusHours(n - 1);
         var out = new MineFacts.GasPeak[n];
         for (Sensor s : sensors) {
             if (rules.envGas(mine, s.type(), s.address()) != kind) continue;
+            if (stats == null || !stats.loaded()) continue;
             for (var slot : stats.slots(s.code(), first, now.plusMinutes(5))) {
                 if (masked(slot, masks.getOrDefault(s.code(), List.of()))) continue;
                 int i = (int) ChronoUnit.HOURS.between(first, slot.start().truncatedTo(ChronoUnit.HOURS));
                 if (i < 0 || i >= n || out[i] != null && out[i].value() >= slot.max()) continue;
-                out[i] = new MineFacts.GasPeak(i, DbTime.fmt(slot.start()), slot.max(), s.code(), s.address());
+                if (slot.max() > 0) out[i] = new MineFacts.GasPeak(i, DbTime.fmt(slot.start()), slot.max(), s.code(), s.address());
             }
+        }
+        for (AlarmEvent e : events) {
+            if (e.gas() != kind || e.maxValue() == null || e.maxValue() <= 0) continue;
+            LocalDateTime at = e.ended() && e.end() != null ? e.end() : e.start();
+            int i = (int) ChronoUnit.HOURS.between(first, at.truncatedTo(ChronoUnit.HOURS));
+            if (i < 0 || i >= n || overlapsMask(e, masks.getOrDefault(e.sensor(), List.of()), now)) continue;
+            if (out[i] == null || e.maxValue() > out[i].value()) out[i] = new MineFacts.GasPeak(i, DbTime.fmt(e.start()), e.maxValue(), e.sensor(), e.address());
+        }
+        Sensor current = sensors.stream().filter(s -> rules.envGas(mine, s.type(), s.address()) == kind)
+                .filter(s -> s.value() != null && s.value() > 0 && s.valueTime() != null)
+                .max(Comparator.comparingDouble(s -> Math.max(0, s.value()))).orElse(null);
+        if (current != null) {
+            int i = n - 1;
+            if (out[i] == null || current.value() > out[i].value()) out[i] = new MineFacts.GasPeak(i, DbTime.fmt(current.valueTime()), current.value(), current.code(), current.address());
         }
         return Arrays.stream(out).filter(java.util.Objects::nonNull).toList();
     }

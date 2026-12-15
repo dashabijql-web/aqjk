@@ -79,7 +79,8 @@ class HistoryEvents {
         Map<String, AlarmEvent> combined = new HashMap<>();
         for (var e : book.events(points::get, rules)) if (mine.code().equals(e.mine())) combined.put(e.key(), e);
         for (var d : derived) {
-            if (!d.db.equals(key) || !d.unmatched() || d.active) continue;
+            boolean pair = d.source != null && d.source.startsWith("PAIR_");
+            if (!d.db.equals(key) || (!d.unmatched() && !pair) || (d.active && !pair)) continue;
             var e = d.toEvent();
             combined.put(e.key(), e);
         }

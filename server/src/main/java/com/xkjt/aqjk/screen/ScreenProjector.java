@@ -295,8 +295,8 @@ public class ScreenProjector {
                 alarmNow, faultNow, day == null ? null : day.alarmToday(), day == null ? null : day.faultToday(), ch4, co,
                 f == null ? nulls() : align(f.ch4Trend(), s.now(), now), f == null ? nulls() : align(f.coTrend(), s.now(), now),
                 events == null ? null : AlarmTally.gasOver(events, SensorKind.CO, now, HOURS, merge), coLine,
-                f == null ? List.of() : f.ch4Peaks().stream().map(ScreenProjector::gasPeak).toList(),
-                f == null ? List.of() : f.coPeaks().stream().map(ScreenProjector::gasPeak).toList(), before, removed);
+                f == null ? List.of() : alignPeaks(f.ch4Peaks(), s.now(), now),
+                f == null ? List.of() : alignPeaks(f.coPeaks(), s.now(), now), before, removed);
     }
 
     private static Double positive(Double v) {
@@ -309,6 +309,12 @@ public class ScreenProjector {
 
     private static ScreenView.GasPeak gasPeak(GasPeak p) {
         return new ScreenView.GasPeak(p.hour(), p.time(), p.value(), p.sensor(), p.address());
+    }
+
+    static List<ScreenView.GasPeak> alignPeaks(List<GasPeak> peaks, LocalDateTime snapNow, LocalDateTime now) {
+        long shift = ChronoUnit.HOURS.between(snapNow.truncatedTo(ChronoUnit.HOURS), now.truncatedTo(ChronoUnit.HOURS));
+        return peaks.stream().map(p -> new ScreenView.GasPeak((int) (p.hour() - shift), p.time(), p.value(), p.sensor(), p.address()))
+                .filter(p -> p.hour() >= 0 && p.hour() < HOURS).toList();
     }
 
     /** 近 24 小时峰值最高的那次 CO 超限（巡视卡 CO 曲线上画它的报警值）；一样高时取开始得晚的。 */
@@ -457,7 +463,8 @@ public class ScreenProjector {
         for (Done d : ended) {
             AlarmRow r = d.row();
             boolean statGas = AlarmEvent.STAT.equals(r.source()) && r.unreported() && r.gas() != null && !d.end().isBefore(now.minus(STAT_GAS_KEEP));
-            if (n++ < ENDED_MAX || statGas) out.add(r);
+            boolean recentFan = r.id().startsWith("FAN|") && !d.end().isBefore(now.minusHours(24));
+            if (n++ < ENDED_MAX || statGas || recentFan) out.add(r);
         }
         return out;
     }

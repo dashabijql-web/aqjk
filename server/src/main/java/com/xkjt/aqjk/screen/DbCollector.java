@@ -20,6 +20,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.xkjt.aqjk.config.AqjkProperties.Mine;
+import com.xkjt.aqjk.local.LocalDb;
 import com.xkjt.aqjk.oracle.DbException;
 import com.xkjt.aqjk.oracle.DbTime;
 import com.xkjt.aqjk.screen.DbSnapshot.Part;
@@ -80,6 +81,7 @@ final class DbCollector {
     private final StatDetector statDetector;
     private final DetectProperties detectProps;
     private final DerivedAlarmStore store;
+    private final FanMonitor fanMonitor;
     /** 重启后本机库里没结束的已经接回来了 */
     private boolean restored;
     /**
@@ -176,10 +178,16 @@ final class DbCollector {
      */
     DbCollector(String db, String name, List<Mine> mines, Source src, SensorRules rules, CollectProperties p, DetectProperties detect,
             DerivedAlarmStore store, Clock clock, Executor next, Consumer<DbSnapshot> publish) {
+        this(db, name, mines, src, rules, p, detect, store, null, clock, next, publish);
+    }
+
+    DbCollector(String db, String name, List<Mine> mines, Source src, SensorRules rules, CollectProperties p, DetectProperties detect,
+            DerivedAlarmStore store, LocalDb localDb, Clock clock, Executor next, Consumer<DbSnapshot> publish) {
         this.detector = detect != null && detect.enabled() ? new RealtimeDetector(db, rules, detect) : null;
         this.statDetector = detector == null ? null : new StatDetector(db, rules, detect);
         this.detectProps = detect;
         this.store = store;
+        this.fanMonitor = localDb == null || detect == null ? null : new FanMonitor(db, localDb, detect.ruleVersion());
         this.db = db;
         this.name = name;
         this.mines = List.copyOf(mines);
@@ -211,6 +219,10 @@ final class DbCollector {
         Map<String, Sensor> byCode = new HashMap<>();
         if (sensors != null) for (Sensor s : sensors) byCode.put(s.code(), s);
         return alarms.events(byCode::get, rules);
+    }
+
+    List<FanMonitor.Group> fanGroups() {
+        return fanMonitor == null ? List.of() : fanMonitor.latest();
     }
 
     /** 各测点近 90 分钟的状态位（实时判定、统计判定用；只在采集线程上用）。 */
@@ -307,6 +319,7 @@ final class DbCollector {
             // 报警增量取不到的时候实时照判（读数超着就要看得见），只是先不说"矿上没传"
             detector.alarmsAsOf(alarmsAt);
             List<Derived> dirty = detector.cycle(now, sensors, offlineMines(now), events, this::calibrationSince);
+            if (fanMonitor != null) fanMonitor.cycle(now, sensors, offlineMines(now), rules);
             covered = now; // 判过了；写不写得成另说（没写成的下一轮接着写），别因为本机库写不进去就当判定停了、去补算（3.12a）
             calSince.keySet().removeIf(this::calibrationOff);
             calMiss.keySet().removeIf(this::calibrationOff);
@@ -1027,7 +1040,12 @@ final class DbCollector {
         Map<String, Sensor> byCode = new HashMap<>();
         if (sensors != null) for (Sensor s : sensors) byCode.put(s.code(), s);
         List<AlarmEvent> events = alarms.loaded() ? alarms.events(byCode::get, rules) : null;
+        if (events != null && fanMonitor != null) events = fanMonitor.filterVisible(events);
         if (events != null && detector != null) events = withDerived(events, now);
+        if (events != null && fanMonitor != null && !fanMonitor.events(now).isEmpty()) {
+            events = new ArrayList<>(events);
+            events.addAll(fanMonitor.events(now));
+        }
         if (events != null && sensors != null) trackRemoved(events, byCode.keySet(), now);
         SnapshotBuilder.Built b = builder.buildWithKeys(new SnapshotBuilder.Input(db, name, ++version, t, now, mines, sensors, lastUpload,
                 Map.copyOf(lastSeen), events, stats, pReal, pAlarm, pReconcile, pStats, prevLive, Map.copyOf(normalSince),

@@ -26,7 +26,8 @@ final class BriefWriter {
         var facts = BriefFacts.combine(rows);
         var mines = rows.stream().collect(Collectors.toMap(MineDay::code, Function.identity()));
         var points = new ArrayList<Point>();
-        var overview = "已收报警" + facts.alarms().total() + "次，故障" + facts.faults().total() + "次。";
+        String fanOverview = facts.fanStops().isEmpty() ? "未发生主备风机同停" : "主备风机同停" + facts.fanStops().size() + "次";
+        var overview = "报警" + facts.alarms().total() + "次，故障" + facts.faults().total() + "次；" + fanOverview + "。";
         // 同一测点的其余气体明细仍在 facts 中，优先给不同矿和不同测点留位置。
         var seen = new HashSet<String>();
         for (var g : facts.gas()) {
@@ -46,6 +47,10 @@ final class BriefWriter {
             var m = mines.get(h.code());
             add(points, h.code(), "", h.name() + "记录报警" + h.alarms() + "次，" + diff(h.alarms()-h.previous())
                     + "，同期记录故障" + m.faults().get(0) + "次。可在单矿页核实具体测点和起止时刻。");
+        }
+        for (var f : facts.fanStops()) {
+            add(points, f.mineCode(), "", f.mine() + "发生" + (f.kind().contains("LOCAL") ? "局扇" : "主扇") + "同停，" + f.address()
+                    + "，" + f.start().substring(11, 16) + "开始" + (f.minutes() == null ? "，请核查" : "，累计" + f.minutes() + "分钟，请核查") + "。" );
         }
         for (var h : facts.highlights().stream().limit(3).toList()) {
             var m = mines.get(h.code());

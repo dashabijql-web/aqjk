@@ -186,7 +186,9 @@ final class GasScreening {
                 int x = left.getKey(), y = middle.getKey(), z = right.getKey();
                 if (a != INVALID && b != INVALID && c != INVALID && b.peak()>=from && b.peak()<to
                         && Math.abs(y-x-300)<=30 && Math.abs(z-y-300)<=30 && !hits(x,z+299) && !alarmNear(x,z+299)
-                        && (point.limit() == null || b.high() < point.limit()) && !statOver(x - 900, z + 900)) {
+                        && (point.limit() == null || b.high() < point.limit())
+                        && !rawOver(x - 900, z + 900) && !statOver(x - 900, z + 900)
+                        && !alarmNear(x - 900, z + 900)) {
                     triples++;
                     double diff = round(b.high()-Math.max(a.average(),c.average()));
                     if (diff >= jumpLine && b.high()>Math.max(a.high(),c.high()))

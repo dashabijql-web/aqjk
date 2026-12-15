@@ -48,7 +48,8 @@ class BriefCollector {
                 try {
                     var result = history.daily(db, mine, day);
                     var findings = reviews.between(Set.of(code), day.atStartOfDay(), end);
-                    store.save(BriefFacts.mine(day, db.db(), health, mine, result, findings, merge));
+                    store.save(BriefFacts.mine(day, db.db(), health, mine, result, findings, merge,
+                            store.fanStops(db.db(), code, day, mine.name())));
                 } catch (DbException e) {
                     log.warn("简报 {} {} 缺历史，等待补取 {}", day, code, e.kind());
                     if (e.kind() != DbException.Kind.SQL) break;

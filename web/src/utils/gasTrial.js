@@ -24,6 +24,5 @@ export function checkTrial(view, code) {
 export function evidence(r) {
   const unit = r.gas === 'CO' ? 'ppm' : '%'
   if (r.kind === 'B') return `峰值 ${r.value}${unit}，前后段均值 ${r.before}、${r.after}${unit}`
-  if (r.kind === 'C') return `前 6 小时均值 ${r.before}${unit}，随后两小时 ${r.value}、${r.after}${unit}`
   return `从 ${r.before}${unit} 升到 ${r.value}${unit}，当次提取的报警上限 ${r.limit}${unit}`
 }

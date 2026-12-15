@@ -9,9 +9,9 @@
     <!-- 地图矿点悬停提示挂在这里（MapTip 用 Teleport 送过来）：压在暗幕上面、两翼下面 -->
     <div id="map-tip-layer" class="tip-layer" />
 
-    <TopBar :brief-new="brief.unread.value" @brief="openBrief" :unread="unread" @center="openCenter()" @click="topClick" :mock="mock" :sound="sound" :fx="fx" :update-time="data?.updateTime" :refresh-seconds="refreshSeconds"
+    <TopBar :brief-new="brief.unread.value" @brief="openBrief" :unread="unread" @center="openCenter()" @fans="openFans" @click="topClick" :mock="mock" :sound="sound" :fx="fx" :update-time="data?.updateTime" :refresh-seconds="refreshSeconds"
       :health="H.top.value" :dbs="H.dbs.value" :restricted="restricted()" :link="link"
-      :ringing="snd.ringing.value.length" :snooze-left="snd.snoozeLeft.value" :audio-ready="audioReady && !speechBlocked" :voice-ready="voiceReady" :user="user" @toggle-sound="$emit('toggle-sound')" @snooze="snd.snooze" @logout="$emit('logout')" />
+      :ringing="snd.ringing.value.length" :snooze-left="snd.snoozeLeft.value" :audio-ready="audioReady && !speechBlocked" :voice-ready="voiceReady" :user="user" :fan-active="fanCounts.active" :fan-recent="fanCounts.recent" @toggle-sound="$emit('toggle-sound')" @snooze="snd.snooze" @logout="$emit('logout')" />
 
     <!-- 和后端整个连不上（连续 2 次）：顶栏下面一条靛紫虚线细条（第十二轮第 5 题；原来页面中间的红底条去掉了） -->
     <div v-if="link && !drilling" class="link-down" :class="{ stacked: bannerOn }">
@@ -37,7 +37,7 @@
       </aside>
 
       <!-- 地图下方：传感器在线（2026-12-09 领导要） -->
-      <SensorBand :icons="clear" v-if="data.sensorKinds" class="sband" :kinds="data.sensorKinds" :mines="data.mines" />
+      <SensorBand :icons="clear" v-if="data.sensorKinds" class="sband" :kinds="data.sensorKinds" :mines="data.mines" @fan="(kind) => openFans(kind)" />
 
       <!-- 右翼：实时报警、11 矿名册 -->
       <aside class="wing right">
@@ -72,12 +72,12 @@
     <div class="pop-layer">
       <Transition name="apop">
         <AlarmPopover v-if="pop && data" :key="popKey" :alarms="data.alarms" :mines="data.mines" :partial="popPartial" :src="pop.src" :code="pop.code" :pinned="pop.pinned" :tab="pop.tab" :at="pop.at" :top-limit="popupTop"
-          @enter="popEnter" @leave="popLeave" @close="popClose" @pin="(on) => (pop.pinned = on)" @select="popSelect" />
+          @enter="popEnter" @leave="popLeave" @close="popClose" @pin="(on) => (pop.pinned = on)" @select="popSelect" @history="alarmHistory" />
       </Transition>
     </div>
 
-    <DrillFrame v-if="drilling" :center="center" :alarm-hour="alarmHourTarget" :target="historyTarget" @alarm="alarmHistory" @history="pointHistory" @back="historyTarget = null" @overview="historyTarget = null; pointsKind = null" :mine="detailMine" :data="data" :link="link" :db="H.byDb.value[detailMine?.db]"
-      :mock="mock" :points-kind="pointsKind" @points="pointsKind = $event" @mine="openAlarmMine" @back-center="detailCode = null" @lost="$emit('lost', $event)"
+    <DrillFrame v-if="drilling" :center="center" :alarm-hour="alarmHourTarget" :target="historyTarget" :fan="fanPage" :fan-kind="fanKind" @alarm="alarmHistory" @history="pointHistory" @back="backHistory" @overview="historyTarget = null; pointsKind = null" :mine="detailMine" :data="data" :link="link" :db="H.byDb.value[detailMine?.db]"
+      :mock="mock" :points-kind="pointsKind" @points="pointsKind = $event" @mine="openAlarmMine" @fan="openFans('ALL', detailMine?.code)" @back-center="detailCode = null" @lost="$emit('lost', $event)"
       @change="changeMine" @close="closeMine" />
 
     <!-- 报警时刻（④）：四边红晕 + 横幅（只给甲烷、CO 超限） -->
@@ -167,6 +167,17 @@ const liveSub = computed(() => {
 // 进行中的报警里，实时读数判出、矿上没有记录的几条（KPI 副行，3.11e）
 const platformNow = computed(() => (data.value ? platformLive(data.value.alarms, data.value.mines).length : 0))
 const liveCount = computed(() => (data.value ? liveOf(data.value.alarms, data.value.mines).length : 0))
+const fanCounts = computed(() => {
+  const alarms = data.value?.alarms || []
+  const now = data.value?.updateTime ? Date.parse(data.value.updateTime.replace(' ', 'T') + '+08:00') : Date.now()
+  let active = 0, recent = 0
+  for (const a of alarms) {
+    if (!String(a.id || '').startsWith('FAN|')) continue
+    if (a.ongoing) active++
+    else if (a.end && now - Date.parse(a.end.replace(' ', 'T') + '+08:00') <= 24 * 3600 * 1000) recent++
+  }
+  return { active, recent }
+})
 // 有进行中的、同时有库的报警没取到 / 停住：计数旁边一个靛紫小字"· 1库中断"（第十二轮第 6 题 7；没有进行中的由 AlarmFeed 自己写）
 const liveNote = computed(() => {
   if (!liveCount.value) return ''
@@ -285,12 +296,21 @@ const lockUntil = ref(0) // 报警时刻：巡视停在报警的矿上
 const detailCode = ref(null)
 const detailMine = computed(() => detailCode.value && data.value?.mines.find(m => m.code === detailCode.value))
 const center = ref(null)
+const fanPage = ref(false)
+const fanKind = ref('ALL')
 const unread = ref(false)
-const drilling = computed(() => !!(detailMine.value || (center.value && data.value)))
+const drilling = computed(() => !!(detailMine.value || (center.value && data.value) || fanPage.value))
+function openFans(kind = 'ALL', mineCode = null) {
+  popClose(); hoverRoster.value = hoverMap.value = hoverCard.value = false
+  center.value = null; historyTarget.value = null; pointsKind.value = null; fanKind.value = kind
+  detailCode.value = mineCode && data.value?.mines.some(m => m.code === mineCode) ? mineCode : null
+  fanPage.value = true
+}
 function openCenter(mode = 'default') {
   if (!data.value) return
   popClose()
   hoverRoster.value = hoverMap.value = hoverCard.value = false
+  fanPage.value = false
   detailCode.value = historyTarget.value = pointsKind.value = null
   center.value = mode
   unread.value = false
@@ -307,6 +327,11 @@ function pointHistory(p) {
   }
   historyTarget.value = { code: p.code, address: p.address, at: p.at, key: `${p.code}|${p.at || ''}`, review: p.review }
 }
+function backHistory() {
+  historyTarget.value = null
+  // 报警中心下钻后，返回应回到离开时的明细/2×2页签，而不是误落到单矿概览。
+  if (center.value) detailCode.value = null
+}
 function alarmHistory(a) {
   if (brief.open.value) brief.close()
   if (!data.value?.mines.some(m => m.code === a.mineCode)) return
@@ -315,7 +340,7 @@ function alarmHistory(a) {
   unread.value = false
   popClose()
   am.close()
-  historyTarget.value = { code:a.sensorCode, address:a.address, alarm:a, key:`${a.mineCode}-${a.id}` }
+  historyTarget.value = { code:a.sensorCode, address:a.address, alarm:a.alarm || a, key:`${a.mineCode}-${a.id}` }
 }
 function openAlarmMine(target) {
   const code = typeof target === 'string' ? target : target?.mineCode || data.value?.mines.find(m => m.name === target?.name)?.code
@@ -341,6 +366,7 @@ function changeMine(code) {
   detailCode.value = code
 }
 function openMine(code) {
+  fanPage.value = false
   center.value = null
   historyTarget.value = null
   pointsKind.value = null
@@ -355,6 +381,7 @@ function closeMine() {
   center.value = null
   historyTarget.value = null
   pointsKind.value = null
+  fanPage.value = false
   detailCode.value = null
   select(code)
 }

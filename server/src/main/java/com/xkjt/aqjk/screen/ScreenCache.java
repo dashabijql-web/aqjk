@@ -47,7 +47,7 @@ public class ScreenCache {
             DbCollector c = new DbCollector(db.key(), db.name(), oracle.mines(db.key()),
                     new OracleSource(db, oracle.mines(db.key()), p.alarmWindowDays(),
                             rules.gasTypes(oracle.mines(db.key()).stream().map(m -> m.code()).toList())),
-                    rules, p, detect, store, Clock.systemDefaultZone(),
+                    rules, p, detect, store, localDb, Clock.systemDefaultZone(),
                     db.collector(), ref::set);
             ref.set(c.empty());
             snaps.put(db.key(), ref);
@@ -78,5 +78,12 @@ public class ScreenCache {
         List<DbSnapshot> out = new ArrayList<>(snaps.size());
         for (AtomicReference<DbSnapshot> r : snaps.values()) out.add(r.get());
         return Collections.unmodifiableList(out);
+    }
+
+    /** 当前各库主备风机组；只暴露快照状态，不触发 Oracle 查询。 */
+    List<FanMonitor.Group> fanGroups() {
+        List<FanMonitor.Group> out = new ArrayList<>();
+        for (DbCollector c : collectors.values()) out.addAll(c.fanGroups());
+        return List.copyOf(out);
     }
 }

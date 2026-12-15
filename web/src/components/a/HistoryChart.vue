@@ -91,7 +91,7 @@ function option() {
     }
   })
   function eventInfo(e) {
-    const length = e.estimated ? (e.start === e.end ? '统计补检 · <1分' : '统计补检 · 时长未知') : e.end ? duration((tick(e.end) - e.a) / 1000) : e.ongoing ? '进行中' : '未收结束'
+    const length = e.estimated ? (e.start === e.end ? '统计补检 · <1分' : '统计补检 · 时长未知') : e.end ? duration((tick(e.end) - e.a) / 1000) : e.ongoing ? '进行中' : '缺结束时间'
     return [e.name + '  ' + length, e.peak != null && `${e.low ? '最低' : '峰值'} ${e.peak}`, e.report?.reason, e.report?.handle].filter(Boolean).join('\n')
   }
   return { grid, xAxis, yAxis, series, dataZoom: zoomControls('all'), useUTC: true, animation: false, axisPointer: { link: [{ xAxisIndex: 'all' }] },

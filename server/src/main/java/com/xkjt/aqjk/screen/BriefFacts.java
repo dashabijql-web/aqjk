@@ -22,11 +22,32 @@ final class BriefFacts {
             boolean atLeast, String reason, String source) {}
     record Health(String realtime, String alarms, String stats, String checkedAt) {}
     record MineDay(String date, String code, String name, String db, Health health, List<Integer> alarms,
-            List<Integer> faults, List<Gas> gas, List<ReviewStore.Entry> reviews) {}
+            List<Integer> faults, List<Gas> gas, List<ReviewStore.Entry> reviews, List<FanStop> fanStops) {
+        MineDay {
+            alarms = alarms == null ? List.of() : List.copyOf(alarms);
+            faults = faults == null ? List.of() : List.copyOf(faults);
+            gas = gas == null ? List.of() : List.copyOf(gas);
+            reviews = reviews == null ? List.of() : List.copyOf(reviews);
+            fanStops = fanStops == null ? List.of() : List.copyOf(fanStops);
+        }
+        MineDay(String date, String code, String name, String db, Health health, List<Integer> alarms,
+                List<Integer> faults, List<Gas> gas, List<ReviewStore.Entry> reviews) {
+            this(date, code, name, db, health, alarms, faults, gas, reviews, List.of());
+        }
+    }
+    record FanStop(String mineCode, String mine, String kind, String address, String start, String end, Long minutes, String groupId) {}
     record Count(int total, int previous, int change, Double changePercent, double priorWeekAverage, double weekChange) {}
     record Highlight(String code, String name, int alarms, int previous, Double changePercent) {}
     record Packet(String date, int mines, Count alarms, Count faults, List<Gas> gas, List<ReviewStore.Entry> reviews,
-            List<Highlight> highlights, Map<String,List<Health>> health) {}
+            List<Highlight> highlights, Map<String,List<Health>> health, List<FanStop> fanStops) {
+        Packet {
+            gas = gas == null ? List.of() : List.copyOf(gas);
+            reviews = reviews == null ? List.of() : List.copyOf(reviews);
+            highlights = highlights == null ? List.of() : List.copyOf(highlights);
+            health = health == null ? Map.of() : Map.copyOf(health);
+            fanStops = fanStops == null ? List.of() : List.copyOf(fanStops);
+        }
+    }
 
     private BriefFacts() {}
     private static boolean gas(AlarmEvent e) { return e.gas() != null && Codes.T_OVER.equals(e.type()); }
@@ -36,6 +57,11 @@ final class BriefFacts {
     // 第 0 项是报告日，第 1 至 7 项是之前七个完整自然日。连续天数最多回看 30 天。
     static MineDay mine(LocalDate day, String db, Health health, MineFacts mine, HistoryEvents.Result result,
             List<ReviewStore.Entry> reviews, AlarmTally.Merge merge) {
+        return mine(day, db, health, mine, result, reviews, merge, List.of());
+    }
+
+    static MineDay mine(LocalDate day, String db, Health health, MineFacts mine, HistoryEvents.Result result,
+            List<ReviewStore.Entry> reviews, AlarmTally.Merge merge, List<FanStop> fanStops) {
         LocalDateTime end = day.plusDays(1).atStartOfDay();
         var rows = result.events().stream().filter(e -> mine.code().equals(e.mine()) && e.start().isBefore(end)
                 && !e.start().isBefore(end.minusDays(30))).toList();
@@ -65,7 +91,7 @@ final class BriefFacts {
         }
         return new MineDay(day.toString(), mine.code(), mine.name(), db, health, alarms, faults, events,
                 reviews.stream().filter(r -> mine.code().equals(r.mineCode()) && r.observed().startsWith(day.toString()))
-                        .sorted(REVIEW_ORDER).limit(5).toList());
+                        .sorted(REVIEW_ORDER).limit(5).toList(), fanStops);
     }
 
     // 不把不同单位的次数、分钟和读数直接比大小。按最近观测时间取前五条。
@@ -95,7 +121,8 @@ final class BriefFacts {
         for (var h : all) if (focus.size() < 3 || h.previous() > 0 && (long) h.alarms() * 10 >= 13L * h.previous()) focus.add(h);
         return new Packet(day, mines.size(), count(mines, MineDay::alarms), count(mines, MineDay::faults),
                 mines.stream().flatMap(m -> m.gas().stream()).sorted(Comparator.comparing(Gas::start).thenComparing(Gas::mineCode)).toList(),
-                mines.stream().flatMap(m -> m.reviews().stream()).sorted(REVIEW_ORDER).limit(5).toList(), focus, health);
+                mines.stream().flatMap(m -> m.reviews().stream()).sorted(REVIEW_ORDER).limit(5).toList(), focus, health,
+                mines.stream().flatMap(m -> m.fanStops().stream()).sorted(Comparator.comparing(FanStop::start)).toList());
     }
 
     private static Count count(List<MineDay> mines, Function<MineDay,List<Integer>> field) {

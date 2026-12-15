@@ -68,6 +68,18 @@ class GasScreeningTest {
         p.sample(120, 0, .8);
         assertThat(finish(p)).noneMatch(r -> r.kind().equals("A"));
     }
+
+    @Test void 五分钟尖峰前后原始超限或超限状态位不列入() {
+        for (int mode = 0; mode < 2; mode++) {
+            var p = engine();
+            p.statistic(-300,300,.09,.10,.12,-200,"前");
+            p.statistic(0,300,.10,.16,.33,20,"峰");
+            p.statistic(300,300,.08,.13,.16,401,"后");
+            if (mode == 0) p.sample(100,0,1d);
+            else p.sample(100,1,.1);
+            assertThat(finish(p)).noneMatch(r -> r.kind().equals("B"));
+        }
+    }
     @Test void 缺分区和混合配置不可载入_未完成不发布(@TempDir Path dir) throws Exception {
         var props=GasTrialTest.config(ScreenLiveTest.MINES);
         Files.writeString(dir.resolve("window.txt"),"2026-12-13");

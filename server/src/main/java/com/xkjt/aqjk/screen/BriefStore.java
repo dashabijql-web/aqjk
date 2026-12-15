@@ -1,6 +1,7 @@
 package com.xkjt.aqjk.screen;
 
 import java.time.LocalDate;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -26,6 +27,18 @@ class BriefStore {
         BriefFacts.combine(List.of(row));
         local.jdbc().update("INSERT INTO brief_mine_day(day,mine_code,facts) VALUES(?,?,?) ON CONFLICT DO NOTHING",
                 row.date(), row.code(), json.writeValueAsString(row));
+    }
+
+    List<BriefFacts.FanStop> fanStops(String db, String mine, LocalDate day, String name) {
+        String from = day.toString() + " 00:00:00";
+        String to = day.plusDays(1).toString() + " 00:00:00";
+        return local.jdbc().query("SELECT source_kind,address,start_time,end_time,group_id FROM derived_alarm "
+                + "WHERE db_key=? AND mine_code=? AND source_kind IN ('PAIR_LOCAL_FAN','PAIR_MAIN_FAN') "
+                + "AND start_time < ? AND (end_time IS NULL OR end_time >= ?)", (rs, i) -> {
+                    String start = rs.getString(3), end = rs.getString(4);
+                    Long minutes = end == null ? null : Math.max(0, Duration.between(com.xkjt.aqjk.oracle.DbTime.parse(start), com.xkjt.aqjk.oracle.DbTime.parse(end)).toMinutes());
+                    return new BriefFacts.FanStop(mine, name, rs.getString(1), rs.getString(2), start, end, minutes, rs.getString(5));
+                }, db, mine, to, from);
     }
 
     List<MineDay> scoped(AuthorizedMines am, LocalDate day) {

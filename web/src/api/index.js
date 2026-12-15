@@ -135,3 +135,13 @@ export async function fetchTrial(mock, mine, data, signal) {
     : await getData(`mine/gas-trial?${new URLSearchParams({mineCode:mine.code})}`,signal)
   return view
 }
+
+export async function fetchFanDualStop(mock, options = {}, signal) {
+  if (mock) return { activeStopped: 0, standbyCovering: 0, longStopped: 0, faultCheck: 0, localCount: 0, mainCount: 0, groupCount: 0, groups: [], history: [], switchRecords: [] }
+  const params = new URLSearchParams()
+  if (options.mine) params.set('mine', options.mine)
+  if (options.region) params.set('region', options.region)
+  params.set('kind', options.kind || 'all')
+  params.set('days', String(options.days || 7))
+  return getData(`fans/dual-stop?${params}`, signal)
+}

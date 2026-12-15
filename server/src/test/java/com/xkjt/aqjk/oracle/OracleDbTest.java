@@ -5,11 +5,16 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.sql.SQLException;
 import java.sql.SQLTimeoutException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -17,6 +22,9 @@ import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+
+import com.xkjt.aqjk.config.DbSettings.Conn;
+import com.zaxxer.hikari.HikariConfig;
 
 class OracleDbTest {
 
@@ -209,6 +217,59 @@ class OracleDbTest {
             throw new IllegalStateException("采集出错");
         });
         assertTrue(three.await(3, TimeUnit.SECONDS)); // 第一轮抛了异常，后面照样跑
+    }
+
+    @Test
+    void hikariDisablesJavaNetNioSoReadTimeoutSurvivesQueryCancel() {
+        Conn conn = new Conn("sg", "陕甘库", "jdbc:oracle:thin:@127.0.0.1:1521:XJLW", "u", "p", "XKJT");
+        HikariConfig cfg = OracleDb.hikari(conn, OracleProperties.defaults());
+        assertEquals("false", cfg.getDataSourceProperties().getProperty("oracle.jdbc.javaNetNio"));
+        assertEquals("true", cfg.getDataSourceProperties().getProperty("oracle.net.disableOob"));
+        assertEquals("20000", cfg.getDataSourceProperties().getProperty("oracle.jdbc.ReadTimeout"));
+        assertEquals("5000", cfg.getDataSourceProperties().getProperty("oracle.net.CONNECT_TIMEOUT"));
+    }
+
+    @Test
+    void blackholeTcpEndpointFailsWithinReadTimeout() throws Exception {
+        List<Socket> accepted = new CopyOnWriteArrayList<>();
+        ExecutorService sink = Executors.newCachedThreadPool();
+        try (ServerSocket server = new ServerSocket(0, 4, InetAddress.getLoopbackAddress())) {
+            sink.submit(() -> {
+                while (!server.isClosed()) {
+                    try {
+                        Socket s = server.accept();
+                        accepted.add(s);
+                        sink.submit(() -> {
+                            try (var in = s.getInputStream()) {
+                                byte[] buf = new byte[4096];
+                                while (in.read(buf) >= 0) {}
+                            } catch (IOException ignored) {}
+                        });
+                    } catch (IOException ignored) {
+                        break;
+                    }
+                }
+            });
+            Conn conn = new Conn("sg", "陕甘库", "jdbc:oracle:thin:@127.0.0.1:" + server.getLocalPort() + ":XJLW", "u", "p", "XKJT");
+            OracleProperties p = new OracleProperties(true, 0, 4, Duration.ofSeconds(3), Duration.ofSeconds(1), Duration.ofSeconds(1),
+                    Duration.ofSeconds(1), Duration.ofSeconds(2), 3, Duration.ofSeconds(3), 500, 500_000, Duration.ofSeconds(60),
+                    Duration.ofSeconds(60), Duration.ofSeconds(2));
+            try (OracleDb real = new OracleDb(conn, p)) {
+                long t0 = System.nanoTime();
+                DbException e = assertThrows(DbException.class,
+                        () -> real.read(QueryKind.REALTIME, "黑洞", s -> s.list("select 1 from dual", rs -> 1)));
+                long ms = (System.nanoTime() - t0) / 1_000_000;
+                assertEquals(DbException.Kind.UNAVAILABLE, e.kind());
+                assertTrue(ms < 6000, "黑洞连接应快速超时退出，实际用了 " + ms + " 毫秒");
+            }
+        } finally {
+            for (Socket s : accepted) {
+                try {
+                    s.close();
+                } catch (IOException ignored) {}
+            }
+            sink.shutdownNow();
+        }
     }
 
     private static void waitFor(java.util.function.BooleanSupplier cond) throws InterruptedException {

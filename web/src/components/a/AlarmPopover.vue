@@ -35,7 +35,7 @@
               <span class="d" :class="{ num: !r.gone }">{{ r.gone ? goneText(r) : duration(liveSeconds(r.a)) }}</span>
             </div>
             <div class="l2">
-              <span class="addr">{{ r.a.address }}</span>
+              <button v-if="r.a.sensorCode" class="trace" title="打开该测点报警时段曲线" @click.stop="$emit('history', { mineCode: r.a.mineCode, sensorCode: r.a.sensorCode, address: r.a.address, alarm: r.a, id: r.a.id })">查曲线 ›</button><span class="addr">{{ r.a.address }}</span>
               <span class="basis">{{ basis(r.a) }}</span>
             </div>
           </div>
@@ -68,7 +68,7 @@ const props = defineProps({
   topLimit: { type: Number, default: 194 }, // 避开报警横幅和连接中断提示
   partial: { type: String, default: '' }, // 有片区的进行中没算进来（A5，第十三轮 #11）：empty 有没载入的、stale 只是停住了、'' 都正常
 })
-const emit = defineEmits(['close', 'pin', 'select', 'enter', 'leave'])
+const emit = defineEmits(['close', 'pin', 'select', 'history', 'enter', 'leave'])
 const now = useNow()
 
 const liveNow = computed(() => liveOf(props.alarms, props.mines, props.code))

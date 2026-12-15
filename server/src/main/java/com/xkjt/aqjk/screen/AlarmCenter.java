@@ -18,7 +18,7 @@ public class AlarmCenter {
             List<String> staleMines, List<Row> rows) {}
     public record Row(String mineCode, String sensorCode, String sensorName, String address, String level,
             String start, String end, String unit, boolean gasOver, boolean switchPoint, boolean ongoing,
-            boolean missingEnd, boolean carried, List<Item> items) {}
+            boolean missingEnd, boolean carried, List<Item> items, boolean fanPair) {}
     public record Item(String type, String name, String start, String end, boolean ongoing, boolean missingEnd,
             String source, boolean estimated, Double peak, boolean low, MineReport report) {}
 
@@ -78,9 +78,10 @@ public class AlarmCenter {
             String until = ongoing || missing ? null : items.stream().map(Item::end).max(String::compareTo).orElse(null);
             boolean gas = run.members().stream().anyMatch(a -> a.gas() != null && Codes.T_OVER.equals(a.type()));
             String type = e.sensorType();
+            boolean fanPair = run.members().stream().anyMatch(a -> a.key().startsWith("FAN|"));
             rows.add(new Row(mine, e.sensor(), SensorTypes.name(type, e.gas()), e.address(), e.level().name(),
                     DbTime.fmt(run.at()), until, SensorTypes.unit(e.unit(), type, e.gas()), gas,
-                    type != null && (type.startsWith("1") || type.startsWith("4")), ongoing, missing, carried, items));
+                    type != null && (type.startsWith("1") || type.startsWith("4")), ongoing, missing, carried, items, fanPair));
         }
         return rows;
     }

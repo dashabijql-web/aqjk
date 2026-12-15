@@ -16,7 +16,15 @@ public record MinePoints(String mineCode, String updateTime, Boolean offline, Pa
     public record Point(String code, String station, String type, String name, String kind, String address,
             boolean analog, String unit, Double alarmMin, Double alarmMax, Double cutoffMax, String alarmText,
             String valueTime, boolean online, String unavailable, boolean calibrationWindow, Double value, String text,
-            String level, String event, Integer status, Double switchValue) {}
+            String level, String event, Integer status, Double switchValue, String relate) {
+        public Point(String code, String station, String type, String name, String kind, String address,
+                boolean analog, String unit, Double alarmMin, Double alarmMax, Double cutoffMax, String alarmText,
+                String valueTime, boolean online, String unavailable, boolean calibrationWindow, Double value, String text,
+                String level, String event, Integer status, Double switchValue) {
+            this(code, station, type, name, kind, address, analog, unit, alarmMin, alarmMax, cutoffMax, alarmText,
+                    valueTime, online, unavailable, calibrationWindow, value, text, level, event, status, switchValue, null);
+        }
+    }
 
     static Point point(Sensor s, SensorRules rules, SensorKind kind, boolean offline, boolean online,
             boolean calibrationWindow, LiveAlarm live) {
@@ -34,7 +42,7 @@ public record MinePoints(String mineCode, String updateTime, Boolean offline, Pa
                 online, reason, calibrationWindow, analog && reason == null ? s.value() : null, text,
                 live == null ? null : live.event().level().name().toLowerCase(Locale.ROOT),
                 live == null ? null : Codes.typeName(live.event().type(), s.type()), s.status(),
-                !analog && reason == null ? OracleSource.parse(s.other()) : null);
+                !analog && reason == null ? OracleSource.parse(s.other()) : null, s.relate());
     }
 
     private static String unavailable(Sensor s, boolean offline, boolean online, LiveAlarm live) {

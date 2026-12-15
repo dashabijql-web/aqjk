@@ -61,7 +61,7 @@
       <span class="sw">测点已失效：{{ what(gone[0].alarm) }}</span>
       <b v-if="typeof gone[0].alarm.value === 'number'" class="sv num">{{ valueText(gone[0].alarm) }}</b>
       <span class="sa">{{ gone[0].alarm.address }}</span>
-      <span class="sg">未收结束</span>
+      <span class="sg">缺结束时间</span>
     </div>
     <div v-else class="sum" :class="{ off: mine.status === 'offline' }">
       <template v-if="mine.status === 'offline'">矿井离线 · 进行中的报警暂不统计</template>
@@ -98,7 +98,6 @@ import { ago, trendHour, hhmmss } from '../../utils/format'
 import { what, full, valueText, liveOf, isFaultLevel, srcTag, isLost } from '../../utils/alarmText'
 import { T, onIntroAt } from '../../composables/useIntro'
 import { defaultGas, gasHasAlarm, gasTrendIndex, peakForIndex } from '../../utils/gasTrend'
-import { zoomControls } from '../../utils/chartZoom'
 
 const props = defineProps({
   mine: { type: Object, default: null },
@@ -190,11 +189,10 @@ function hourOf(i, len) {
 
 const CYAN = '#4fd8ff'
 const RED = '#ff4d64'
-let clickTimer = null
 const { replay } = useChart(el, () => {
   const { data: d, alarm } = curve.value
   return {
-    grid: { left: 2, right: 2, top: 6, bottom: 2 }, dataZoom: zoomControls(0, { slider: false }),
+    grid: { left: 2, right: 2, top: 6, bottom: 2 },
     // 悬停看每小时的值（2026-12-09 用户：原来鼠标放上去没反应，看不出值）。提示框放在曲线上方，左右不出卡片
     tooltip: {
       ...tooltipStyle,
@@ -213,7 +211,7 @@ const { replay } = useChart(el, () => {
         const txt = curve.value.key === 'co' ? String(v) : Number(v).toFixed(2)
         const tail = am != null ? `<span style="color:#7f9cbd"> · 报警值 ${am} ${unit}</span>` : ''
         const peak = peaks?.find(x => x.hour === p.dataIndex)
-        const point = peak ? `<br/><span style="color:#8fb0d2">测点 ${peak.address || peak.sensorCode || '—'}</span>` : ''
+        const point = peak ? `<br/><span style="color:#8fb0d2">测点位置 ${peak.address || '—'}</span><br/><span style="color:#7be6ff">点击查曲线 ›</span>` : '<br/><span style="color:#7be6ff">该小时暂无可定位测点</span>'
         return `${h} · 最高 <b style="font-family:var(--num);font-size:15px;color:${over ? '#ff6b7f' : '#f4faff'}">${txt}</b> ${unit}${over ? ' <span style="color:#ff6b7f">超限</span>' : ''}${tail}${point}`
       },
     },
@@ -242,25 +240,15 @@ const { replay } = useChart(el, () => {
   }
 }, () => props.mine?.code + curve.value.key + curve.value.data.join() + curve.value.alarm, chart => {
   const zr = chart.getZr()
-  zr.on('click', e => scheduleDrill(gasTrendIndex(chart, e)))
-  zr.on('dblclick', e => {
-    clearTimeout(clickTimer)
-    clickTimer = null
-    drill(gasTrendIndex(chart, e))
-  })
+  zr.on('click', e => drill(gasTrendIndex(chart, e)))
 })
 
 function drill(index) {
   const target = peakForIndex(curve.value, index)
   if (target) emit('history', target)
 }
-function scheduleDrill(index) {
-  if (index < 0) return
-  clearTimeout(clickTimer)
-  clickTimer = setTimeout(() => { clickTimer = null; drill(index) }, 350)
-}
 // 小曲线很窄，点击网格任意位置都按最近小时处理；双击只触发一次。
-onBeforeUnmount(() => clearTimeout(clickTimer))
+onBeforeUnmount(() => {})
 // 入场（⑥）：左翼第 3 块（巡视卡）滑进来时小曲线重画一遍
 onIntroAt(T.wing + 2 * T.wingStep, replay)
 </script>

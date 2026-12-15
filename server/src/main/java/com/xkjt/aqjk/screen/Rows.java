@@ -28,7 +28,15 @@ public final class Rows {
      */
     public record Sensor(String code, String mine, String station, String type, String address, Double alarmMax, String unit,
             Double value, String other, String warn, int status, LocalDateTime valueTime, String onDes, String offDes,
-            Double alarmMin, Double disAlarmMax, Double disAlarmMin, Double cutoffMax, String valueType) {}
+            Double alarmMin, Double disAlarmMax, Double disAlarmMin, Double cutoffMax, String valueType, String relate) {
+        /** 兼容已有测试夹具和只关心实时值的调用方；RELATE 为空表示走安装位置归组。 */
+        public Sensor(String code, String mine, String station, String type, String address, Double alarmMax, String unit,
+                Double value, String other, String warn, int status, LocalDateTime valueTime, String onDes, String offDes,
+                Double alarmMin, Double disAlarmMax, Double disAlarmMin, Double cutoffMax, String valueType) {
+            this(code, mine, station, type, address, alarmMax, unit, value, other, warn, status, valueTime, onDes, offDes,
+                    alarmMin, disAlarmMax, disAlarmMin, cutoffMax, valueType, null);
+        }
+    }
 
     /**
      * 报警表 SENSOR_ALARM_年 的一行。

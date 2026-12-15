@@ -140,8 +140,10 @@ final class DerivedAlarmStore {
     private static Derived row(ResultSet rs, SensorRules rules) throws SQLException {
         String mine = rs.getString("mine_code"), type = rs.getString("sensor_type"), address = rs.getString("address");
         LocalDateTime start = DbTime.parse(rs.getString("start_time"));
+        String sourceKind = rs.getString("source_kind");
+        Dir dir = "PAIR".equals(rs.getString("limit_dir")) ? Dir.STATUS : Dir.valueOf(rs.getString("limit_dir"));
         Derived d = new Derived(rs.getString("event_uid"), rs.getString("db_key"), mine, rs.getString("sensor_code"), type,
-                rs.getString("alarm_type"), Dir.valueOf(rs.getString("limit_dir")), rules.envGas(mine, type, address), start, start);
+                rs.getString("alarm_type"), dir, rules.envGas(mine, type, address), start, start);
         d.id = rs.getLong("id");
         d.address = address;
         d.unit = rs.getString("unit");
@@ -161,12 +163,12 @@ final class DerivedAlarmStore {
         long at = rs.getLong("matched_at");
         if (!rs.wasNull()) d.matchedAt = LocalDateTime.ofInstant(Instant.ofEpochMilli(at), DbTime.ZONE); // 不读回来的话，重启后再写一次就把它清空了
         d.backfilled = rs.getInt("backfilled") == 1;
-        String src = rs.getString("source_kind");
-        if ("STAT_EXTREME".equals(src)) d.source = src;
+        d.source = sourceKind;
         d.slotStart = DbTime.parse(rs.getString("slot_start"));
         d.slotEnd = DbTime.parse(rs.getString("slot_end"));
         d.estimated = rs.getInt("duration_estimated") == 1;
         d.meta = rs.getString("meta_json");
+        d.source = rs.getString("source_kind");
         return d;
     }
 

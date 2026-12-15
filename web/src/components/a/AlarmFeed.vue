@@ -66,7 +66,7 @@
       <span class="t num">{{ hhmmss(r.removedAt).slice(0, 5) }}</span>
       <span class="m">{{ r.alarm.mineName }}</span>
       <span class="a"><b>测点已失效</b>{{ what(r.alarm) }}<em>{{ r.alarm.address }}</em></span>
-      <span class="d">未收结束</span>
+      <span class="d">缺结束时间</span>
     </div>
 
     <!-- 最近恢复：一律冷灰，不再挂红橙标签。平台判的写来源；不是读数恢复才结束的写明（3.11） -->
