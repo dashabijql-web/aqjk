@@ -160,4 +160,15 @@ class DerivedAlarmStoreTest {
                 .ignoringFields("detectedAt", "writtenAt", "dirty", "knownEnded", "missing")
                 .isEqualTo(d);
     }
+
+    @Test
+    void 风机派生记录的无需对矿报警状态可以兼容回读() {
+        Derived d = full();
+        d.source = "PAIR_LOCAL_FAN";
+        d.ycbj = Ycbj.NOT_APPLICABLE;
+        store.save(List.of(d), 1_000L);
+
+        List<Derived> back = store.loadSince("sg", t("2026-12-11 00:00:00"), Fx.rules());
+        assertThat(back).singleElement().extracting(x -> x.ycbj).isEqualTo(Ycbj.NOT_APPLICABLE);
+    }
 }

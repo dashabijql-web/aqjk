@@ -61,7 +61,9 @@ final class RealtimeDetector {
         /** 对上了：以矿上那条为准 */
         MERGED,
         /** 先记了"矿上没传"，后来又补来了 */
-        LATE_MERGED;
+        LATE_MERGED,
+        /** 主备风机同停等平台派生事件不对应矿方报警记录；兼容本机库中的派生记录。 */
+        NOT_APPLICABLE;
 
         boolean matched() {
             return this == MERGED || this == LATE_MERGED;
