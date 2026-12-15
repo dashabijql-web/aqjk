@@ -25,7 +25,7 @@
       <div ref="list" class="list" @scroll="checkMore">
         <template v-for="r in shownRows" :key="r.id">
           <div v-if="r.sep" class="sep">设备故障 · {{ r.n }} 条</div>
-          <div v-else class="row" :class="[isFaultLevel(r.a) ? 'fault' : 'alarm', { gas: isGasAlert(r.a), gone: r.gone, hit: hit === r.id, derived: r.a.unreported }]" :title="full(r.a)" @click="pick(r)">
+          <div v-else class="row" :class="[isFaultLevel(r.a) ? 'fault' : 'alarm', { gas: isGasAlert(r.a), gone: r.gone, hit: hit === r.id, derived: r.a.unreported }]" :title="code ? `${full(r.a)}\n点击查看该测点报警时段历史曲线` : `${full(r.a)}\n单击定位该矿，双击或点“查曲线”看报警时段趋势`" @click="pick(r)" @dblclick.stop="openCurve(r)">
             <div class="l1">
               <span class="chip">{{ what(r.a) }}</span>
               <span v-if="srcTag(r.a)" class="src-tag" :class="{ off: r.gone }">{{ srcTag(r.a).text }}</span>
@@ -33,6 +33,7 @@
               <span class="gap" />
               <b v-if="typeof r.a.value === 'number'" :key="r.id + '-' + (rise.has(r.id) ? riseKey : 0)" class="v num" :class="{ up: rise.has(r.id) }"><span v-if="isLost(r.a)" class="lost">断线前峰值</span>{{ valueText(r.a) }}</b>
               <span class="d" :class="{ num: !r.gone }">{{ r.gone ? goneText(r) : duration(liveSeconds(r.a)) }}</span>
+              <button type="button" class="cv-btn" title="查看该测点报警时段历史曲线" @click.stop="openCurve(r)">查曲线 ›</button>
             </div>
             <div class="l2">
               <span class="addr">{{ r.a.address }}</span>
@@ -68,7 +69,7 @@ const props = defineProps({
   banner: Boolean, // 报警时刻的横幅在：右上打开的往下让开（横幅 y 194～238）
   partial: { type: String, default: '' }, // 有片区的进行中没算进来（A5，第十三轮 #11）：empty 有没载入的、stale 只是停住了、'' 都正常
 })
-const emit = defineEmits(['close', 'pin', 'select', 'enter', 'leave'])
+const emit = defineEmits(['close', 'pin', 'select', 'enter', 'leave', 'open-history'])
 const now = useNow()
 
 const liveNow = computed(() => liveOf(props.alarms, props.mines, props.code))
@@ -145,7 +146,7 @@ const shownRows = computed(() => {
 
 const mineName = computed(() => (props.code ? props.mines.find((m) => m.code === props.code)?.name || '' : ''))
 const title = computed(() => (props.code ? `${mineName.value} · 进行中` : '实时报警 · 进行中'))
-const footText = computed(() => (props.code ? '仅显示当前进行中 · 点一行在左下巡视卡查看' : '仅显示当前进行中 · 点一行定位到该矿') + (props.code ? '' : props.partial === 'empty' ? '（不含未载入片区）' : props.partial === 'stale' ? '（含滞后数据）' : ''))
+const footText = computed(() => (props.code ? '仅显示当前进行中 · 点击任意一条直查报警曲线' : '仅显示当前进行中 · 点行定位该矿 · 点“查曲线”看趋势') + (props.code ? '' : props.partial === 'empty' ? '（不含未载入片区）' : props.partial === 'stale' ? '（含滞后数据）' : ''))
 
 const liveSeconds = (a) => Math.max(0, Math.round((serverNow(now.value) - parseTime(a.start)) / 1000)) // 按后端的钟（第十二轮 #26），连不上时停住（第十三轮 #9）
 // 第二行右边：模拟量写报警值，都写几点开始；反复第几次、读数已经下来了
@@ -161,14 +162,22 @@ function goneText({ id, a }) {
   return rm ? `测点失效 · ${hhmmss(rm.removedAt)}` : '已结束'
 }
 
-// 点一行：定位到这个矿（LayoutA 里：钉住的不关，悬停弹出的关掉让出地图）
+// 点一行：单矿浮框已在看这个矿，直接打开该测点曲线；全集团浮框定位到这个矿（钉住的不关，悬停弹出的关掉让出地图）
 const hit = ref(null)
 let hitTimer
 function pick(r) {
+  if (props.code) {
+    openCurve(r)
+    return
+  }
   hit.value = r.id
   clearTimeout(hitTimer)
   hitTimer = setTimeout(() => (hit.value = null), 300)
   emit('select', r.a.mineCode)
+}
+function openCurve(r) {
+  if (!r?.a) return
+  emit('open-history', r.a)
 }
 
 // 鼠标在浮框上：横幅来了、走了都先不挪（挪了鼠标底下的行就换了，Edge 里试出来会点错），等鼠标离开再让；这期间横幅暂时压住浮框的标题栏
@@ -327,9 +336,9 @@ onBeforeUnmount(() => { clearTimeout(riseTimer); clearTimeout(clearTimer); clear
 .row:hover { filter: brightness(1.2); }
 .row.hit { background: rgba(34, 228, 255, 0.22); }
 .row.gone { --rc: #5d6d86; opacity: 0.62; background: rgba(120, 136, 160, 0.05); }
-.l1, .l2 { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
+.l1, .l2 { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .l1 { height: 22px; }
-.l2 { height: 19px; margin-top: 3px; }
+.l2 { height: 19px; margin-top: 3px; align-items: baseline; }
 .chip { flex: none; padding: 0 6px; font-size: 13px; line-height: 18px; color: #ffb3bd; background: rgba(255, 61, 87, 0.2); border: 1px solid rgba(255, 61, 87, 0.5); border-radius: 2px; }
 .fault .chip { color: #ffc47e; background: rgba(255, 154, 46, 0.18); border-color: rgba(255, 154, 46, 0.5); }
 .gone .chip { color: #aab6c8; background: rgba(120, 136, 160, 0.14); border-color: rgba(120, 136, 160, 0.4); }
@@ -340,10 +349,25 @@ onBeforeUnmount(() => { clearTimeout(riseTimer); clearTimeout(clearTimer); clear
 .gone .v { color: #aab6c8; }
 .v.up { animation: up 0.4s ease-out; }
 @keyframes up { from { background: rgba(255, 61, 87, 0.28); } }
-.d { flex: none; min-width: 72px; text-align: right; font-size: 13px; color: #d6c2c6; }
+.d { flex: none; min-width: 64px; text-align: right; font-size: 13px; color: #d6c2c6; }
 .d.num { font-family: var(--num); font-variant-numeric: tabular-nums; }
 .fault .d { color: #d2bfa8; }
 .gone .d { color: #aab6c8; }
+.cv-btn {
+  flex: none;
+  padding: 0 7px;
+  font-family: inherit;
+  font-size: 11.5px;
+  line-height: 18px;
+  color: #9fe9ff;
+  background: rgba(34, 228, 255, 0.14);
+  border: 1px solid rgba(79, 216, 255, 0.45);
+  border-radius: 2px;
+  cursor: pointer;
+  opacity: 0.85;
+  transition: opacity 0.15s, background 0.15s, color 0.15s, border-color 0.15s;
+}
+.row:hover .cv-btn, .cv-btn:hover { opacity: 1; color: #fff; background: rgba(34, 228, 255, 0.28); border-color: #6df2ff; }
 .addr { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 13px; color: #cfe6ff; }
 .basis { flex: none; font-size: 12px; color: #7f9cbd; }
 

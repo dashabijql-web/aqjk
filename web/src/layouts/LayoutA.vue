@@ -79,7 +79,7 @@
     <div class="pop-layer">
       <Transition name="apop">
         <AlarmPopover v-if="pop && data && !deckAnyOpen" :key="popKey" :alarms="data.alarms" :mines="data.mines" :partial="popPartial" :src="pop.src" :code="pop.code" :pinned="pop.pinned" :tab="pop.tab" :at="pop.at" :banner="bannerOn"
-          @enter="popEnter" @leave="popLeave" @close="popClose" @pin="(on) => (pop.pinned = on)" @select="popSelect" />
+          @enter="popEnter" @leave="popLeave" @close="popClose" @pin="(on) => (pop.pinned = on)" @select="popSelect" @open-history="openAlarmHistory" />
       </Transition>
     </div>
 
@@ -158,7 +158,7 @@ import AlarmPopover from '../components/a/AlarmPopover.vue'
 import MagnifierLens from '../components/a/MagnifierLens.vue'
 import CommandDeck from '../components/drill/CommandDeck.vue'
 import BriefDeck from '../components/drill/BriefDeck.vue'
-import { liveOf, platformLive } from '../utils/alarmText'
+import { liveOf, platformLive, what } from '../utils/alarmText'
 import { resolveAlarmSensor, computeAlarmWindow } from '../utils/historyWindow'
 import { useAlarmMoment } from '../composables/useAlarmMoment'
 import { useStatNotice } from '../composables/useStatNotice'
@@ -186,6 +186,7 @@ const deckAnyOpen = computed(() => drill.open.value || drill.briefOpen.value)
 
 function openAlarmHistory(a) {
   if (!a) return
+  popClose()
   const mineCode = a.mineCode || a.mine
   const mineName = a.mineName || ''
   const sensor = resolveAlarmSensor(a, { mock: props.mock })
@@ -194,7 +195,7 @@ function openAlarmHistory(a) {
     return
   }
   const { from, to } = computeAlarmWindow(a, data.value?.updateTime)
-  const focusLabel = a.type === '001' && typeof a.value === 'string' ? a.value : (a.typeName || '报警')
+  const focusLabel = what(a) || a.typeName || '报警'
   drill.openHistory({
     mineCode,
     mineName,

@@ -7,15 +7,15 @@
     <div v-else-if="!live.length" class="calm"><i />当前没有进行中的报警和故障</div>
     <!-- 进行中这一块（第九轮评审）：超过 2 条时，悬停大卡 300ms、"另有…"一行 150ms 弹出全部；点"另有…"钉住。"最近恢复"不算在里面（鼠标往下去名册时别误弹） -->
     <div v-if="live.length" class="live-zone" @mouseleave="$emit('pop-leave')">
-    <!-- 点卡片：地图、巡视卡跳到这个矿（第三轮评审第二部分第 3 条） -->
-    <div v-for="a in live.slice(0, cards)" :key="rootId(a)" class="card" :class="[a.level, { sweep: rootId(a) === fresh, derived: a.unreported }]" :title="`${full(a)}\n${big ? startText(a) + ' · ' : ''}点击查看${a.mineName}`" @click="$emit('select', a.mineCode)"
+    <!-- 点卡片：地图、巡视卡跳到这个矿（第三轮评审第二部分第 3 条）；点"曲线"或双击直接查看测点历史曲线 -->
+    <div v-for="a in live.slice(0, cards)" :key="rootId(a)" class="card" :class="[a.level, { sweep: rootId(a) === fresh, derived: a.unreported }]" :title="`${full(a)}\n${big ? startText(a) + ' · ' : ''}单击定位${a.mineName}，双击或点“曲线”查测点趋势`" @click="$emit('select', a.mineCode)" @dblclick.stop="openCurve(a)"
       @mouseenter="rest.n && $emit('pop-hover', 300)">
       <div class="l1">
-        <span class="chip">{{ typeText(a) }}</span>
+        <span class="chip">{{ what(a) }}</span>
         <span v-if="srcTag(a)" class="src-tag">{{ srcTag(a).text }}</span>
         <span class="mine">{{ a.mineName }}</span>
         <span class="dur">已持续 <b class="num">{{ duration(liveSeconds(a)) }}</b></span>
-        <button type="button" class="cv-btn" title="查看该测点历史曲线" @click.stop="openCurve(a)">曲线 ›</button>
+        <button type="button" class="cv-btn" title="查看该测点报警时段历史曲线" @mouseenter="$emit('pop-leave')" @click.stop="openCurve(a)">曲线 ›</button>
       </div>
       <!-- 大读数（2026-12-12，以 A 为底一样一样加的第 1 样）：数字占右边两行高，卡片大小基本不变 -->
       <div v-if="big" class="bd">
@@ -37,14 +37,15 @@
         <div class="l3" v-if="note(a)">{{ note(a) }}</div>
       </template>
     </div>
-    <!-- 细条（2026-12-12，第 2 样）：3 条以上时第一条留大卡，后面最多 3 条两行的细条，每条都写测点位置；不套底板 -->
-    <div v-for="a in lines" :key="rootId(a)" class="line" :class="[a.level, { sweep: rootId(a) === fresh, derived: a.unreported }]" :title="`${full(a)}\n${startText(a)} · 点击查看${a.mineName}`" @click="$emit('select', a.mineCode)"
+    <!-- 细条（2026-12-12，第 2 样）：3 条以上时第一条留大卡，后面最多 3 条两行的细条，每条都写测点位置并可直查曲线；不套底板 -->
+    <div v-for="a in lines" :key="rootId(a)" class="line" :class="[a.level, { sweep: rootId(a) === fresh, derived: a.unreported }]" :title="`${full(a)}\n${startText(a)} · 单击定位${a.mineName}，双击或点“曲线”查测点趋势`" @click="$emit('select', a.mineCode)" @dblclick.stop="openCurve(a)"
       @mouseenter="rest.n && $emit('pop-hover', 300)">
       <div class="r1">
         <span class="mine">{{ a.mineName }}</span>
         <span class="what">{{ what(a) }}</span>
         <span v-if="srcTag(a)" class="src-tag">{{ srcTag(a).text }}</span>
         <span class="dur">已持续 <b class="num">{{ duration(liveSeconds(a)) }}</b></span>
+        <button type="button" class="cv-btn" title="查看该测点报警时段历史曲线" @mouseenter="$emit('pop-leave')" @click.stop="openCurve(a)">曲线 ›</button>
       </div>
       <div class="r2">
         <span class="addr">{{ a.address }}</span>
@@ -87,7 +88,7 @@
 import { computed } from 'vue'
 import { useNow, serverNow } from '../../composables/useNow'
 import { parseTime, duration, hhmmss } from '../../utils/format'
-import { what, full, valueText, unitText, liveOf, isFaultLevel, typeText, srcTag, limitText, startText, repeatText, backText, isLost, endedDur, notRecovered } from '../../utils/alarmText'
+import { what, full, valueText, unitText, liveOf, isFaultLevel, srcTag, limitText, startText, repeatText, backText, isLost, endedDur, notRecovered } from '../../utils/alarmText'
 import { rootId } from '../../composables/alarmBaseline'
 import { LITE } from '../../config/lite'
 
@@ -201,12 +202,12 @@ const outTitle = computed(() => (props.restricted || !props.alOut.length ? null 
   animation: sweep 1.1s ease-in-out 0.3s both;
 }
 @keyframes sweep { to { transform: translateX(260%); } }
-.l1 { display: flex; align-items: center; gap: 8px; }
+.l1 { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 /* 类型小标：半透底 + 细边（和地图标牌「细边色条」一致；原来是实心色块，第三轮评审第四部分） */
-.chip { padding: 0 6px; font-size: 13px; line-height: 18px; color: #ffa3b0; background: rgba(255, 61, 87, 0.22); border: 1px solid rgba(255, 61, 87, 0.55); border-radius: 2px; }
+.chip { flex: none; padding: 0 6px; font-size: 13px; line-height: 18px; color: #ffa3b0; background: rgba(255, 61, 87, 0.22); border: 1px solid rgba(255, 61, 87, 0.55); border-radius: 2px; }
 .fault .chip { color: #ffc47e; background: rgba(255, 154, 46, 0.2); border-color: rgba(255, 154, 46, 0.55); }
-.mine { font-size: 16px; color: #fff; font-weight: 600; }
-.dur { margin-left: auto; font-size: 13px; color: #c9b3b8; }
+.mine { flex: none; font-size: 16px; color: #fff; font-weight: 600; }
+.dur { flex: none; margin-left: auto; font-size: 13px; color: #c9b3b8; }
 .fault .dur { color: #d2bfa8; }
 .dur b { font-family: var(--num); font-size: 15px; font-weight: 500; color: #ffe1e5; }
 .l2 { display: flex; align-items: baseline; gap: 10px; margin-top: 4px; }
@@ -236,9 +237,9 @@ const outTitle = computed(() => (props.restricted || !props.alOut.length ? null 
 .line.fault { border-left-color: rgba(255, 154, 46, 0.9); }
 .line.fault:hover { background: linear-gradient(90deg, rgba(255, 154, 46, 0.14), rgba(255, 154, 46, 0)); }
 .line.derived { border-left-style: dashed; }
-.line .r1, .line .r2 { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
+.line .r1, .line .r2 { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .line .r1 { line-height: 20px; }
-.line .r2 { align-items: center; height: 20px; line-height: 20px; }
+.line .r2 { height: 20px; line-height: 20px; }
 .line .mine { flex: none; font-size: 15px; }
 .line .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 14px; color: #ffa3b0; }
 .line.fault .what { color: #ffc47e; }
@@ -280,6 +281,7 @@ const outTitle = computed(() => (props.restricted || !props.alOut.length ? null 
 .sub-t { display: flex; align-items: center; justify-content: space-between; margin: 6px 0 2px; font-size: 13px; color: #7f9cbd; letter-spacing: 1px; }
 .sub-tip { font-size: 11px; color: #5b799c; letter-spacing: 0; }
 .cv-btn {
+  flex: none;
   padding: 0 6px;
   font-family: inherit;
   font-size: 11.5px;
@@ -289,10 +291,10 @@ const outTitle = computed(() => (props.restricted || !props.alOut.length ? null 
   border: 1px solid rgba(79, 216, 255, 0.42);
   border-radius: 2px;
   cursor: pointer;
-  opacity: 0.72;
+  opacity: 0.82;
   transition: opacity 0.15s, background 0.15s, color 0.15s;
 }
-.card:hover .cv-btn, .cv-btn:hover { opacity: 1; color: #fff; background: rgba(34, 228, 255, 0.28); }
+.card:hover .cv-btn, .line:hover .cv-btn, .cv-btn:hover { opacity: 1; color: #fff; background: rgba(34, 228, 255, 0.28); }
 .row.clickable { cursor: pointer; transition: background 0.15s; }
 .row.clickable:hover { background: rgba(34, 228, 255, 0.08); }
 .ended { display: flex; flex-direction: column; }
