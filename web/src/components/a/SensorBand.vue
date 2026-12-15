@@ -14,6 +14,7 @@
         :key="k.key"
         class="cell"
         :class="{ warn: k.online < k.total, clickable: isFanKind(k.key) }"
+        :data-tour="isFanKind(k.key) ? 'fans' : null"
         :title="isFanKind(k.key) ? '点击查看主备配对状态与同停记录' : ''"
         @mouseenter="hover = k.key"
         @mouseleave="hover = null"

@@ -15,8 +15,10 @@
       :ringing="snd.ringing.value.length" :snooze-left="snd.snoozeLeft.value" :audio-ready="audioReady && !speechBlocked" :voice-ready="voiceReady" :user="user"
       :deck-open="drill.open.value" :brief-unread="drill.briefUnread.value" :live-alarms-count="liveCount"
       :live-dual-stop-count="liveDualStopCount" :recent-dual-stop-count="recentDualStopCount"
+      :tour-bubble="tour.bubbleVisible.value" :hide-tour-btn="tour.hideTopBtn.value"
       @toggle-sound="$emit('toggle-sound')" @snooze="snd.snooze" @logout="$emit('logout')"
-      @open-alarms="drill.openAlarms()" @open-fans="drill.openFans()" @open-brief="drill.openBrief()" />
+      @open-alarms="drill.openAlarms()" @open-fans="drill.openFans()" @open-brief="drill.openBrief()"
+      @start-tour="startTour" @dismiss-tour-bubble="(opts) => tour.dismissBubble(opts)" />
 
     <!-- 和后端整个连不上（连续 2 次）：顶栏下面一条靛紫虚线细条（第十二轮第 5 题；原来页面中间的红底条去掉了） -->
     <div v-if="link" class="link-down">
@@ -41,7 +43,7 @@
             @select-hour="(h) => drill.openAlarms({ from: h.from, to: h.to, level: h.alarm > 0 ? 'alarm' : (h.fault > 0 ? 'fault' : 'all'), tab: 'list' })"
           />
         </section>
-        <PatrolCard class="patrol" style="--i: 2" :mine="focusMine" :alarms="data.alarms" :mines="data.mines" :index="focusIndex" :total="data.mines.length" :paused="paused" :period="wait" :cycle="cycle" :update-time="data.updateTime" :db="focusMine && H.byDb.value[focusMine.db]"
+        <PatrolCard class="patrol" style="--i: 2" data-tour="patrol" :mine="focusMine" :alarms="data.alarms" :mines="data.mines" :index="focusIndex" :total="data.mines.length" :paused="paused" :period="wait" :cycle="cycle" :update-time="data.updateTime" :db="focusMine && H.byDb.value[focusMine.db]"
           @mouseenter="hoverCard = true" @mouseleave="hoverCard = false"
           @pop-hover="(ms) => popHover('patrol', focus, ms)" @pop-pin="popPin('patrol', focus)" @pop-leave="popLeave" @open-mine="drill.openMine" @open-history="drill.openHistory" />
       </aside>
@@ -51,7 +53,7 @@
 
       <!-- 右翼：实时报警、11 矿名册 -->
       <aside class="wing right">
-        <section style="--i: 0">
+        <section style="--i: 0" data-tour="feed">
           <WingTitle title="实时报警">
             <!-- 标题右边的计数（第九轮评审）：超过 2 条时悬停 150ms 弹出全部；有进行中就能点（钉住） -->
             <template #sub>
@@ -62,7 +64,7 @@
           <AlarmFeed :big="clear" :alarms="data.alarms" :mines="data.mines" :fresh="fx && fx.id" :al-out="H.notIn('live')" :restricted="restricted()" @select="select"
             @pop-hover="(ms) => popHover('feed', null, ms)" @pop-pin="popPin('feed')" @pop-leave="popLeave" @open-history="openAlarmHistory" />
         </section>
-        <section style="--i: 1" @mouseenter="hoverRoster = true" @mouseleave="hoverRoster = false">
+        <section style="--i: 1" data-tour="roster" @mouseenter="hoverRoster = true" @mouseleave="hoverRoster = false">
           <WingTitle :title="`${data.mines.length} 座矿井`">
             <!-- 点一下暂停 / 继续自动巡视（第三轮评审第二部分第 3 条）；鼠标停在名册上本来就会临时暂停，所以平时写"点击暂停"。
                  只看一个矿的账号不巡视（第十二轮 #24） -->
@@ -117,6 +119,22 @@
       @auth-lost="(c) => emit('auth-lost', c)"
     />
 
+    <!-- 新手聚光灯引导（z-index 11，位于报警横幅 z-index 12 之下，遇高危报警自动让路） -->
+    <OnboardingTour
+      :active="tour.active.value"
+      :step="tour.currentStep.value"
+      :step-index="tour.stepIndex.value"
+      :total-steps="tour.totalSteps"
+      :is-first="tour.isFirst.value"
+      :is-last="tour.isLast.value"
+      :hide-top-btn="tour.hideTopBtn.value"
+      :stage-el="rootEl"
+      @next="tour.next"
+      @prev="tour.prev"
+      @go-to="tour.goTo"
+      @finish="(opts) => tour.finish(opts)"
+    />
+
     <!-- 报警时刻（④）：四边红晕 + 横幅（只给甲烷、CO 超限），z-index 12 始终浮于所有浮层之上 -->
     <AlarmMoment :fx="fx" :moment="am.moment.value" :alarm="am.alarm.value" :others="am.others.value" :over-deck="deckAnyOpen"
       :notice="sn.notice.value" @notice-close="sn.close" @notice-pick="(code) => { sn.close(); drill.close(); select(code) }"
@@ -142,6 +160,7 @@ import '../styles/clear.css'
 import '../styles/drill-tokens.css'
 import { useMagnifier } from '../composables/useMagnifier'
 import { useDrill } from '../composables/useDrill'
+import { useTour } from '../composables/useTour'
 import { LITE } from '../config/lite'
 import MapStage from '../components/a/MapStage.vue'
 // 3D 版用到 three.js，只在 ?v=3d 时才加载，2D 版不多下载
@@ -159,6 +178,7 @@ import SensorBand from '../components/a/SensorBand.vue'
 import AlarmMoment from '../components/a/AlarmMoment.vue'
 import AlarmPopover from '../components/a/AlarmPopover.vue'
 import MagnifierLens from '../components/a/MagnifierLens.vue'
+import OnboardingTour from '../components/a/OnboardingTour.vue'
 import CommandDeck from '../components/drill/CommandDeck.vue'
 import BriefDeck from '../components/drill/BriefDeck.vue'
 import { liveOf, platformLive, what } from '../utils/alarmText'
@@ -186,6 +206,16 @@ const emit = defineEmits(['toggle-sound', 'logout', 'auth-lost'])
 // ---- 单层全息指挥舱 & 每日简报状态机 ----
 const drill = useDrill()
 const deckAnyOpen = computed(() => drill.open.value || drill.briefOpen.value)
+
+// ---- 新手聚光灯操作引导（静默待命 + 主动触发 + 遇警自动让路） ----
+const tour = useTour({ userKey: () => props.user?.username || (props.mock ? 'demo' : 'anon') })
+watch(() => props.user?.username, () => tour.syncFromStorage())
+function startTour() {
+  popClose()
+  if (magnifier.active.value) magnifier.close()
+  if (deckAnyOpen.value) drill.close()
+  tour.start()
+}
 
 function openAlarmHistory(a) {
   if (!a) return
@@ -318,6 +348,7 @@ const onKey = (e) => {
   onAct()
   if (e.key === 'Escape') {
     if (magnifier.active.value) magnifier.close()
+    else if (tour.active.value) tour.finish()
     else if (drill.briefOpen.value) drill.closeBrief()
     else if (drill.open.value) drill.back()
     else if (pop.value) popClose()
@@ -341,6 +372,7 @@ document.addEventListener('visibilitychange', onVis)
 onBeforeUnmount(() => {
   clearTimeout(popTimer)
   clearInterval(idleTimer)
+  tour.dispose()
   window.removeEventListener('pointermove', onAct)
   window.removeEventListener('keydown', onKey)
   window.removeEventListener('pointerdown', onDown, true)
@@ -360,7 +392,7 @@ const hoverRoster = ref(false)
 const userPaused = ref(false) // 点了名册右上的"自动巡视"：一直停着，再点才走
 const holdUntil = ref(0) // 手动点了某个矿：停 30 秒
 const lockUntil = ref(0) // 报警时刻：巡视停在报警的矿上
-const hovering = computed(() => hoverMap.value || hoverCard.value || hoverRoster.value || !!pop.value || deckAnyOpen.value)
+const hovering = computed(() => hoverMap.value || hoverCard.value || hoverRoster.value || !!pop.value || deckAnyOpen.value || tour.active.value)
 const paused = computed(() => hovering.value || userPaused.value)
 const focusIndex = computed(() => Math.max(0, data.value?.mines.findIndex((m) => m.code === focus.value) ?? 0))
 const focusMine = computed(() => data.value?.mines.find((m) => m.code === focus.value) || null)
@@ -480,6 +512,25 @@ const bannerOn = computed(() => momentOn.value || !!sn.notice.value)
 const cam = computed(() => {
   const m = am.moment.value
   return m && m.steal ? { key: m.key, code: m.code } : null
+})
+
+// 入场完成后触发一次首访轻气泡（不强弹全屏；大屏无人值守 / 有弹窗 / 有报警时彻底静默）
+let tourBooted = false
+watch(() => intro.phase === 'done' && !!data.value, (ready) => {
+  if (!ready || tourBooted) return
+  tourBooted = true
+  tour.onStageReady({
+    force: Q.get('tour') === '1',
+    quiet: STILL || !!POP_Q || !!DRILL_Q || deckAnyOpen.value || momentOn.value || liveDualStopCount.value > 0,
+  })
+}, { immediate: true })
+
+// 遇高危报警（甲烷/CO 超限横幅或新发主备风机同停）无条件让路，立刻收起引导
+watch(momentOn, (on) => {
+  if (on && (tour.active.value || tour.bubbleVisible.value)) tour.interruptForAlarm()
+})
+watch(liveDualStopCount, (cur, prev) => {
+  if (cur > (prev || 0) && (tour.active.value || tour.bubbleVisible.value)) tour.interruptForAlarm()
 })
 </script>
 

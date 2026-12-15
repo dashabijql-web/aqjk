@@ -36,12 +36,13 @@
         <Transition name="menu">
           <span v-if="menu" class="menu" role="menu">
             <span class="mrow"><b>{{ user.username }}</b>　{{ user.roleLabel }} · {{ user.scope === 'ALL' ? '全部矿井' : user.mines.length + ' 座矿井' }}</span>
+            <button class="mitem" role="menuitem" @click="menu = false; $emit('start-tour')">操作引导（30秒上手）</button>
             <button class="out" role="menuitem" @click="menu = false; $emit('logout')">退出登录</button>
           </span>
         </Transition>
       </span>
       <!-- 下钻快捷入口：报警中心 / 风机同停 / 每日简报（深空青微光风格，与账号区自然衔接） -->
-      <span class="nav-acts">
+      <span class="nav-acts" data-tour="nav">
         <button type="button" class="nav-btn" :class="{ hot: deckOpen && liveAlarmsCount > 0 }" title="打开全集团报警中心与统计分析" @click="$emit('open-alarms')">
           <i v-if="deckOpen && liveAlarmsCount > 0" class="al-dot" />报警中心
         </button>
@@ -75,6 +76,26 @@
       <button v-if="sound && audioReady && ringing" class="mute" title="当前在响的气体报警静音 10 分钟，期间新来的照常响" @click="$emit('snooze')">静音 10 分钟</button>
       <span v-else-if="sound && snoozeLeft" class="muted">静音中 · {{ Math.ceil(snoozeLeft / 60000) }} 分后恢复</span>
       <button class="btn" :class="{ on: sound, warn: !sound && (ringing || snoozeLeft) }" :title="!sound && (ringing || snoozeLeft) ? '有甲烷 / CO 报警没结束，声音关着' : sound && !voiceReady ? '这台电脑没有中文语音，报警时只响提示音、不念' : sound ? '语音：' + voiceName() : ''" @click="$emit('toggle-sound')">{{ sound ? '声音 开' : '声音 关' }}</button>
+      <span v-if="!hideTourBtn" class="tour-wrap">
+        <button
+          type="button"
+          class="tour-q"
+          :class="{ fresh: tourBubble }"
+          title="操作引导（30 秒看懂大屏功能）"
+          aria-label="操作引导"
+          @click="$emit('start-tour')"
+        >?</button>
+        <Transition name="menu">
+          <div v-if="tourBubble" class="tour-bub" role="status">
+            <div class="tb-t">首次使用？30 秒看懂大屏交互</div>
+            <div class="tb-acts">
+              <button type="button" class="tb-go" @click="$emit('start-tour')">开始引导</button>
+              <button type="button" class="tb-ok" @click="$emit('dismiss-tour-bubble', { hideBtn: false })">我已熟练</button>
+              <button type="button" class="tb-x" title="关闭提示" @click="$emit('dismiss-tour-bubble', { hideBtn: false })">×</button>
+            </div>
+          </div>
+        </Transition>
+      </span>
       </template>
     </div>
   </header>
@@ -101,8 +122,10 @@ const props = defineProps({
   liveAlarmsCount: { type: Number, default: 0 }, // 进行中报警数（浮层内红点提醒）
   liveDualStopCount: { type: Number, default: 0 }, // 当前正在同停的风机组数（红点常亮）
   recentDualStopCount: { type: Number, default: 0 }, // 近 24h 内发生过的风机同停条数
+  tourBubble: Boolean, // 首次登录 10 秒温和提示气泡
+  hideTourBtn: Boolean, // 熟练用户隐藏顶栏 ? 按钮
 })
-defineEmits(['toggle-sound', 'snooze', 'logout', 'open-alarms', 'open-fans', 'open-brief'])
+defineEmits(['toggle-sound', 'snooze', 'logout', 'open-alarms', 'open-fans', 'open-brief', 'start-tour', 'dismiss-tour-bubble'])
 
 // 账号菜单：点外面、按 Esc 收起
 const menu = ref(false)
@@ -303,6 +326,19 @@ h1 {
 .mrow { font-size: 13px; color: #a9c2dc; }
 .mrow b { color: #eaf6ff; font-weight: 500; }
 .mrow.dim { color: #7b9abb; }
+.mitem {
+  height: 30px;
+  padding: 0 10px;
+  text-align: left;
+  font: inherit;
+  font-size: 13px;
+  color: #cfe9ff;
+  background: rgba(16, 48, 88, 0.42);
+  border: 1px solid rgba(79, 216, 255, 0.3);
+  border-radius: 2px;
+  cursor: pointer;
+}
+.mitem:hover { background: rgba(24, 72, 128, 0.65); border-color: rgba(79, 216, 255, 0.65); color: #ffffff; }
 .out {
   margin-top: 2px; height: 32px; font: inherit; font-size: 14px; letter-spacing: 2px; color: #ffd6dc; cursor: pointer;
   background: rgba(255, 61, 87, 0.14); border: 1px solid rgba(255, 107, 127, 0.55); border-radius: 2px;
@@ -369,4 +405,100 @@ h1 {
   animation: navPulse 2.2s ease-in-out infinite;
 }
 @keyframes navPulse { 50% { opacity: 0.35; } }
+
+/* 右上角极简操作引导 ? 图标（熟练后零打扰，首次访问 10 秒轻气泡） */
+.tour-wrap { position: relative; display: inline-flex; align-items: center; }
+.tour-q {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--num);
+  font-size: 13px;
+  font-weight: 600;
+  color: #8fb0d2;
+  background: rgba(10, 34, 68, 0.34);
+  border: 1px solid rgba(79, 216, 255, 0.3);
+  border-radius: 50%;
+  cursor: pointer;
+  opacity: 0.72;
+  transition: opacity 0.18s, color 0.18s, border-color 0.18s, background 0.18s, box-shadow 0.18s;
+}
+.tour-q:hover,
+.tour-q.fresh {
+  opacity: 1;
+  color: #dff8ff;
+  border-color: rgba(79, 216, 255, 0.75);
+  background: rgba(20, 62, 114, 0.62);
+  box-shadow: 0 0 10px rgba(34, 228, 255, 0.28);
+}
+.tour-bub {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 10px);
+  z-index: 30;
+  width: 232px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: rgba(5, 18, 42, 0.96);
+  border: 1px solid rgba(79, 216, 255, 0.52);
+  border-radius: 3px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.62), 0 0 16px rgba(34, 228, 255, 0.16);
+}
+.tour-bub::before {
+  content: '';
+  position: absolute;
+  right: 7px;
+  top: -5px;
+  width: 8px;
+  height: 8px;
+  background: rgba(5, 18, 42, 0.96);
+  border-left: 1px solid rgba(79, 216, 255, 0.52);
+  border-top: 1px solid rgba(79, 216, 255, 0.52);
+  transform: rotate(45deg);
+}
+.tb-t { font-size: 13px; color: #e4f3ff; line-height: 1.4; }
+.tb-acts { display: flex; align-items: center; gap: 6px; }
+.tb-go {
+  height: 24px;
+  padding: 0 10px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: #031324;
+  background: linear-gradient(135deg, #4beeff, #1ac7f5);
+  border: 1px solid #6df2ff;
+  border-radius: 2px;
+  cursor: pointer;
+}
+.tb-go:hover { filter: brightness(1.08); }
+.tb-ok {
+  height: 24px;
+  padding: 0 8px;
+  font-family: inherit;
+  font-size: 12px;
+  color: #a9cce8;
+  background: rgba(12, 34, 68, 0.6);
+  border: 1px solid rgba(79, 216, 255, 0.28);
+  border-radius: 2px;
+  cursor: pointer;
+}
+.tb-ok:hover { color: #ffffff; border-color: rgba(79, 216, 255, 0.62); }
+.tb-x {
+  margin-left: auto;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: #7f9cbd;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.tb-x:hover { color: #ffffff; }
 </style>
