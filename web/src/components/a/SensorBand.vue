@@ -78,9 +78,25 @@ const groups = (k) => Object.entries(REGIONS).map(([key, r]) => {
 .s { margin-left: auto; font-size: 13px; color: #7f9cbd; cursor: help; }
 .cells { display: grid; grid-template-columns: repeat(7, 1fr); margin-top: 4px; }
 /* 格内边距 7px：Windows 的微软雅黑比 Mac 的苹方宽，"新疆 294 陕甘 172"要留余量（第七轮评审） */
-.cell { position: relative; padding: 2px 7px 0; border-left: 1px solid rgba(120, 170, 230, 0.14); cursor: default; }
+.cell {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 2px 7px 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  border: 0;
+  border-left: 1px solid rgba(120, 170, 230, 0.14);
+  cursor: default;
+}
 .cell:first-child { border-left: none; }
 .cell:hover { background: rgba(79, 216, 255, 0.06); }
+.cell:focus-visible { outline: 1px solid rgba(79, 216, 255, 0.75); outline-offset: -1px; }
 .lb { font-size: 14px; letter-spacing: 1px; color: #8fb0d2; white-space: nowrap; }
 .v { display: flex; align-items: baseline; height: 32px; }
 .v b { font-family: var(--num); font-size: 28px; font-weight: 600; color: #f4faff; font-variant-numeric: tabular-nums; }
