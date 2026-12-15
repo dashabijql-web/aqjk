@@ -6,11 +6,20 @@
     <div class="hd">
       <i class="mark" />
       <span class="t">重点传感器在线</span>
-      <span class="s" :title="RULE">重点 7 类 · 在线 / 总数 · 悬停看各矿</span>
+      <span class="s" :title="RULE">重点 7 类 · 悬停看各矿 · 点击风机查同停</span>
     </div>
     <div class="cells">
-      <div v-for="k in kinds" :key="k.key" class="cell" :class="{ warn: k.online < k.total }" @mouseenter="hover = k.key" @mouseleave="hover = null">
-        <div class="lb"><SensorIcon v-if="icons" :kind="k.key" />{{ k.name }}</div>
+      <div
+        v-for="k in kinds"
+        :key="k.key"
+        class="cell"
+        :class="{ warn: k.online < k.total, clickable: isFanKind(k.key) }"
+        :title="isFanKind(k.key) ? '点击查看主备配对状态与同停记录' : ''"
+        @mouseenter="hover = k.key"
+        @mouseleave="hover = null"
+        @click="onCellClick(k)"
+      >
+        <div class="lb"><SensorIcon v-if="icons" :kind="k.key" />{{ k.name }}<em v-if="isFanKind(k.key)" class="fan-go">同停›</em></div>
         <div class="v"><b class="num">{{ k.online ?? '—' }}</b><i>/{{ k.total ?? '—' }}</i></div>
         <!-- 片区：没取到（库断）写靛紫"—"、不变橙；没有这类测点写灰"—"；停住的旧数压暗（A5） -->
         <div class="rg">
@@ -44,6 +53,12 @@ const props = defineProps({
   kinds: { type: Array, required: true },
   mines: { type: Array, default: () => [] }, // 带 dq 的矿（A5：标哪些矿的数据滞后 / 中断）
 })
+const emit = defineEmits(['open-fans'])
+const isFanKind = (key) => key === 'fanLocal' || key === 'fanMain'
+function onCellClick(k) {
+  if (!isFanKind(k.key)) return
+  emit('open-fans', { kind: k.key === 'fanMain' ? 'MAIN' : 'LOCAL' })
+}
 const RULE = '有效测点里近 30 分钟有数据、状态不是故障类的算在线。局扇、主扇、设备开停数的是开停传感器个数，不是风机台数。"未载入"是数据库连不上、没取到；"未接入"是这个矿没有这类测点'
 const dqOf = (code) => props.mines.find((m) => m.code === code)?.dq || null
 // 悬停明细里矿名后面：（滞后）（中断）（载入中），和（离线）分开。
@@ -80,7 +95,11 @@ const groups = (k) => Object.entries(REGIONS).map(([key, r]) => {
 .cell { position: relative; padding: 2px 7px 0; border-left: 1px solid rgba(120, 170, 230, 0.14); cursor: default; }
 .cell:first-child { border-left: none; }
 .cell:hover { background: rgba(79, 216, 255, 0.06); }
-.lb { font-size: 14px; letter-spacing: 1px; color: #8fb0d2; white-space: nowrap; }
+.cell.clickable { cursor: pointer; }
+.cell.clickable:hover { background: rgba(79, 216, 255, 0.12); }
+.lb { font-size: 14px; letter-spacing: 1px; color: #8fb0d2; white-space: nowrap; display: flex; align-items: center; }
+.fan-go { margin-left: auto; font-style: normal; font-size: 11px; letter-spacing: 0; color: #4fd8ff; opacity: 0.78; }
+.cell.clickable:hover .fan-go { opacity: 1; color: #b5f4ff; }
 .v { display: flex; align-items: baseline; height: 32px; }
 .v b { font-family: var(--num); font-size: 28px; font-weight: 600; color: #f4faff; font-variant-numeric: tabular-nums; }
 .v i { font-style: normal; font-family: var(--num); font-size: 15px; font-weight: 500; color: #7f9cbd; margin-left: 2px; }

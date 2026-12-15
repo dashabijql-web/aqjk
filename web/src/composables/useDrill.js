@@ -69,6 +69,20 @@ export function useDrill() {
     stack.value = [frame]
   }
 
+  function openFans(opts = {}) {
+    briefOpen.value = false
+    const frame = {
+      id: frameSeq++,
+      view: 'fans',
+      mineCode: opts.mineCode || '',
+      region: opts.region || '',
+      kind: opts.kind || 'all',
+      days: opts.days || 7,
+      tab: opts.tab || 'history',
+    }
+    stack.value = [frame]
+  }
+
   function patchCurrent(patch) {
     if (!stack.value.length || !patch) return
     const lastIdx = stack.value.length - 1
@@ -159,6 +173,7 @@ export function useDrill() {
     switchMine,
     setMineMode,
     openAlarms,
+    openFans,
     patchCurrent,
     openHistory,
     back,

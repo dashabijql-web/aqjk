@@ -312,7 +312,7 @@ public final class AnomalyEngine {
                 out.add(new Finding(uid, mf.code(), primaryStopped.code(), g.displayName(),
                         RuleCode.SINGLE_FAN_LONG_STOP, Severity.MEDIUM,
                         String.format("单台%s停机超 %d 分钟（备机运行中）", fanKindLabel, mins),
-                        String.format("%s：%s 已持续停机 %d 分钟（%s 起），同组 %s 正在正常运行，已按单机切换规则静默；请及时排查停机风机",
+                        String.format("%s：%s 已持续停机 %d 分钟（%s 起），同组 %s 正在正常运行，未触发同停报警；请及时排查停机风机",
                                 g.displayName(), stoppedNames, mins, DbTime.fmt(since), runningNames),
                         (double) mins, "分钟", since));
             }

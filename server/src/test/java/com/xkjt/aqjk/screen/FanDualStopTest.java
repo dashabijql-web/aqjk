@@ -158,19 +158,60 @@ class FanDualStopTest extends CollectorTestBase {
             assertThat(closed.get(0).end).isEqualTo(t(D + "11:22:00"));
         }
 
-        // 5) 百贯沟主扇 4 个真实点全 0 满 15 秒，即使（测试）点卡在 1，也必须判出主扇同停 PAIR_MAIN_FAN
+        // 5) 百贯沟主扇 4 个真实点全 0 满 15 秒且跨越两帧新读数，即使（测试）点卡在 1，也必须判出主扇同停 PAIR_MAIN_FAN
         FanDualStopDetector bggDet = new FanDualStopDetector("sg", Fx.rules(), DetectProperties.defaults());
-        List<Sensor> bggStop = List.of(
-                fan(BGG, "1010", "A02TX07", "主通风机1#风机1#电机", "0", null, 0, t(D + "11:30:00"), null),
-                fan(BGG, "1010", "A02TX01", "主通风机1#风机2#电机", "0", null, 0, t(D + "11:30:00"), null),
-                fan(BGG, "1010", "A02TX05", "主通风机2#风机1#电机", "0", null, 0, t(D + "11:30:00"), null),
-                fan(BGG, "1010", "A02TX06", "主通风机2#风机2#电机", "0", null, 0, t(D + "11:30:00"), null),
-                fan(BGG, "1010", "A02TX04", "主通风机1#风机1#电机（测试）", "1", null, 0, t(D + "11:30:00"), null));
-        assertThat(bggDet.cycle(t(D + "11:30:00"), bggStop, Set.of(), List.of())).isEmpty();
-        List<Derived> mainStop = bggDet.cycle(t(D + "11:30:16"), bggStop, Set.of(), List.of());
+        LocalDateTime bt1 = t(D + "11:30:00");
+        LocalDateTime bt2 = t(D + "11:30:16");
+        List<Sensor> bggStop1 = List.of(
+                fan(BGG, "1010", "A02TX07", "主通风机1#风机1#电机", "0", null, 0, bt1, null),
+                fan(BGG, "1010", "A02TX01", "主通风机1#风机2#电机", "0", null, 0, bt1, null),
+                fan(BGG, "1010", "A02TX05", "主通风机2#风机1#电机", "0", null, 0, bt1, null),
+                fan(BGG, "1010", "A02TX06", "主通风机2#风机2#电机", "0", null, 0, bt1, null),
+                fan(BGG, "1010", "A02TX04", "主通风机1#风机1#电机（测试）", "1", null, 0, bt1, null));
+        List<Sensor> bggStop2 = List.of(
+                fan(BGG, "1010", "A02TX07", "主通风机1#风机1#电机", "0", null, 0, bt2, null),
+                fan(BGG, "1010", "A02TX01", "主通风机1#风机2#电机", "0", null, 0, bt2, null),
+                fan(BGG, "1010", "A02TX05", "主通风机2#风机1#电机", "0", null, 0, bt2, null),
+                fan(BGG, "1010", "A02TX06", "主通风机2#风机2#电机", "0", null, 0, bt2, null),
+                fan(BGG, "1010", "A02TX04", "主通风机1#风机1#电机（测试）", "1", null, 0, bt2, null));
+        assertThat(bggDet.cycle(bt1, bggStop1, Set.of(), List.of())).isEmpty();
+        List<Derived> mainStop = bggDet.cycle(bt2, bggStop2, Set.of(), List.of());
         assertThat(mainStop).hasSize(1);
         assertThat(mainStop.get(0).sourceKind()).isEqualTo("PAIR_MAIN_FAN");
         assertThat(SensorTypes.eventTypeName(mainStop.get(0).toEvent())).isEqualTo("主扇同停");
+    }
+
+    @Test
+    void 防单帧冻结误报_一分钟周期矿井抓到切换瞬间单帧全0不误报_连续两帧真全停准确报出() {
+        // 复现 2026-12-15 红山能源 110702 胶带运输顺槽：11:59:55 切换风机，11:59:57 一分钟上传恰好抓到全 0，
+        // 随后 50 秒内读数时间冻结在 11:59:57，12:00:56 下一帧备机已是 1 → 绝不能误判同停！
+        FanDualStopDetector det = new FanDualStopDetector("xj", Fx.rules(), DetectProperties.defaults());
+        LocalDateTime frozenFrame = t(D + "11:59:57");
+        List<Sensor> snap1 = xktFans("0", "0", "0", "0", "0", frozenFrame);
+
+        assertThat(det.cycle(t(D + "12:00:00"), snap1, Set.of(), List.of())).isEmpty();
+        assertThat(det.cycle(t(D + "12:00:10"), snap1, Set.of(), List.of())).isEmpty();
+        assertThat(det.cycle(t(D + "12:00:20"), snap1, Set.of(), List.of())).isEmpty();
+        assertThat(det.cycle(t(D + "12:00:40"), snap1, Set.of(), List.of())).isEmpty();
+        assertThat(det.current()).isEmpty();
+        assertThat(det.pendingGraceGroupIds()).hasSize(1);
+
+        // 即使其中一台时间戳只比第一帧新 2 秒（同一次切换错峰），跨度不足 15 秒也不误报
+        List<Sensor> skew2s = xktFans("0", "0", "0", "0", "0", t(D + "11:59:59"));
+        assertThat(det.cycle(t(D + "12:00:50"), skew2s, Set.of(), List.of())).isEmpty();
+        assertThat(det.current()).isEmpty();
+
+        // 12:00:56 下一帧到达且备机启动（1）→ 清除观察窗，全程零误报
+        assertThat(det.cycle(t(D + "12:00:56"), xktFans("0", "0", "0", "1", "1", t(D + "12:00:56")), Set.of(), List.of())).isEmpty();
+        assertThat(det.pendingGraceGroupIds()).isEmpty();
+        assertThat(det.current()).isEmpty();
+
+        // 对比：连续两帧新读数（12:54:03 → 12:55:03，间隔 60 秒 >= 15 秒）全部为 0 → 立即判出真同停！
+        assertThat(det.cycle(t(D + "12:54:05"), xktFans("0", "0", "0", "0", "0", t(D + "12:54:03")), Set.of(), List.of())).isEmpty();
+        List<Derived> fired = det.cycle(t(D + "12:55:05"), xktFans("0", "0", "0", "0", "0", t(D + "12:55:03")), Set.of(), List.of());
+        assertThat(fired).hasSize(1);
+        assertThat(fired.get(0).sourceKind()).isEqualTo("PAIR_LOCAL_FAN");
+        assertThat(fired.get(0).start).isEqualTo(t(D + "12:54:05"));
     }
 
     @Test

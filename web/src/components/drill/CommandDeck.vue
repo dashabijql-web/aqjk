@@ -39,6 +39,14 @@
             >
               全集团报警中心
             </button>
+            <button
+              v-if="current.view !== 'fans'"
+              type="button"
+              class="tac-btn"
+              @click="$emit('open-fans', {})"
+            >
+              风机同停监控
+            </button>
             <button type="button" class="tac-btn" @click="$emit('open-brief')">
               每日安全简报
             </button>
@@ -66,6 +74,7 @@
               @set-mode="(mode, ft) => $emit('set-mode', mode, ft)"
               @open-history="(opts) => $emit('open-history', opts)"
               @open-alarms="(opts) => $emit('open-alarms', opts)"
+              @open-fans="(opts) => $emit('open-fans', opts)"
               @auth-lost="(c) => $emit('auth-lost', c)"
             />
 
@@ -107,6 +116,21 @@
               @state-change="(patch) => $emit('patch-current', patch)"
               @auth-lost="(c) => $emit('auth-lost', c)"
             />
+
+            <FanDualStopView
+              v-else-if="current.view === 'fans'"
+              :key="'fans-' + (current.id || 0)"
+              :initial-mine-code="current.mineCode"
+              :initial-region="current.region"
+              :initial-kind="current.kind"
+              :initial-days="current.days"
+              :initial-tab="current.tab"
+              :screen-data="screenData"
+              :mock="mock"
+              @open-mine="(code, name) => $emit('open-mine', code, name)"
+              @open-history="(opts) => $emit('open-history', opts)"
+              @auth-lost="(c) => $emit('auth-lost', c)"
+            />
           </Transition>
         </div>
       </section>
@@ -119,6 +143,7 @@ import { computed } from 'vue'
 import MineDeckView from './MineDeckView.vue'
 import HistoryDeckView from './HistoryDeckView.vue'
 import AlarmCenterView from './AlarmCenterView.vue'
+import FanDualStopView from './FanDualStopView.vue'
 
 const props = defineProps({
   open: Boolean,
@@ -129,7 +154,7 @@ const props = defineProps({
 })
 const emit = defineEmits([
   'back', 'close', 'go-crumb', 'switch-mine', 'set-mode',
-  'open-mine', 'open-history', 'open-alarms', 'patch-current', 'open-brief', 'auth-lost',
+  'open-mine', 'open-history', 'open-alarms', 'open-fans', 'patch-current', 'open-brief', 'auth-lost',
 ])
 
 const mineNameOf = (code, fallback) => {
@@ -149,6 +174,8 @@ const breadcrumbs = computed(() => {
       }
     } else if (f.view === 'alarms') {
       out.push({ key: `a-${idx}`, label: '报警中心', action: 'frame', idx })
+    } else if (f.view === 'fans') {
+      out.push({ key: `f-${idx}`, label: '风机同停监控', action: 'frame', idx })
     } else if (f.view === 'history') {
       out.push({ key: `h-${idx}`, label: f.address || f.sensor || '测点历史', action: 'frame', idx })
     }

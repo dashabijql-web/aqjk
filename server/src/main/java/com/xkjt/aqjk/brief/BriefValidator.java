@@ -15,6 +15,7 @@ import com.xkjt.aqjk.brief.BriefModels.BriefContent;
 import com.xkjt.aqjk.brief.BriefModels.BriefFinding;
 import com.xkjt.aqjk.brief.BriefModels.BriefWatchItem;
 import com.xkjt.aqjk.brief.BriefModels.FactsPacket;
+import com.xkjt.aqjk.brief.BriefModels.FanDualStopFact;
 import com.xkjt.aqjk.brief.BriefModels.GasOverFact;
 import com.xkjt.aqjk.brief.BriefModels.MineStatFact;
 
@@ -106,6 +107,7 @@ public final class BriefValidator {
         Set<String> presentMines = new HashSet<>();
         if (facts.mineStats() != null) for (MineStatFact ms : facts.mineStats()) presentMines.add(ms.mineName());
         if (facts.gasOvers() != null) for (GasOverFact go : facts.gasOvers()) presentMines.add(go.mineName());
+        if (facts.fanDualStops() != null) for (FanDualStopFact fd : facts.fanDualStops()) presentMines.add(fd.mineName());
         if (facts.topAnomalies() != null) for (AnomalyFact af : facts.topAnomalies()) presentMines.add(af.mineName());
         if (facts.missingMines() != null) presentMines.addAll(facts.missingMines());
 
@@ -162,6 +164,17 @@ public final class BriefValidator {
         addNum(set, f.ch4OverCount());
         addNum(set, f.coOverCount());
         addNum(set, f.ch4OverCount() + f.coOverCount());
+        addNum(set, f.pairLocalFanCount());
+        addNum(set, f.pairMainFanCount());
+        addNum(set, f.pairLocalFanCount() + f.pairMainFanCount());
+        if (f.fanDualStops() != null) {
+            for (FanDualStopFact fd : f.fanDualStops()) {
+                addNum(set, fd.durationMinutes());
+                addNum(set, fd.count());
+                addNumsFromText(set, fd.address());
+                addNumsFromText(set, fd.latestTime());
+            }
+        }
         if (f.mineStats() != null) {
             addNum(set, f.mineStats().size());
             for (MineStatFact m : f.mineStats()) {

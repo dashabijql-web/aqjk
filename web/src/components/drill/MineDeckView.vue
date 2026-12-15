@@ -26,6 +26,9 @@
           ]"
           @update:model-value="(v) => $emit('set-mode', v, v === 'overview' ? 'all' : selectedType)"
         />
+        <button type="button" class="tac-btn" @click="$emit('open-fans', { mineCode })">
+          主备风机 ›
+        </button>
         <button type="button" class="tac-btn" @click="$emit('open-alarms', { mineCode })">
           该矿报警记录 ›
         </button>
@@ -95,7 +98,7 @@
                   <div class="hk-v num">
                     {{ payload.mine.ch4At ? Number(payload.mine.ch4At.value).toFixed(2) : '—' }}<small>%</small>
                   </div>
-                  <div class="hk-w">{{ payload.mine.ch4At?.address || '全矿本底平稳' }}</div>
+                  <div class="hk-w">{{ payload.mine.ch4At?.address || '全矿当前为 0' }}</div>
                 </div>
                 <div
                   class="hk clickable"
@@ -107,7 +110,7 @@
                   <div class="hk-v num">
                     {{ payload.mine.coAt ? payload.mine.coAt.value : '—' }}<small>ppm</small>
                   </div>
-                  <div class="hk-w">{{ payload.mine.coAt?.address || '全矿本底 0' }}</div>
+                  <div class="hk-w">{{ payload.mine.coAt?.address || '全矿当前为 0' }}</div>
                 </div>
               </div>
             </div>
@@ -166,7 +169,7 @@
         <!-- 7 类重点传感器在线阵列（点击直达全矿测点筛选） -->
         <section class="kinds-card hud-panel stagger-item" style="--si:2">
           <div class="sec-hd">
-            <div class="ttl">重点传感器分类在线矩阵</div>
+            <div class="ttl">重点传感器在线情况</div>
             <span class="sub">点击任一分类直达全矿测点明细</span>
           </div>
           <div class="kinds-grid">
@@ -194,7 +197,7 @@
               当前进行中报警与故障
               <span v-if="payload.ongoing.length" class="st-pill alarm num">{{ payload.ongoing.length }} 条</span>
             </div>
-            <span class="sub">与首页大屏同源实时同步</span>
+            <span class="sub">与首页实时同步</span>
           </div>
           <div v-if="!payload.ongoing.length" class="live-calm">
             <EmptyState kind="calm" compact title="当前无进行中报警与故障" sub="全矿气体浓度与通风设施运行平稳" />
@@ -310,10 +313,10 @@
               </div>
               <div class="rd-item">
                 <b>单机长停</b>
-                <span>成对局扇/主扇中单台风机停机并报警超过 <em>30 分钟</em>，而同组备机正在运行（已静默未触发同停报警），提醒安排检修。</span>
+                <span>成对局扇/主扇中单台风机停机并报警超过 <em>30 分钟</em>，而同组备机正在运行（未触发同停报警），提醒安排检修。</span>
               </div>
             </div>
-            <EmptyState v-if="!filteredAnomalies.length" kind="calm" compact title="当前无待核查异常线索" sub="死数、频繁断线、反复越限与静默扫描均正常" />
+            <EmptyState v-if="!filteredAnomalies.length" kind="calm" compact title="当前无待核查异常线索" sub="死数、频繁断线、反复越限、数据停传与单机长停均正常" />
             <div v-for="item in filteredAnomalies" :key="item.uid || item.id" class="anom-card" :class="item.severity?.toLowerCase()">
               <div class="an-r1">
                 <span class="st-pill" :class="item.severity === 'HIGH' ? 'alarm' : 'fault'">{{ item.ruleName }}</span>
@@ -531,7 +534,7 @@ const props = defineProps({
   screenData: { type: Object, default: null },
   mock: Boolean,
 })
-const emit = defineEmits(['switch-mine', 'set-mode', 'open-history', 'open-alarms', 'auth-lost'])
+const emit = defineEmits(['switch-mine', 'set-mode', 'open-history', 'open-alarms', 'open-fans', 'auth-lost'])
 
 const loading = ref(false)
 const error = ref('')
@@ -567,7 +570,7 @@ const ruleFilters = [
   { value: 'FREQUENT_BREAK', label: '频繁断线' },
   { value: 'DEAD_VALUE', label: '读数死数' },
   { value: 'FAN_STOP_GAS_RISE', label: '停风瓦斯抬升' },
-  { value: 'UPLOAD_BLACKOUT', label: '上传静默' },
+  { value: 'UPLOAD_BLACKOUT', label: '数据停传' },
 ]
 
 const onlineRate = computed(() => {

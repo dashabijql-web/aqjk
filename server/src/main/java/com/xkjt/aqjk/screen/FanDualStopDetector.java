@@ -28,8 +28,8 @@ import com.xkjt.aqjk.screen.Rows.Sensor;
  * <li>按 {@link FanGroups} 分出的每组成对风机（{@code realMembers.size() >= 2}），要求<b>所有真实成员均可靠在线且读数为 0（停）</b>，
  *     忽略虚拟汇总点（{@code D00xxx}）与百贯沟 {@code （测试）} 重复点，防其卡 1 掩盖真实同停；</li>
  * <li>只要组内任意 1 台真实成员可靠在线且为 1（含单级运行），即不算同停，已触发的同停按 {@code GROUP_RECOVERED} 结束；</li>
- * <li>全部真实成员连续为 0 满 {@code aqjk.detect.fan-dual-stop-grace}（默认 15 秒）才触发正式 {@code PAIR_LOCAL_FAN} / {@code PAIR_MAIN_FAN} 报警，
- *     滤除主备自动切换 2～3 秒瞬间全 0 间隙；</li>
+ * <li>全部真实成员连续为 0 满 {@code aqjk.detect.fan-dual-stop-grace}（默认 15 秒），<b>且至少跨越 2 帧不同读数时间戳、读数时间跨度同样满防抖时长</b>，
+ *     才触发正式 {@code PAIR_LOCAL_FAN} / {@code PAIR_MAIN_FAN} 报警；既滤除 2～3 秒瞬间切换间隙，也防 1 分钟上传周期矿井单帧冻结误报；</li>
  * <li>结束后的 {@code mergeGap}（默认 3 分钟）内再次确认同停时续接原记录（{@code repeat++}），避免抖动刷屏；</li>
  * <li>矿离线按 {@code MINE_OFFLINE} 收尾；全部真实成员均断线/停传时按 {@code SENSOR_FAULT} / {@code COLLECT_GAP} 收尾。</li>
  * </ul>
@@ -43,8 +43,8 @@ final class FanDualStopDetector {
     private final DetectProperties p;
     /** groupId → 当前这条同停（进行中，或刚结束、mergeGap 内可能续接） */
     private final Map<String, Derived> open = new HashMap<>();
-    /** groupId → 全部真实成员首次同时为 0 的时刻（等待满 fanDualStopGrace 才正式出警） */
-    private final Map<String, LocalDateTime> pendingAllStopped = new HashMap<>();
+    /** groupId → 全停防抖观察窗状态（要求观察时长满防抖时长且读数至少更新到下一帧、跨度满防抖时长） */
+    private final Map<String, PendingStop> pendingAllStopped = new HashMap<>();
     /** groupId → 非正常恢复收尾时的最后读数时刻，防矿离线/断线恢复后拿旧帧重开 */
     private final Map<String, LocalDateTime> closedFrame = new HashMap<>();
     private boolean replaying;
@@ -181,9 +181,18 @@ final class FanDualStopDetector {
 
         if (maxValTime != null && maxValTime.equals(closedFrame.get(g.groupId()))) return;
 
-        LocalDateTime since = pendingAllStopped.computeIfAbsent(g.groupId(), k -> now);
-        if (Duration.between(since, now).compareTo(p.fanDualStopGrace()) < 0) return;
+        PendingStop pending = pendingAllStopped.get(g.groupId());
+        if (pending == null) {
+            pending = new PendingStop(now, maxValTime);
+            pendingAllStopped.put(g.groupId(), pending);
+        } else {
+            pending.observe(maxValTime);
+        }
+        Duration grace = p.fanDualStopGrace();
+        if (Duration.between(pending.firstNow, now).compareTo(grace) < 0) return;
+        if (!pending.confirmedAcrossFrames(grace)) return;
 
+        LocalDateTime since = pending.firstNow;
         pendingAllStopped.remove(g.groupId());
         if (d != null && "GROUP_RECOVERED".equals(d.closeReason) && !since.isAfter(d.end.plus(p.mergeGap()))) {
             d.active = true;
@@ -269,5 +278,38 @@ final class FanDualStopDetector {
 
     private static String esc(String s) {
         return s == null ? "" : s.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+
+    /** 全停防抖观察状态：防单帧 1 分钟冻结误报（要求至少 2 帧且读数时间戳跨度 >= 防抖时长）。 */
+    private static final class PendingStop {
+        final LocalDateTime firstNow;
+        LocalDateTime firstFrameTime;
+        LocalDateTime lastFrameTime;
+        int distinctFrames;
+
+        PendingStop(LocalDateTime firstNow, LocalDateTime frameTime) {
+            this.firstNow = firstNow;
+            this.firstFrameTime = frameTime;
+            this.lastFrameTime = frameTime;
+            this.distinctFrames = frameTime == null ? 0 : 1;
+        }
+
+        void observe(LocalDateTime frameTime) {
+            if (frameTime == null) return;
+            if (firstFrameTime == null) {
+                firstFrameTime = frameTime;
+                lastFrameTime = frameTime;
+                distinctFrames = 1;
+            } else if (frameTime.isAfter(lastFrameTime)) {
+                lastFrameTime = frameTime;
+                distinctFrames++;
+            }
+        }
+
+        boolean confirmedAcrossFrames(Duration grace) {
+            if (grace.isZero()) return true;
+            if (distinctFrames < 2 || firstFrameTime == null || lastFrameTime == null) return false;
+            return Duration.between(firstFrameTime, lastFrameTime).compareTo(grace) >= 0;
+        }
     }
 }

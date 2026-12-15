@@ -33,6 +33,10 @@ import com.xkjt.aqjk.auth.scope.AuthorizedMines;
 import com.xkjt.aqjk.auth.scope.MineAccessGuard;
 import com.xkjt.aqjk.local.LocalDb;
 import com.xkjt.aqjk.screen.AlarmEvent;
+import com.xkjt.aqjk.screen.DbSnapshot;
+import com.xkjt.aqjk.screen.MineFacts;
+import com.xkjt.aqjk.screen.Rows.Sensor;
+import com.xkjt.aqjk.screen.ScreenCache;
 import com.xkjt.aqjk.screen.SensorKind;
 
 /**
@@ -53,6 +57,8 @@ class DrillApiTest {
     @Autowired UserRepo users;
     @Autowired SessionRegistry registry;
     @Autowired AlarmCenterService alarmCenter;
+    @Autowired FanDualStopService fanDualStop;
+    @Autowired ScreenCache screenCache;
     @Autowired MineAccessGuard guard;
 
     @BeforeEach
@@ -163,5 +169,68 @@ class DrillApiTest {
         // 报警中心按片区查询但账号无该片区权限返回 403
         mvc.perform(get("/api/alarms").param("region", "xj").session(sZhang))
                 .andExpect(status().isForbidden());
+
+        // 风机同停监控接口：未登录 401，单矿账号越权查别矿/别片区 403，授权查询 200
+        mvc.perform(get("/api/fans/dual-stop"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/fans/dual-stop").param("mine", XINAN).session(sZhang))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/fans/dual-stop").param("region", "xj").session(sZhang))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/fans/dual-stop").param("kind", "all").param("days", "7").session(sAll))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.summary.days").value(7))
+                .andExpect(jsonPath("$.groups").isArray())
+                .andExpect(jsonPath("$.history").isArray())
+                .andExpect(jsonPath("$.suppressed").isArray());
+    }
+
+    @Test
+    void 报警中心主备同停筛选与风机同停专区组装状态排序准确() {
+        AuthorizedMines scope = guard.resolve(userAll(), List.of(XINAN));
+        String fan1 = XINAN + "01KG1001010D01";
+        String fan2 = XINAN + "01KG1001010D02";
+        String fan3 = XINAN + "01KG1001020D01";
+        String fan4 = XINAN + "01KG1001020D02";
+
+        AlarmEvent normalAlarm = new AlarmEvent(fan1 + "|001|2026-12-13 10:00:00", XINAN, fan1, "1001", null,
+                "001", NOW.minusHours(4), NOW.minusHours(3), true, "一采区主局扇", "", null, null);
+        AlarmEvent pairAlarm = new AlarmEvent("PAIR|" + XINAN + "|LOCAL|一采区|2026-12-13 13:55:00", XINAN, fan1, "1001", null,
+                "001", NOW.minusMinutes(5), null, false, "一采区", "", null, null,
+                AlarmEvent.PAIR_LOCAL, null, 1, false, false, null, false);
+
+        // 1) AlarmCenter level=pair 只保留 PAIR_* 同停记录
+        AlarmCenterService.Query pairQ = new AlarmCenterService.Query(
+                NOW.minusHours(24), NOW, "pair", null, null, "all", null, false, 1, 50);
+        AlarmCenterService.AlarmCenterView pairView = alarmCenter.assemble(
+                scope, List.of(normalAlarm, pairAlarm), Set.of(pairAlarm.key()), Map.of(), NOW, pairQ, 1, 50, true);
+        assertThat(pairView.items()).hasSize(1);
+        assertThat(pairView.items().get(0).typeName()).isEqualTo("局扇同停");
+
+        // 2) FanDualStopService 组装：一组同停报警 + 一组单机长停（35分钟）→ 同停排在最前
+        Sensor s1 = new Sensor(fan1, XINAN, "S1", "1001", "一采区主局扇", null, "", null, "0", "001", 1, NOW, "开", "停", null, null, null, null, "KG", null, null);
+        Sensor s2 = new Sensor(fan2, XINAN, "S1", "1001", "一采区备局扇", null, "", null, "0", "001", 1, NOW, "开", "停", null, null, null, null, "KG", null, null);
+        Sensor s3 = new Sensor(fan3, XINAN, "S2", "1001", "二采区主局扇", null, "", null, "0", "001", 1, NOW, "开", "停", null, null, null, null, "KG", null, null);
+        Sensor s4 = new Sensor(fan4, XINAN, "S2", "1001", "二采区备局扇", null, "", null, "1", null, 0, NOW, "开", "停", null, null, null, null, "KG", null, null);
+        AlarmEvent supLong = new AlarmEvent(fan3 + "|001|2026-12-13 13:25:00", XINAN, fan3, "1001", null,
+                "001", NOW.minusMinutes(35), null, false, "二采区主局扇", "", null, null);
+        MineFacts.LiveAlarm livePair = new MineFacts.LiveAlarm(pairAlarm, List.of(), null, "0", "停", false, null, null);
+        MineFacts mf = new MineFacts(XINAN, "新安", "新安煤矿", "sg", true, true, NOW, NOW, false,
+                4, 4, 2, List.of(), null, null, List.of(), List.of(),
+                List.of(pairAlarm), List.of(livePair), List.of(), List.of(),
+                List.of(s1, s2, s3, s4), List.of(), List.of(), List.of(), List.of(supLong));
+        DbSnapshot.Part ok = new DbSnapshot.Part(true, java.time.Instant.now(), null, null, null, 0);
+        DbSnapshot snap = new DbSnapshot("sg", "陕甘库", 1L, java.time.Instant.now(), NOW,
+                ok, ok, ok, ok, Map.of(XINAN, mf));
+
+        FanDualStopService.FanDualStopView view = fanDualStop.assemble(
+                List.of(snap), List.of(pairAlarm), NOW, "all", 7, screenCache.rules());
+        assertThat(view.summary().totalGroups()).isEqualTo(2);
+        assertThat(view.summary().dualStopNow()).isEqualTo(1);
+        assertThat(view.summary().longStopNow()).isEqualTo(1);
+        assertThat(view.groups()).extracting(FanDualStopService.GroupItem::status)
+                .containsExactly("dual_stop", "long_stop");
+        assertThat(view.history()).hasSize(1);
+        assertThat(view.suppressed()).hasSize(1);
     }
 }

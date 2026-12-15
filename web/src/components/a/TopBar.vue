@@ -40,10 +40,19 @@
           </span>
         </Transition>
       </span>
-      <!-- 下钻快捷入口：报警中心 / 每日简报（深空青微光风格，与账号区自然衔接） -->
+      <!-- 下钻快捷入口：报警中心 / 风机同停 / 每日简报（深空青微光风格，与账号区自然衔接） -->
       <span class="nav-acts">
         <button type="button" class="nav-btn" :class="{ hot: deckOpen && liveAlarmsCount > 0 }" title="打开全集团报警中心与统计分析" @click="$emit('open-alarms')">
           <i v-if="deckOpen && liveAlarmsCount > 0" class="al-dot" />报警中心
+        </button>
+        <button
+          type="button"
+          class="nav-btn"
+          :class="{ hot: liveDualStopCount > 0, warm: liveDualStopCount === 0 && recentDualStopCount > 0 }"
+          title="查看全集团 55 组主备局扇/主扇实时状态与同停记录"
+          @click="$emit('open-fans')"
+        >
+          <i v-if="liveDualStopCount > 0" class="al-dot" />风机同停<b v-if="liveDualStopCount > 0" class="nav-cnt num">{{ liveDualStopCount }}</b><b v-else-if="recentDualStopCount > 0" class="nav-cnt recent num">{{ recentDualStopCount }}</b>
         </button>
         <button type="button" class="nav-btn" title="查看每日 07:30 安全简报" @click="$emit('open-brief')">
           每日简报<i v-if="briefUnread" class="un-dot" />
@@ -90,8 +99,10 @@ const props = defineProps({
   deckOpen: Boolean, // 指挥舱浮层打开中
   briefUnread: Boolean, // 今日简报尚未阅读：轻呼吸青点提醒
   liveAlarmsCount: { type: Number, default: 0 }, // 进行中报警数（浮层内红点提醒）
+  liveDualStopCount: { type: Number, default: 0 }, // 当前正在同停的风机组数（红点常亮）
+  recentDualStopCount: { type: Number, default: 0 }, // 近 24h 内发生过的风机同停条数
 })
-defineEmits(['toggle-sound', 'snooze', 'logout', 'open-alarms', 'open-brief'])
+defineEmits(['toggle-sound', 'snooze', 'logout', 'open-alarms', 'open-fans', 'open-brief'])
 
 // 账号菜单：点外面、按 Esc 收起
 const menu = ref(false)
@@ -188,6 +199,7 @@ h1 {
   filter: drop-shadow(0 2px 4px rgba(0, 10, 30, 0.8));
 }
 .side { display: flex; align-items: center; gap: 14px; font-size: 14px; color: #8fb0d2; }
+.side.left { gap: 10px; }
 /* "演示数据"保留框：那是声明，要看得见 */
 .demo {
   padding: 2px 10px;
@@ -297,15 +309,15 @@ h1 {
 .menu-enter-active, .menu-leave-active { transition: opacity 0.15s, transform 0.15s; }
 .menu-enter-from, .menu-leave-to { opacity: 0; transform: translateY(-4px); }
 
-/* 顶栏下钻入口：报警中心 / 每日简报 */
+/* 顶栏下钻入口：报警中心 / 风机同停 / 每日简报 */
 .nav-acts { display: inline-flex; align-items: center; gap: 6px; margin-left: 2px; }
 .nav-btn {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   height: 24px;
-  padding: 0 9px;
+  padding: 0 8px;
   font-family: inherit;
   font-size: 13px;
   color: #a9cce8;
@@ -322,7 +334,22 @@ h1 {
   background: rgba(20, 62, 114, 0.65);
   box-shadow: 0 0 12px rgba(34, 228, 255, 0.22);
 }
-.nav-btn.hot { border-color: rgba(255, 80, 102, 0.68); color: #ffd6dc; }
+.nav-btn.hot { border-color: rgba(255, 80, 102, 0.78); color: #ffd6dc; background: rgba(88, 18, 34, 0.52); }
+.nav-btn.warm { border-color: rgba(255, 166, 77, 0.56); color: #ffe1bd; }
+.nav-cnt {
+  padding: 0 4px;
+  font-size: 11px;
+  line-height: 15px;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(255, 61, 87, 0.78);
+  border-radius: 8px;
+}
+.nav-cnt.recent {
+  color: #ffe3c2;
+  background: rgba(255, 154, 46, 0.34);
+  border: 1px solid rgba(255, 154, 46, 0.55);
+}
 .al-dot {
   width: 6px;
   height: 6px;

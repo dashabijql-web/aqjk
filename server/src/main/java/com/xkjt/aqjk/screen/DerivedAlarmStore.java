@@ -147,6 +147,20 @@ final class DerivedAlarmStore {
                 + " AND (state = 'ACTIVE' OR end_ms >= ?)", (rs, i) -> row(rs, rules), dbKey, ms(endedSince));
     }
 
+    /** 一批矿在 [from, to] 内发生过的局扇 / 主扇同停记录（供风机同停专区与每日简报查询）。 */
+    List<Derived> loadPairRange(java.util.Collection<String> mines, LocalDateTime from, LocalDateTime to, SensorRules rules) {
+        if (mines == null || mines.isEmpty()) return List.of();
+        String marks = mines.stream().map(x -> "?").collect(java.util.stream.Collectors.joining(","));
+        java.util.List<Object> params = new java.util.ArrayList<>(mines.size() + 2);
+        params.addAll(mines);
+        params.add(ms(to));
+        params.add(ms(from));
+        return jdbc.query("SELECT * FROM derived_alarm WHERE mine_code IN (" + marks + ")"
+                + " AND source_kind IN ('PAIR_LOCAL_FAN', 'PAIR_MAIN_FAN')"
+                + " AND start_ms <= ? AND (end_ms IS NULL OR end_ms >= ?) ORDER BY start_ms DESC",
+                (rs, i) -> row(rs, rules), params.toArray());
+    }
+
     private static Derived row(ResultSet rs, SensorRules rules) throws SQLException {
         String mine = rs.getString("mine_code"), type = rs.getString("sensor_type"), address = rs.getString("address");
         LocalDateTime start = DbTime.parse(rs.getString("start_time"));

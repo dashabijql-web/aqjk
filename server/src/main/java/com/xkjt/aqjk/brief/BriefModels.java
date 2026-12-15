@@ -11,6 +11,10 @@ public final class BriefModels {
     public record GasOverFact(String mine, String mineName, String sensor, String address, String gasName,
             double peakValue, String unit, int durationMinutes, int count, String reason) {}
 
+    /** 昨日主备风机同停明细（局扇同停 / 主扇同停）。 */
+    public record FanDualStopFact(String mine, String mineName, String sensor, String address,
+            String fanKindName, int durationMinutes, int count, String latestTime) {}
+
     /** 单矿昨日汇总事实。 */
     public record MineStatFact(String mine, String mineName, String region,
             int alarmCount, int prevAlarmCount, int faultCount, int gasOverCount, double surgePct) {}
@@ -31,7 +35,34 @@ public final class BriefModels {
             List<MineStatFact> surgeMines,
             List<AnomalyFact> topAnomalies,
             List<String> missingMines,
-            String dbHealthNote) {}
+            String dbHealthNote,
+            Integer pairLocalFanCount,
+            Integer pairMainFanCount,
+            List<FanDualStopFact> fanDualStops) {
+
+        /** 兼容旧版落盘 JSON（缺省风机同停字段时 Jackson 3 传 null，统一归一为 0 / 空列表）。 */
+        public FactsPacket {
+            if (pairLocalFanCount == null) pairLocalFanCount = 0;
+            if (pairMainFanCount == null) pairMainFanCount = 0;
+            if (fanDualStops == null) fanDualStops = List.of();
+        }
+
+        /** 兼容旧 16 参数构造（不含风机同停明细时默认为 0 / 空列表）。 */
+        public FactsPacket(String reportDate, String generatedAt,
+                int alarmTotal, int alarmPrevDay, int alarm7dAvg,
+                int faultTotal, int faultPrevDay, int fault7dAvg,
+                int ch4OverCount, int coOverCount,
+                List<GasOverFact> gasOvers,
+                List<MineStatFact> mineStats,
+                List<MineStatFact> surgeMines,
+                List<AnomalyFact> topAnomalies,
+                List<String> missingMines,
+                String dbHealthNote) {
+            this(reportDate, generatedAt, alarmTotal, alarmPrevDay, alarm7dAvg, faultTotal, faultPrevDay, fault7dAvg,
+                    ch4OverCount, coOverCount, gasOvers, mineStats, surgeMines, topAnomalies, missingMines, dbHealthNote,
+                    0, 0, List.of());
+        }
+    }
 
     /** 简报重点条目（每条支持前端一键下钻定位到目标矿/测点曲线）。 */
     public record BriefFinding(String mine, String mineName, String sensor, String title,

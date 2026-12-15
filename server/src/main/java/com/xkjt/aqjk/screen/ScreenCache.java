@@ -157,4 +157,18 @@ public class ScreenCache {
                 .map(RealtimeDetector.Derived::toEvent)
                 .toList();
     }
+
+    /** 查询指定授权矿在 [from, to] 内发生过的局扇 / 主扇同停记录（供风机同停专区使用）。 */
+    public List<AlarmEvent> loadPairEvents(AuthorizedMines scope, LocalDateTime from, LocalDateTime to) {
+        return derivedStore.loadPairRange(scope.codes(), from, to, rules).stream()
+                .map(RealtimeDetector.Derived::toEvent)
+                .toList();
+    }
+
+    /** 系统内部（每日简报 E）按矿列表查询 [from, to] 内的局扇 / 主扇同停记录。 */
+    public List<AlarmEvent> internalLoadPairEvents(List<String> mines, LocalDateTime from, LocalDateTime to) {
+        return derivedStore.loadPairRange(mines, from, to, rules).stream()
+                .map(RealtimeDetector.Derived::toEvent)
+                .toList();
+    }
 }

@@ -3,7 +3,7 @@
     <div class="mat-hd">
       <div class="mat-ttl">
         <span class="bar" />
-        <span>井下分站遥测矩阵</span>
+        <span>井下分站运行状态</span>
         <span class="mat-stat num">
           共 <b>{{ stations.length }}</b> 台 ·
           <i class="ok">{{ okCount }} 正常</i>

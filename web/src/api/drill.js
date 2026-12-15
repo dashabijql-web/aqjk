@@ -58,6 +58,11 @@ export async function fetchAlarms(params, mock, screenData) {
   return getJson(`./api/alarms${buildQuery(params)}`)
 }
 
+export async function fetchFanDualStop(params, mock, screenData) {
+  if (mock) return (await loadMock()).getMockFanDualStop(params, screenData)
+  return getJson(`./api/fans/dual-stop${buildQuery(params)}`)
+}
+
 export async function fetchMineAnomalies(mineCode, mock, screenData) {
   if (mock) return (await loadMock()).getMockMineAnomalies(mineCode, screenData)
   return getJson(`./api/mines/${encodeURIComponent(mineCode)}/anomalies`)

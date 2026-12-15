@@ -933,7 +933,7 @@ function buildMockBriefForOffset(daysAgo, screenData) {
     { mine: '620823009201', mineName: '新安', sensor: '62082300920101MN000401', text: '重点跟踪新安一采区晚班放炮后CO稀释时长与回落趋势' },
     { mine: '620823009203', mineName: '张双楼', sensor: '62082300920301MN000401', text: '核查张双楼24采区回风1一氧化碳测点近期高频断线原因' },
   ]
-  const dataNote = '三库数据采集链路完整，按首页 180 秒合并口径汇总（郭家河、新安、张双楼 5 分钟统计整改中）。'
+  const dataNote = '三库数据采集正常，已自动合并短时反复报警并过滤单台风机正常切换。'
   const attribution = '按已收记录汇总'
   const plainText = [
     `【${headline}】`,
@@ -965,4 +965,97 @@ export function getMockBriefByDate(date, screenData) {
   const target = new Date(`${date}T12:00:00`)
   const diffDays = Math.max(1, Math.min(30, Math.round((now - target) / 86400000)))
   return buildMockBriefForOffset(diffDays, screenData).content
+}
+
+export function getMockFanDualStop(params = {}, screenData) {
+  const now = parseDt(screenData?.updateTime)
+  const days = Math.max(1, Math.min(90, Number(params.days) || 7))
+  const kind = (params.kind || 'all').toUpperCase()
+  const groupsAll = [
+    {
+      groupId: '652923019551|LOCAL|72103材料道',
+      mine: '652923019551', mineName: '天山俄矿', region: 'xj', kind: 'LOCAL', kindName: '局部通风机',
+      displayName: '72103材料道', status: 'normal', statusLabel: '正常运行', statusReason: '2 台运行 · 2 台待命',
+      primarySensor: '65292301955101KG1001018D01', runningCount: 2, realCount: 4, mineOffline: false,
+      activeSince: null, activeSeconds: null,
+      members: [
+        { code: '65292301955101KG1001018D01', address: '72103材料道主局扇一级', state: 'running', stateText: '开', warning: false, valueTime: fmtDt(now) },
+        { code: '65292301955101KG1001018D02', address: '72103材料道主局扇二级', state: 'running', stateText: '开', warning: false, valueTime: fmtDt(now) },
+        { code: '65292301955101KG1001018D03', address: '72103材料道备局扇一级', state: 'stopped', stateText: '停', warning: false, valueTime: fmtDt(now) },
+        { code: '65292301955101KG1001018D04', address: '72103材料道备局扇二级', state: 'stopped', stateText: '停', warning: false, valueTime: fmtDt(now) },
+      ],
+    },
+    {
+      groupId: '652923021507|LOCAL|110505材料巷掘进面',
+      mine: '652923021507', mineName: '夏阔坦', region: 'xj', kind: 'LOCAL', kindName: '局部通风机',
+      displayName: '110505材料巷掘进面', status: 'backup_running', statusLabel: '备机顶班', statusReason: '备机正常运行中，已自动过滤单机切换报警',
+      primarySensor: '65292302150701KG1001033Z01', runningCount: 2, realCount: 4, mineOffline: false,
+      activeSince: fmtDt(new Date(now.getTime() - 420000)), activeSeconds: 420,
+      members: [
+        { code: '65292302150701KG1001033Z01', address: '110505材料巷掘进面局部工作一级', state: 'stopped', stateText: '停', warning: true, valueTime: fmtDt(now) },
+        { code: '65292302150701KG1001033Z02', address: '110505材料巷掘进面局部工作二级', state: 'stopped', stateText: '停', warning: true, valueTime: fmtDt(now) },
+        { code: '65292302150701KG1001033Z03', address: '110505材料巷掘进面局部备用一级', state: 'running', stateText: '开', warning: false, valueTime: fmtDt(now) },
+        { code: '65292302150701KG1001033Z04', address: '110505材料巷掘进面局部备用二级', state: 'running', stateText: '开', warning: false, valueTime: fmtDt(now) },
+      ],
+    },
+    {
+      groupId: '620823009202|MAIN|主通风机',
+      mine: '620823009202', mineName: '百贯沟', region: 'sg', kind: 'MAIN', kindName: '主通风机',
+      displayName: '主通风机', status: 'normal', statusLabel: '正常运行', statusReason: '2 台运行 · 2 台待命',
+      primarySensor: '62082300920201KG1010A02TX07', runningCount: 2, realCount: 4, mineOffline: false,
+      activeSince: null, activeSeconds: null,
+      members: [
+        { code: '62082300920201KG1010A02TX07', address: '主通风机1#风机1#电机', state: 'stopped', stateText: '停', warning: false, valueTime: fmtDt(now) },
+        { code: '62082300920201KG1010A02TX01', address: '主通风机1#风机2#电机', state: 'stopped', stateText: '停', warning: false, valueTime: fmtDt(now) },
+        { code: '62082300920201KG1010A02TX05', address: '主通风机2#风机1#电机', state: 'running', stateText: '开', warning: false, valueTime: fmtDt(now) },
+        { code: '62082300920201KG1010A02TX06', address: '主通风机2#风机2#电机', state: 'running', stateText: '开', warning: false, valueTime: fmtDt(now) },
+      ],
+    },
+  ]
+  const matchScope = (item) => {
+    if (params.mine && item.mine !== params.mine) return false
+    if (params.region && item.region !== params.region) return false
+    if (kind !== 'ALL' && item.kind !== kind) return false
+    return true
+  }
+  const groups = groupsAll.filter(matchScope)
+  const history = [
+    {
+      key: 'PAIR|652923019551|LOCAL|72103材料道|demo1',
+      mine: '652923019551', mineName: '天山俄矿', region: 'xj', kind: 'LOCAL', typeName: '局扇同停',
+      address: '72103材料道', sensor: '65292301955101KG1001018D01',
+      start: fmtDt(new Date(now.getTime() - 3600000)), end: fmtDt(new Date(now.getTime() - 2468000)),
+      ongoing: false, durationSeconds: 1132, repeatCount: 1, closeReasonText: '已有风机恢复运行',
+    },
+  ].filter(matchScope)
+  const suppressed = [
+    {
+      key: 'SUP|demo1',
+      mine: '652923021507', mineName: '夏阔坦', region: 'xj', kind: 'LOCAL', groupName: '110505材料巷掘进面',
+      sensor: '65292302150701KG1001033Z01', address: '110505材料巷掘进面局部工作一级',
+      start: fmtDt(new Date(now.getTime() - 420000)), end: null,
+      ongoing: true, durationSeconds: 420, mineReason: '切换风机',
+    },
+  ].filter(matchScope)
+  return {
+    summary: {
+      totalGroups: groups.length,
+      localGroups: groups.filter((g) => g.kind === 'LOCAL').length,
+      mainGroups: groups.filter((g) => g.kind === 'MAIN').length,
+      dualStopNow: groups.filter((g) => g.status === 'dual_stop').length,
+      backupFaultNow: groups.filter((g) => g.status === 'backup_fault').length,
+      longStopNow: groups.filter((g) => g.status === 'long_stop').length,
+      backupRunningNow: groups.filter((g) => g.status === 'backup_running').length,
+      normalGroups: groups.filter((g) => g.status === 'normal').length,
+      historyCount: history.length,
+      localHistoryCount: history.filter((h) => h.kind === 'LOCAL').length,
+      mainHistoryCount: history.filter((h) => h.kind === 'MAIN').length,
+      suppressed24hCount: suppressed.length,
+      days,
+      updateTime: fmtDt(now),
+    },
+    groups,
+    history,
+    suppressed,
+  }
 }

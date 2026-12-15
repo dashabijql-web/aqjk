@@ -14,7 +14,9 @@
       :health="H.top.value" :dbs="H.dbs.value" :restricted="restricted()" :link="link"
       :ringing="snd.ringing.value.length" :snooze-left="snd.snoozeLeft.value" :audio-ready="audioReady && !speechBlocked" :voice-ready="voiceReady" :user="user"
       :deck-open="drill.open.value" :brief-unread="drill.briefUnread.value" :live-alarms-count="liveCount"
-      @toggle-sound="$emit('toggle-sound')" @snooze="snd.snooze" @logout="$emit('logout')" @open-alarms="drill.openAlarms()" @open-brief="drill.openBrief()" />
+      :live-dual-stop-count="liveDualStopCount" :recent-dual-stop-count="recentDualStopCount"
+      @toggle-sound="$emit('toggle-sound')" @snooze="snd.snooze" @logout="$emit('logout')"
+      @open-alarms="drill.openAlarms()" @open-fans="drill.openFans()" @open-brief="drill.openBrief()" />
 
     <!-- 和后端整个连不上（连续 2 次）：顶栏下面一条靛紫虚线细条（第十二轮第 5 题；原来页面中间的红底条去掉了） -->
     <div v-if="link" class="link-down">
@@ -44,8 +46,8 @@
           @pop-hover="(ms) => popHover('patrol', focus, ms)" @pop-pin="popPin('patrol', focus)" @pop-leave="popLeave" @open-mine="drill.openMine" @open-history="drill.openHistory" />
       </aside>
 
-      <!-- 地图下方：传感器在线（2026-12-09 领导要） -->
-      <SensorBand :icons="clear" v-if="data.sensorKinds" class="sband" :kinds="data.sensorKinds" :mines="data.mines" />
+      <!-- 地图下方：传感器在线（2026-12-09 领导要；点局部/主通风机直达风机同停监控） -->
+      <SensorBand :icons="clear" v-if="data.sensorKinds" class="sband" :kinds="data.sensorKinds" :mines="data.mines" @open-fans="drill.openFans" />
 
       <!-- 右翼：实时报警、11 矿名册 -->
       <aside class="wing right">
@@ -98,6 +100,7 @@
       @open-mine="drill.openMine"
       @open-history="drill.openHistory"
       @open-alarms="drill.openAlarms"
+      @open-fans="drill.openFans"
       @patch-current="drill.patchCurrent"
       @open-brief="drill.openBrief"
       @auth-lost="(c) => emit('auth-lost', c)"
@@ -232,6 +235,9 @@ const liveSub = computed(() => {
 // 进行中的报警里，实时读数判出、矿上没有记录的几条（KPI 副行，3.11e）
 const platformNow = computed(() => (data.value ? platformLive(data.value.alarms, data.value.mines).length : 0))
 const liveCount = computed(() => (data.value ? liveOf(data.value.alarms, data.value.mines).length : 0))
+const isPairFanAlarm = (a) => !!a && (a.source === 'PAIR_LOCAL_FAN' || a.source === 'PAIR_MAIN_FAN')
+const liveDualStopCount = computed(() => (data.value ? liveOf(data.value.alarms, data.value.mines).filter(isPairFanAlarm).length : 0))
+const recentDualStopCount = computed(() => (data.value?.alarms || []).filter(isPairFanAlarm).length)
 // 有进行中的、同时有库的报警没取到 / 停住：计数旁边一个靛紫小字"· 1库中断"（第十二轮第 6 题 7；没有进行中的由 AlarmFeed 自己写）
 const liveNote = computed(() => {
   if (!liveCount.value) return ''
@@ -384,6 +390,8 @@ watch(() => props.data, (d) => {
       if (m) drill.openMine(m.code, m.name, { mode: 'points' })
     } else if (kind === 'alarms') {
       drill.openAlarms({ tab: arg === 'analytics' ? 'analytics' : 'list' })
+    } else if (kind === 'fans') {
+      drill.openFans({ kind: arg === 'MAIN' || arg === 'LOCAL' ? arg : 'all' })
     } else if (kind === 'brief') {
       drill.openBrief()
     } else if (kind === 'history' && arg) {

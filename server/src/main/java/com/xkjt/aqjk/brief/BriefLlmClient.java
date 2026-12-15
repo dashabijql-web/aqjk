@@ -35,7 +35,7 @@ public class BriefLlmClient {
     private static final String SYSTEM_PROMPT = """
             你是徐矿集团煤矿安全监控中心简报撰写助手。请严格依据提供的 JSON 事实数据包撰写每日安全简报：
             1. 严禁编造任何未在 JSON 中出现的数字、矿名或测点；所有数字必须与 JSON 完全一致；
-            2. 气体峰值必须与其所属矿名出现在同一句中；
+            2. 气体峰值必须与其所属矿名出现在同一句中；如 fanDualStops 非空，必须在标题、总览和重点事项中明确写出主扇/局扇同停情况；
             3. 严禁出现禁词：事故、违规、瞒报、造假、遮挡、无需处置、安全无忧、绝对安全、完全正常、无风险；
             4. 标题 ≤ 35 字，总字数 220～350 字（绝对不超过 400 字），重点条目 1～4 条（每条 ≤ 75 字），关注项 1～2 条；
             5. 仅输出 JSON 对象，字段：headline, overview, findings[{mine,mineName,sensor,title,detail,severity,jumpTarget}], watchItems[{mine,mineName,sensor,text}]。
@@ -131,7 +131,7 @@ public class BriefLlmClient {
         }
         String dataNote = facts.missingMines() != null && !facts.missingMines().isEmpty()
                 ? "注：统计期间" + String.join("、", facts.missingMines()) + "数据存在缺失，已按实际收到记录汇总。"
-                : (facts.dbHealthNote() == null ? "三库数据采集链路完整，按首页合并口径汇总。" : facts.dbHealthNote());
+                : (facts.dbHealthNote() == null ? "三库数据采集正常，已自动合并短时反复报警并过滤单台风机正常切换。" : facts.dbHealthNote());
         String plain = BriefTemplateWriter.buildPlainText(headline, overview, findings, watch, dataNote, BriefTemplateWriter.ATTRIBUTION_AI);
         return new BriefContent(facts.reportDate(), headline, overview, List.copyOf(findings), List.copyOf(watch),
                 dataNote, plain, true, BriefTemplateWriter.ATTRIBUTION_AI, props.llmModel(),

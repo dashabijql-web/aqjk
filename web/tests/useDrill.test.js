@@ -89,4 +89,21 @@ describe('useDrill single-layer Command Deck state machine', () => {
     d.goBreadcrumb(-1)
     expect(d.open.value).toBe(false)
   })
+
+  it('opens fan dual-stop deck, pushes sensor history, and steps back to fans view', () => {
+    const d = useDrill()
+    d.openFans({ mineCode: '652923019551', kind: 'LOCAL', days: 7 })
+    expect(d.open.value).toBe(true)
+    expect(d.current.value.view).toBe('fans')
+    expect(d.current.value.mineCode).toBe('652923019551')
+    expect(d.current.value.kind).toBe('LOCAL')
+
+    d.openHistory({ mineCode: '652923019551', mineName: '天山俄矿', sensor: 'S_FAN', address: '72103材料道' })
+    expect(d.stack.value).toHaveLength(2)
+    expect(d.current.value.view).toBe('history')
+
+    d.back()
+    expect(d.current.value.view).toBe('fans')
+    expect(d.current.value.kind).toBe('LOCAL')
+  })
 })

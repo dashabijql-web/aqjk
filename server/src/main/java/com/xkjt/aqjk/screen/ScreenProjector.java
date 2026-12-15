@@ -411,7 +411,9 @@ public class ScreenProjector {
         for (Done d : ended) {
             AlarmRow r = d.row();
             boolean statGas = AlarmEvent.STAT.equals(r.source()) && r.unreported() && r.gas() != null && !d.end().isBefore(now.minus(STAT_GAS_KEEP));
-            if (n++ < ENDED_MAX || statGas) out.add(r);
+            boolean recentPair = (AlarmEvent.PAIR_LOCAL.equals(r.source()) || AlarmEvent.PAIR_MAIN.equals(r.source()))
+                    && !d.end().isBefore(now.minusHours(24));
+            if (n++ < ENDED_MAX || statGas || recentPair) out.add(r);
         }
         return out;
     }

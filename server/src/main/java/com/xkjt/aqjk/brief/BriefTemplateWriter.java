@@ -9,6 +9,7 @@ import com.xkjt.aqjk.brief.BriefModels.BriefContent;
 import com.xkjt.aqjk.brief.BriefModels.BriefFinding;
 import com.xkjt.aqjk.brief.BriefModels.BriefWatchItem;
 import com.xkjt.aqjk.brief.BriefModels.FactsPacket;
+import com.xkjt.aqjk.brief.BriefModels.FanDualStopFact;
 import com.xkjt.aqjk.brief.BriefModels.GasOverFact;
 import com.xkjt.aqjk.brief.BriefModels.MineStatFact;
 
@@ -26,20 +27,36 @@ public final class BriefTemplateWriter {
 
     public static BriefContent write(FactsPacket facts) {
         int gasTotal = facts.ch4OverCount() + facts.coOverCount();
-        String headline = buildHeadline(facts, gasTotal);
+        int pairTotal = facts.pairLocalFanCount() + facts.pairMainFanCount();
+        String headline = buildHeadline(facts, gasTotal, pairTotal);
 
         int alarmDiff = facts.alarmTotal() - facts.alarmPrevDay();
         String diffText = alarmDiff == 0 ? "与前日持平"
                 : (alarmDiff > 0 ? "较前日增加" + alarmDiff + "次" : "较前日减少" + Math.abs(alarmDiff) + "次");
-        String overview = String.format("%s全范围累计报警%d次（%s，7日均值%d次），设备故障%d次；井下甲烷超限%d次、CO超限%d次。",
+        String fanOverview = pairTotal > 0
+                ? String.format("主扇同停%d次、局扇同停%d次，", facts.pairMainFanCount(), facts.pairLocalFanCount())
+                : "未发生主备风机同停，";
+        String overview = String.format("%s全范围累计报警%d次（%s，7日均值%d次），设备故障%d次；%s井下甲烷超限%d次、CO超限%d次。",
                 facts.reportDate(), facts.alarmTotal(), diffText, facts.alarm7dAvg(),
-                facts.faultTotal(), facts.ch4OverCount(), facts.coOverCount());
+                facts.faultTotal(), fanOverview, facts.ch4OverCount(), facts.coOverCount());
 
         List<BriefFinding> findings = new ArrayList<>();
-        // 1) 优先列出气体超限事实（最多 2 条）
+        // 1) 优先列出主扇/局扇同停事实（最高通风安全风险，最多 2 条）
+        List<FanDualStopFact> fans = facts.fanDualStops() == null ? List.of() : facts.fanDualStops();
+        int maxFanFindings = (facts.gasOvers() != null && !facts.gasOvers().isEmpty()) ? 1 : 2;
+        for (FanDualStopFact f : fans) {
+            if (findings.size() >= maxFanFindings) break;
+            String detail = String.format("%s%s发生%s%d次，累计约%d分钟",
+                    f.mineName(), truncate(f.address(), 14), f.fanKindName(), f.count(), Math.max(1, f.durationMinutes()));
+            findings.add(new BriefFinding(f.mine(), f.mineName(), f.sensor(),
+                    f.mineName() + f.fanKindName(), truncate(detail, 78), "HIGH", "history"));
+        }
+
+        // 2) 其次列出气体超限事实（最多 2 条）
         if (facts.gasOvers() != null) {
+            int gasLimit = Math.min(4, findings.size() + 2);
             for (GasOverFact g : facts.gasOvers()) {
-                if (findings.size() >= 2) break;
+                if (findings.size() >= gasLimit) break;
                 String peakStr = g.peakValue() == Math.floor(g.peakValue())
                         ? String.valueOf((long) g.peakValue()) : String.format("%.2f", g.peakValue());
                 String reasonPart = (g.reason() != null && !g.reason().isBlank()) ? "，矿报原因：" + truncate(g.reason(), 16) : "";
@@ -79,26 +96,33 @@ public final class BriefTemplateWriter {
             }
         }
 
-        // 兜底：若昨日无任何气体超限、激增或异常线索，仍保留 1 条客观汇总条目满足 1~4 条结构约束
+        // 兜底：若昨日无任何风机同停、气体超限、激增或异常线索，仍保留 1 条客观汇总条目满足 1~4 条结构约束
         if (findings.isEmpty()) {
             findings.add(new BriefFinding(null, "全范围", null, "昨日运行平稳",
-                    String.format("%s统计周期内未检出井下甲烷或CO超限，累计报警%d次、故障%d次",
+                    String.format("%s统计周期内未检出主备风机同停及甲烷、CO超限，累计报警%d次、故障%d次",
                             facts.reportDate(), facts.alarmTotal(), facts.faultTotal()),
                     "LOW", "alarms"));
         }
 
         // 今日关注项（1~2 条）
         List<BriefWatchItem> watch = new ArrayList<>();
-        if (facts.gasOvers() != null && !facts.gasOvers().isEmpty()) {
+        if (!fans.isEmpty()) {
+            FanDualStopFact f = fans.get(0);
+            watch.add(new BriefWatchItem(f.mine(), f.mineName(), f.sensor(),
+                    String.format("重点复核%s%s%s原因与主备风机切换状况", f.mineName(), truncate(f.address(), 12), f.fanKindName())));
+        }
+        if (facts.gasOvers() != null && !facts.gasOvers().isEmpty() && watch.size() < 2) {
             GasOverFact g = facts.gasOvers().get(0);
             watch.add(new BriefWatchItem(g.mine(), g.mineName(), g.sensor(),
                     String.format("重点跟踪%s%s%s回落与复核趋势", g.mineName(), truncate(g.address(), 12), g.gasName())));
-        } else if (facts.topAnomalies() != null && !facts.topAnomalies().isEmpty()) {
+        }
+        if (watch.isEmpty() && facts.topAnomalies() != null && !facts.topAnomalies().isEmpty()) {
             AnomalyFact a = facts.topAnomalies().get(0);
             watch.add(new BriefWatchItem(a.mine(), a.mineName(), a.sensor(),
                     String.format("建议核查%s%s%s线索并确认传感器工况", a.mineName(), truncate(a.address(), 12), a.ruleName())));
-        } else {
-            watch.add(new BriefWatchItem(null, "全范围", null, "持续关注分站通信质量与重点掘进面气体波动"));
+        }
+        if (watch.isEmpty()) {
+            watch.add(new BriefWatchItem(null, "全范围", null, "持续关注分站通信质量、主备风机运行及重点掘进面气体波动"));
         }
 
         String dataNote = buildDataNote(facts);
@@ -109,7 +133,17 @@ public final class BriefTemplateWriter {
                 facts.missingMines() == null ? List.of() : List.copyOf(facts.missingMines()));
     }
 
-    private static String buildHeadline(FactsPacket f, int gasTotal) {
+    private static String buildHeadline(FactsPacket f, int gasTotal, int pairTotal) {
+        if (pairTotal > 0 && gasTotal > 0) {
+            return truncate(String.format("%s简报：风机同停%d次、气体超限%d次", f.reportDate(), pairTotal, gasTotal), 35);
+        }
+        if (pairTotal > 0) {
+            if (f.pairMainFanCount() > 0 && f.pairLocalFanCount() > 0) {
+                return truncate(String.format("%s简报：主扇同停%d次、局扇同停%d次", f.reportDate(), f.pairMainFanCount(), f.pairLocalFanCount()), 35);
+            }
+            String label = f.pairMainFanCount() > 0 ? "主扇同停" : "局扇同停";
+            return truncate(String.format("%s简报：%s%d次，报警%d次", f.reportDate(), label, pairTotal, f.alarmTotal()), 35);
+        }
         if (gasTotal > 0) {
             return truncate(String.format("%s安全简报：气体超限%d次，报警%d次", f.reportDate(), gasTotal, f.alarmTotal()), 35);
         }
@@ -120,7 +154,7 @@ public final class BriefTemplateWriter {
         if (f.missingMines() != null && !f.missingMines().isEmpty()) {
             return "注：统计期间" + String.join("、", f.missingMines()) + "数据存在缺失，已按实际收到记录汇总。";
         }
-        return f.dbHealthNote() != null && !f.dbHealthNote().isBlank() ? f.dbHealthNote() : "三库数据采集链路完整，按首页合并口径汇总。";
+        return f.dbHealthNote() != null && !f.dbHealthNote().isBlank() ? f.dbHealthNote() : "三库数据采集正常，已自动合并短时反复报警并过滤单台风机正常切换。";
     }
 
     public static String buildPlainText(String headline, String overview, List<BriefFinding> findings,

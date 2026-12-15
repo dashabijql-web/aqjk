@@ -436,6 +436,7 @@ public class AlarmCenterService {
         return switch (lv) {
             case "all" -> true;
             case "alarm" -> "ALARM".equals(r.level());
+            case "pair" -> AlarmEvent.PAIR_LOCAL.equals(r.source()) || AlarmEvent.PAIR_MAIN.equals(r.source());
             case "fault" -> "FAULT".equals(r.level());
             case "calibrate" -> "CALIBRATE".equals(r.level());
             default -> true;

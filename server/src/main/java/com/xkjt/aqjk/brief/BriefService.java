@@ -26,6 +26,7 @@ import com.xkjt.aqjk.brief.BriefModels.BriefContent;
 import com.xkjt.aqjk.brief.BriefModels.BriefIndexItem;
 import com.xkjt.aqjk.brief.BriefModels.BriefListView;
 import com.xkjt.aqjk.brief.BriefModels.FactsPacket;
+import com.xkjt.aqjk.brief.BriefModels.FanDualStopFact;
 import com.xkjt.aqjk.brief.BriefModels.GasOverFact;
 import com.xkjt.aqjk.brief.BriefModels.MineStatFact;
 import com.xkjt.aqjk.brief.BriefStore.StoredBrief;
@@ -204,11 +205,23 @@ public class BriefService {
         }
 
         int alarmTotal = 0, alarmPrev = 0, faultTotal = 0, faultPrev = 0;
-        int ch4Over = 0, coOver = 0;
+        int ch4Over = 0, coOver = 0, pairLocal = 0, pairMain = 0;
         List<GasOverFact> gasOvers = new ArrayList<>();
+        List<FanDualStopFact> fanDualStops = new ArrayList<>();
         List<MineStatFact> mineStats = new ArrayList<>();
         List<MineStatFact> surgeMines = new ArrayList<>();
         AlarmTally.Merge merge = tallyProps.merge();
+
+        // 兜底补充本机 SQLite 里昨日落盘的局扇/主扇同停（防止超过内存事件窗时漏计）
+        Map<String, List<AlarmEvent>> persistedPairByMine = new HashMap<>();
+        if (cache != null && !eventsByMine.isEmpty()) {
+            List<AlarmEvent> persistedPairs = cache.internalLoadPairEvents(new ArrayList<>(eventsByMine.keySet()), dayStart, dayEnd);
+            for (AlarmEvent pe : persistedPairs) {
+                if (!pe.start().isBefore(dayStart) && pe.start().isBefore(dayEnd)) {
+                    persistedPairByMine.computeIfAbsent(pe.mine(), k -> new ArrayList<>()).add(pe);
+                }
+            }
+        }
 
         for (Map.Entry<String, List<AlarmEvent>> e : eventsByMine.entrySet()) {
             String mc = e.getKey();
@@ -216,8 +229,16 @@ public class BriefService {
             String mName = m == null ? mc : m.name();
             String reg = m == null ? "" : m.region();
 
-            List<AlarmEvent> dayEvents = e.getValue().stream()
-                    .filter(ev -> !ev.start().isBefore(dayStart) && ev.start().isBefore(dayEnd)).toList();
+            Map<String, AlarmEvent> dayByKey = new LinkedHashMap<>();
+            for (AlarmEvent ev : e.getValue()) {
+                if (!ev.start().isBefore(dayStart) && ev.start().isBefore(dayEnd)) {
+                    dayByKey.putIfAbsent(ev.key(), ev);
+                }
+            }
+            for (AlarmEvent pe : persistedPairByMine.getOrDefault(mc, List.of())) {
+                dayByKey.putIfAbsent(pe.key(), pe);
+            }
+            List<AlarmEvent> dayEvents = new ArrayList<>(dayByKey.values());
             List<AlarmEvent> prevEvents = e.getValue().stream()
                     .filter(ev -> !ev.start().isBefore(prevStart) && ev.start().isBefore(dayStart)).toList();
 
@@ -226,11 +247,17 @@ public class BriefService {
 
             int mAlarm = 0, mFault = 0, mPrevAlarm = 0, mGas = 0;
             Map<String, List<AlarmEvent>> gasBySensor = new HashMap<>();
+            Map<String, List<AlarmEvent>> pairByGroup = new LinkedHashMap<>();
             for (AlarmTally.Run r : dayRuns) {
                 AlarmEvent first = r.members().get(0);
                 if (first.level() == Codes.Level.ALARM) {
                     mAlarm++;
-                    if (first.gas() != null && Codes.T_OVER.equals(first.type())) {
+                    if (first.isPairFan()) {
+                        if (first.isPairMain()) pairMain++;
+                        else pairLocal++;
+                        String gk = (first.isPairMain() ? "MAIN|" : "LOCAL|") + (first.address() == null ? first.sensor() : first.address());
+                        pairByGroup.computeIfAbsent(gk, k -> new ArrayList<>()).addAll(r.members());
+                    } else if (first.gas() != null && Codes.T_OVER.equals(first.type())) {
                         mGas++;
                         if (first.gas() == SensorKind.CH4) ch4Over++;
                         else if (first.gas() == SensorKind.CO) coOver++;
@@ -270,8 +297,26 @@ public class BriefService {
                         (int) Math.max(1, Math.round(durSec / 60.0)),
                         list.size(), reason));
             }
+
+            for (List<AlarmEvent> plist : pairByGroup.values()) {
+                AlarmEvent head = plist.get(0);
+                long durSec = plist.stream()
+                        .mapToLong(ev -> {
+                            LocalDateTime end = ev.end() != null ? ev.end() : (now.isBefore(dayEnd) ? now : dayEnd);
+                            return Math.max(0L, Duration.between(ev.start(), end).getSeconds());
+                        }).sum();
+                LocalDateTime latest = plist.stream().map(AlarmEvent::start).max(Comparator.naturalOrder()).orElse(head.start());
+                String kindName = head.isPairMain() ? "主扇同停" : "局扇同停";
+                String addr = head.address() == null || head.address().isBlank() ? head.sensor() : head.address();
+                fanDualStops.add(new FanDualStopFact(mc, mName, head.sensor(), addr, kindName,
+                        (int) Math.max(1, Math.round(durSec / 60.0)),
+                        plist.size(), DbTime.fmt(latest).substring(11, 16)));
+            }
         }
 
+        fanDualStops.sort(Comparator.comparing((FanDualStopFact f) -> !"主扇同停".equals(f.fanKindName()))
+                .thenComparingInt(FanDualStopFact::durationMinutes).reversed()
+                .thenComparingInt(FanDualStopFact::count).reversed());
         gasOvers.sort(Comparator.comparingDouble(GasOverFact::peakValue).reversed());
         mineStats.sort(Comparator.comparingInt(MineStatFact::alarmCount).reversed());
         surgeMines.sort(Comparator.comparingDouble(MineStatFact::surgePct).reversed());
@@ -282,14 +327,15 @@ public class BriefService {
                         a.rule(), a.ruleName(), a.severity(), a.title(), a.metricValue(), a.metricUnit()))
                 .toList();
 
-        String healthNote = dbNotes.isEmpty() ? "三库数据采集链路完整，按首页合并口径汇总。" : "提示：" + String.join("；", dbNotes) + "。";
+        String healthNote = dbNotes.isEmpty() ? "三库数据采集正常，已自动合并短时反复报警并过滤单台风机正常切换。" : "提示：" + String.join("；", dbNotes) + "。";
         int avg7Alarm = (alarmTotal + alarmPrev) / 2;
         int avg7Fault = (faultTotal + faultPrev) / 2;
 
         return new FactsPacket(reportDate.toString(), DbTime.fmt(now),
                 alarmTotal, alarmPrev, avg7Alarm, faultTotal, faultPrev, avg7Fault,
                 ch4Over, coOver, List.copyOf(gasOvers), List.copyOf(mineStats), List.copyOf(surgeMines),
-                topAnoms, List.copyOf(missingMines), healthNote);
+                topAnoms, List.copyOf(missingMines), healthNote,
+                pairLocal, pairMain, List.copyOf(fanDualStops));
     }
 
     /** 权限裁剪：将全集团事实包严格收缩至受限账号允许访问的矿集合，杜绝越权泄露。 */
@@ -300,6 +346,8 @@ public class BriefService {
                 : all.surgeMines().stream().filter(m -> allowedMines.contains(m.mine())).toList();
         List<GasOverFact> gas = all.gasOvers() == null ? List.of()
                 : all.gasOvers().stream().filter(g -> allowedMines.contains(g.mine())).toList();
+        List<FanDualStopFact> fans = all.fanDualStops() == null ? List.of()
+                : all.fanDualStops().stream().filter(f -> allowedMines.contains(f.mine())).toList();
         List<AnomalyFact> anoms = all.topAnomalies() == null ? List.of()
                 : all.topAnomalies().stream().filter(a -> allowedMines.contains(a.mine())).toList();
 
@@ -308,10 +356,13 @@ public class BriefService {
         int fault = ms.stream().mapToInt(MineStatFact::faultCount).sum();
         int ch4 = (int) gas.stream().filter(g -> "甲烷".equals(g.gasName())).count();
         int co = (int) gas.stream().filter(g -> "CO".equals(g.gasName())).count();
+        int pairLocal = fans.stream().filter(f -> "局扇同停".equals(f.fanKindName())).mapToInt(FanDualStopFact::count).sum();
+        int pairMain = fans.stream().filter(f -> "主扇同停".equals(f.fanKindName())).mapToInt(FanDualStopFact::count).sum();
 
         return new FactsPacket(all.reportDate(), all.generatedAt(),
                 alarm, prevAlarm, (alarm + prevAlarm) / 2,
                 fault, fault, fault, ch4, co,
-                gas, ms, surge, anoms, List.of(), "按授权矿井范围汇总。");
+                gas, ms, surge, anoms, List.of(), "按授权矿井范围汇总。",
+                pairLocal, pairMain, fans);
     }
 }

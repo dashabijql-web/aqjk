@@ -13,17 +13,17 @@
     <section class="ac-top">
       <div class="kpi-strip">
         <div class="ac-kpi hud-panel stagger-item" style="--si:0">
-          <div class="ak-k">报警总数 <span class="ak-tag">{{ summary?.rawMode ? '原始去重' : '首页合并口径' }}</span></div>
+          <div class="ak-k">报警总数 <span class="ak-tag">{{ summary?.rawMode ? '原始记录' : '已合并降噪' }}</span></div>
           <div class="ak-v num">{{ summary?.alarmCount ?? '—' }}<small>次</small></div>
           <div class="ak-s">
-            <template v-if="summary && !summary.rawMode">矿上原始聚合 <b class="num">{{ summary.alarmRawCount }}</b> 条</template>
-            <template v-else>未做 180 秒同点合并</template>
+            <template v-if="summary && !summary.rawMode">矿上原始上报 <b class="num">{{ summary.alarmRawCount }}</b> 条</template>
+            <template v-else>含 3 分钟内反复报与单机切换</template>
           </div>
         </div>
         <div class="ac-kpi hud-panel stagger-item" :class="{ hot: (summary?.ongoingCount ?? 0) > 0 }" style="--si:1">
           <div class="ak-k">当前进行中</div>
           <div class="ak-v num">{{ summary?.ongoingCount ?? '—' }}<small>条</small></div>
-          <div class="ak-s">未收结束(孤儿) <b class="num">{{ summary?.unclosedCount ?? 0 }}</b> 条已隔离</div>
+          <div class="ak-s">缺结束时间 <b class="num">{{ summary?.unclosedCount ?? 0 }}</b> 条（未计入进行中）</div>
         </div>
         <div class="ac-kpi hud-panel stagger-item" style="--si:2">
           <div class="ak-k">设备故障</div>
@@ -33,7 +33,7 @@
         <div class="ac-kpi hud-panel stagger-item" style="--si:3">
           <div class="ak-k">平均处置时长</div>
           <div class="ak-v num cyan">{{ summary?.avgDurationSeconds != null ? duration(summary.avgDurationSeconds) : '—' }}</div>
-          <div class="ak-s">仅统计已闭合报警（剔除老孤儿）</div>
+          <div class="ak-s">仅统计已恢复报警</div>
         </div>
       </div>
 
@@ -113,9 +113,9 @@
 
         <ToggleSwitch
           v-model="rawMode"
-          label="原始去重口径"
+          label="显示原始记录"
           tone="amber"
-          title="默认关闭（首页 180 秒同点合并 + 成对风机单台正常切换静默口径）；开启后展示原始同时刻去重记录（含单台风机切换停机）"
+          title="默认关闭：自动合并 3 分钟内反复报警，并滤掉备机正常运行的单台风机切换；开启后显示矿上原始上报的全部记录"
           @update:model-value="onFilterChange"
         />
 
@@ -173,8 +173,8 @@
             <span class="c-st">
               <i v-if="r.ongoing" class="live-dot" />
               <span class="st-pill" :class="levelCls(r.level)">{{ levelLabel(r.level) }}</span>
-              <span v-if="r.carried" class="tag-mini cyan" title="窗口开始前即发生，至今仍未结束">跨窗</span>
-              <span v-if="r.missingEnd" class="tag-mini org" title="历史记录长期未收到结束时间，不计入进行中与平均时长">未收结束</span>
+              <span v-if="r.carried" class="tag-mini cyan" title="所选时间之前就已开始，至今仍在进行">延续至今</span>
+              <span v-if="r.missingEnd" class="tag-mini org" title="历史记录一直没收到结束时间，不计入当前进行中与平均时长">缺结束时间</span>
             </span>
 
             <span>
@@ -206,7 +206,7 @@
 
             <span class="c-tm num">
               <span>{{ shortDt(r.start) }}</span>
-              <span class="tm-e">→ {{ r.ongoing ? '进行中' : r.ended ? shortClock(r.end) : '未闭合' }}</span>
+              <span class="tm-e">→ {{ r.ongoing ? '进行中' : r.ended ? shortClock(r.end) : '缺结束时间' }}</span>
             </span>
 
             <span class="c-dur r num">{{ r.durationSeconds != null ? duration(r.durationSeconds) : '—' }}</span>
@@ -238,7 +238,6 @@
       <div class="al-foot">
         <span class="ft-info num">
           共 <b>{{ total }}</b> 条记录 · 当前显示第 <b>{{ page }}</b> / <b>{{ totalPages }}</b> 页
-          <template v-if="summary?.fromCache"> · 内存极速命中</template>
         </span>
         <div class="ft-pager">
           <button type="button" class="tac-btn" style="height:26px" :disabled="page <= 1" @click="goPage(page - 1)">上一页</button>
@@ -335,6 +334,7 @@ const emit = defineEmits(['open-mine', 'open-history', 'open-brief', 'state-chan
 
 const LEVEL_OPTIONS = [
   { value: 'alarm', label: '报警' },
+  { value: 'pair', label: '主备同停' },
   { value: 'fault', label: '故障' },
   { value: 'calibrate', label: '标校' },
   { value: 'all', label: '全部级别' },
@@ -359,8 +359,8 @@ const SENSOR_OPTIONS = [
 const STATUS_OPTIONS = [
   { value: 'all', label: '全部状态' },
   { value: 'ongoing', label: '仅进行中' },
-  { value: 'ended', label: '已结束' },
-  { value: 'unclosed', label: '未收结束(孤儿)' },
+  { value: 'ended', label: '已恢复' },
+  { value: 'unclosed', label: '缺结束时间' },
 ]
 
 const st0 = props.savedState || {}
@@ -628,8 +628,8 @@ async function exportExcel() {
       import('../../utils/xlsxExport'),
     ])
     const scopeLabel = scopeOptions.value.find((o) => o.value === scopeKey.value)?.label || '全部授权矿井'
-    const modeTxt = rawMode.value ? '原始同时刻去重口径' : '首页 180 秒合并口径'
-    const banner = `徐矿集团安全监控报警导出 | 范围：${scopeLabel} | 时段：${rangeFrom.value} 至 ${rangeTo.value} | 口径：${modeTxt} | 共 ${full.items.length} 条`
+    const modeTxt = rawMode.value ? '矿上原始全部记录' : '首页默认（合并反复报、滤掉单机切换）'
+    const banner = `徐矿集团安全监控报警导出 | 范围：${scopeLabel} | 时段：${rangeFrom.value} 至 ${rangeTo.value} | 统计方式：${modeTxt} | 共 ${full.items.length} 条`
     const columns = [
       { header: '级别', width: 10 },
       { header: '矿井', width: 12 },
@@ -989,6 +989,7 @@ onBeforeUnmount(disposeAnalytics)
 .lv-btn:hover { color: #fff; border-color: var(--deck-border); }
 .lv-btn.active { color: #fff; background: rgba(34, 228, 255, 0.18); border-color: var(--st-cyan); }
 .lv-btn.alarm.active { color: #ffd0d6; background: rgba(255, 61, 87, 0.24); border-color: var(--st-alarm); }
+.lv-btn.pair.active { color: #ffd0d6; background: rgba(255, 61, 87, 0.3); border-color: var(--st-alarm-hi); box-shadow: inset 0 0 10px rgba(255, 61, 87, 0.2); }
 .lv-btn.fault.active { color: #ffd8ab; background: rgba(255, 154, 46, 0.22); border-color: var(--st-fault); }
 .lv-btn.calibrate.active { color: #cfe2ff; background: rgba(110, 168, 254, 0.22); border-color: var(--st-cal); }
 .kw-inp { width: 196px; }

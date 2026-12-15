@@ -21,6 +21,7 @@ import com.xkjt.aqjk.auth.scope.RequireMineScope;
 import com.xkjt.aqjk.config.AqjkProperties;
 import com.xkjt.aqjk.config.AqjkProperties.Mine;
 import com.xkjt.aqjk.drill.AlarmCenterService.AlarmCenterView;
+import com.xkjt.aqjk.drill.FanDualStopService.FanDualStopView;
 import com.xkjt.aqjk.drill.HistoryService.HistoryView;
 import com.xkjt.aqjk.drill.MinePointsService.MinePointsView;
 import com.xkjt.aqjk.oracle.DbException;
@@ -37,14 +38,16 @@ public class DrillController {
     private final MinePointsService minePoints;
     private final HistoryService history;
     private final AlarmCenterService alarmCenter;
+    private final FanDualStopService fanDualStop;
     private final AqjkProperties props;
 
     public DrillController(MineAccessGuard guard, MinePointsService minePoints, HistoryService history,
-            AlarmCenterService alarmCenter, AqjkProperties props) {
+            AlarmCenterService alarmCenter, FanDualStopService fanDualStop, AqjkProperties props) {
         this.guard = guard;
         this.minePoints = minePoints;
         this.history = history;
         this.alarmCenter = alarmCenter;
+        this.fanDualStop = fanDualStop;
         this.props = props;
     }
 
@@ -100,6 +103,21 @@ public class DrillController {
         LocalDateTime from = parseOrDefault(fromStr, to.minusHours(24));
         return alarmCenter.query(scope, new AlarmCenterService.Query(
                 from, to, level, alarmType, sensorType, status, keyword, raw, page, pageSize));
+    }
+
+    /**
+     * 局扇 / 主扇主备同停监控专区：返回全集团（按账号矿权裁剪）主备风机实时状态、同停历史记录及近 24h 已过滤的单机切换记录。
+     */
+    @RequireMineScope
+    @GetMapping("/api/fans/dual-stop")
+    public FanDualStopView fanDualStop(@AuthenticationPrincipal AqjkUser user,
+            @RequestParam(value = "mine", required = false) String mine,
+            @RequestParam(value = "region", required = false) String region,
+            @RequestParam(value = "kind", defaultValue = "all") String kind,
+            @RequestParam(value = "days", defaultValue = "7") int days) {
+        List<String> requested = resolveRequestedMines(mine, region);
+        AuthorizedMines scope = guard.resolve(user, requested);
+        return fanDualStop.query(scope, kind, days);
     }
 
     private List<String> resolveRequestedMines(String mine, String region) {

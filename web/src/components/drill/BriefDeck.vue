@@ -136,7 +136,7 @@
 
               <!-- 数据说明脚注 -->
               <footer v-if="activeBrief.dataNote" class="doc-note">
-                <span class="dn-k">数据与口径说明：</span>{{ activeBrief.dataNote }}
+                <span class="dn-k">数据说明：</span>{{ activeBrief.dataNote }}
               </footer>
             </article>
           </main>

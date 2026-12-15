@@ -16,6 +16,7 @@ import com.xkjt.aqjk.brief.BriefModels.BriefContent;
 import com.xkjt.aqjk.brief.BriefModels.BriefFinding;
 import com.xkjt.aqjk.brief.BriefModels.BriefWatchItem;
 import com.xkjt.aqjk.brief.BriefModels.FactsPacket;
+import com.xkjt.aqjk.brief.BriefModels.FanDualStopFact;
 import com.xkjt.aqjk.brief.BriefModels.GasOverFact;
 import com.xkjt.aqjk.brief.BriefModels.MineStatFact;
 import com.xkjt.aqjk.brief.BriefValidator.ValidationResult;
@@ -141,5 +142,54 @@ class BriefEngineTest {
             assertThat(store.findByDate("2026-12-13")).isPresent()
                     .get().satisfies(sb -> assertThat(sb.brief().headline()).isEqualTo(full.headline()));
         }
+    }
+
+    @Test
+    void 风机同停写入每日简报并100_通过防幻觉校验与权限隔离_兼容旧版JSON反序列化() {
+        FactsPacket withFans = new FactsPacket(
+                "2026-12-15", "2026-12-16 07:30:00",
+                48, 40, 44,
+                20, 18, 19,
+                0, 1,
+                List.of(new GasOverFact("620823009201", "新安", "62082300920101MN000401", "一采区回风",
+                        "CO", 45.0, "ppm", 5, 1, null)),
+                List.of(
+                        new MineStatFact("652923019551", "天山俄矿", "xj", 12, 10, 4, 0, 20.0),
+                        new MineStatFact("620823009201", "新安", "sg", 36, 30, 16, 1, 20.0)),
+                List.of(),
+                List.of(),
+                List.of(),
+                "三库数据采集正常，已自动合并短时反复报警并过滤单台风机正常切换。",
+                2, 0,
+                List.of(new FanDualStopFact("652923019551", "天山俄矿", "65292301955101KG1001018D01",
+                        "72103材料道", "局扇同停", 21, 2, "12:54")));
+
+        BriefContent brief = BriefTemplateWriter.write(withFans);
+        ValidationResult vr = BriefValidator.validate(withFans, brief);
+        assertThat(vr.valid()).as("含风机同停简报违规: " + vr.violations()).isTrue();
+        assertThat(brief.headline()).contains("风机同停2次");
+        assertThat(brief.overview()).contains("局扇同停2次");
+        assertThat(brief.findings()).anyMatch(f -> f.title().contains("天山俄矿局扇同停") && "history".equals(f.jumpTarget()));
+        assertThat(brief.watchItems()).anyMatch(w -> w.text().contains("天山俄矿") && w.text().contains("局扇同停"));
+
+        // 单矿受限账号（只看新安）裁剪后绝不泄露天山俄矿同停
+        FactsPacket xinanOnly = BriefService.filterFacts(withFans, Set.of("620823009201"));
+        assertThat(xinanOnly.pairLocalFanCount()).isZero();
+        assertThat(xinanOnly.fanDualStops()).isEmpty();
+        BriefContent xinanBrief = BriefTemplateWriter.write(xinanOnly);
+        assertThat(xinanBrief.plainText()).contains("未发生主备风机同停").doesNotContain("天山俄矿");
+
+        // 兼容旧版未含 fanDualStops 字段的 JSON 落盘记录反序列化
+        JsonMapper mapper = JsonMapper.builder().build();
+        String legacyJson = """
+                {"reportDate":"2026-12-13","generatedAt":"2026-12-14 07:30:00","alarmTotal":10,"alarmPrevDay":8,"alarm7dAvg":9,
+                 "faultTotal":2,"faultPrevDay":2,"fault7dAvg":2,"ch4OverCount":0,"coOverCount":0,
+                 "gasOvers":[],"mineStats":[],"surgeMines":[],"topAnomalies":[],"missingMines":[],"dbHealthNote":"ok"}
+                """;
+        FactsPacket parsed = mapper.readValue(legacyJson, FactsPacket.class);
+        assertThat(parsed.pairLocalFanCount()).isZero();
+        assertThat(parsed.pairMainFanCount()).isZero();
+        BriefContent legacyRendered = BriefTemplateWriter.write(parsed);
+        assertThat(BriefValidator.validate(parsed, legacyRendered).valid()).isTrue();
     }
 }
