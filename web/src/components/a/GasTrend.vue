@@ -5,6 +5,7 @@ import { computed, ref, onBeforeUnmount } from 'vue'
 import { trendHour } from '../../utils/format'
 import { useChart, tooltipStyle } from '../../utils/echarts'
 import { gasTrendIndex, peakForIndex } from '../../utils/gasTrend'
+import { resetZoom, zoomControls } from '../../utils/chartZoom'
 
 const props = defineProps({ gas: { type: Object, required: true }, data: { type: Object, required: true } })
 const emit = defineEmits(['history'])
@@ -24,7 +25,7 @@ useChart(chart, () => {
   const color = '#54deff'
   const alarmValue = Number(alarm) > 0 ? Number(alarm) : null
   return {
-    animation: false, grid: { left: 57, right: 38, top: 45, bottom: 42 },
+    animation: false, grid: { left: 57, right: 38, top: 45, bottom: 70 }, dataZoom: zoomControls(0),
     title: { text: vals.length ? `${name} (${unit})` : '暂无统计数据', left: vals.length ? 10 : 'center', top: vals.length ? 4 : 'center', textStyle: { color: vals.length ? '#b9d8f1' : '#93aaca', fontSize: vals.length ? 18 : 16, fontWeight: 'normal' } },
     tooltip: { ...tooltipStyle, trigger: 'axis', confine: true, formatter: ps => {
       const p = ps[0], peak = series.value.peaks?.find(x => x.hour === p.dataIndex)
@@ -61,7 +62,8 @@ useChart(chart, () => {
     clearTimeout(clickTimer)
     clickTimer = null
     const index = gasTrendIndex(chart, event)
-    if (index >= 0) drill(index)
+    if (event.event?.shiftKey) resetZoom(chart)
+    else if (index >= 0) drill(index)
   })
 })
 onBeforeUnmount(() => clearTimeout(clickTimer))

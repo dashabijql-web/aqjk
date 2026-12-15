@@ -5,6 +5,7 @@ import { useChart, tooltipStyle } from '../../utils/echarts'
 import { tick, stamp, unitKey, historySymbols, switchStates } from '../../utils/history'
 import { unitText } from '../../utils/alarmText'
 import { duration } from '../../utils/format'
+import { resetZoom, zoomControls } from '../../utils/chartZoom'
 
 const props = defineProps({ views: Array, colors: Array, full: Boolean, recover: Boolean, zoomed: Boolean, trial: Object, hoveredTime: Number })
 const emit = defineEmits(['hover'])
@@ -93,7 +94,7 @@ function option() {
     const length = e.estimated ? (e.start === e.end ? '统计补检 · <1分' : '统计补检 · 时长未知') : e.end ? duration((tick(e.end) - e.a) / 1000) : e.ongoing ? '进行中' : '未收结束'
     return [e.name + '  ' + length, e.peak != null && `${e.low ? '最低' : '峰值'} ${e.peak}`, e.report?.reason, e.report?.handle].filter(Boolean).join('\n')
   }
-  return { grid, xAxis, yAxis, series, useUTC: true, animation: false, axisPointer: { link: [{ xAxisIndex: 'all' }] },
+  return { grid, xAxis, yAxis, series, dataZoom: zoomControls('all'), useUTC: true, animation: false, axisPointer: { link: [{ xAxisIndex: 'all' }] },
     tooltip: { ...tooltipStyle, confine: true, trigger: 'axis', renderMode: 'richText', textStyle: { fontSize: 16, color: '#e0f3ff' },
       formatter(params) {
         const lines = []
@@ -116,6 +117,7 @@ const { replay } = useChart(el, option, undefined, chart => {
     if (Number.isFinite(t)) emit('hover', t)
   })
   chart.getZr().on('mouseout', () => emit('leave'))
+  chart.getZr().on('dblclick', () => resetZoom(chart))
 })
 watch(() => [props.views, props.full, props.recover, props.zoomed, props.trial, props.hoveredTime], replay)
 </script>

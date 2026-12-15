@@ -98,6 +98,7 @@ import { ago, trendHour, hhmmss } from '../../utils/format'
 import { what, full, valueText, liveOf, isFaultLevel, srcTag, isLost } from '../../utils/alarmText'
 import { T, onIntroAt } from '../../composables/useIntro'
 import { defaultGas, gasHasAlarm, gasTrendIndex, peakForIndex } from '../../utils/gasTrend'
+import { zoomControls } from '../../utils/chartZoom'
 
 const props = defineProps({
   mine: { type: Object, default: null },
@@ -193,7 +194,7 @@ let clickTimer = null
 const { replay } = useChart(el, () => {
   const { data: d, alarm } = curve.value
   return {
-    grid: { left: 2, right: 2, top: 6, bottom: 2 },
+    grid: { left: 2, right: 2, top: 6, bottom: 2 }, dataZoom: zoomControls(0, { slider: false }),
     // 悬停看每小时的值（2026-12-09 用户：原来鼠标放上去没反应，看不出值）。提示框放在曲线上方，左右不出卡片
     tooltip: {
       ...tooltipStyle,

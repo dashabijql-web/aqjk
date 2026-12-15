@@ -15,6 +15,7 @@ import { ref, computed } from 'vue'
 import { useChart, tooltipStyle } from '../../utils/echarts'
 import { NUM_FONT } from '../../config/fonts'
 import { T, onIntroAt } from '../../composables/useIntro'
+import { resetZoom, zoomControls } from '../../utils/chartZoom'
 
 const props = defineProps({ trend: { type: Array, required: true } })
 const emit = defineEmits(['hour'])
@@ -24,7 +25,8 @@ const n = (v) => (v == null ? '—' : v)
 
 // 冷色：历史统计不用红橙；实线是近 24 小时，虚线是再往前 24 小时
 const { replay } = useChart(el, () => ({
-  grid: { left: 30, right: 8, top: 30, bottom: 24 },
+  grid: { left: 30, right: 8, top: 30, bottom: 48 },
+  dataZoom: zoomControls(0),
   tooltip: {
     ...tooltipStyle,
     show: !empty.value,
@@ -84,6 +86,7 @@ const { replay } = useChart(el, () => ({
     const point = props.trend[p.dataIndex]
     if (point) emit('hour', { ...point, index: p.dataIndex })
   })
+  chart.getZr().on('dblclick', () => resetZoom(chart))
 })
 // 入场（⑥）：左翼第 2 块滑进来时折线从左往右重画一遍
 onIntroAt(T.wing + T.wingStep, replay)

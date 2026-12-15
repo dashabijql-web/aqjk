@@ -18,6 +18,7 @@
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { useChart, tooltipStyle } from '../../utils/echarts'
 import WingTitle from './WingTitle.vue'
+import { resetZoom, zoomControls } from '../../utils/chartZoom'
 const props = defineProps({ stats: Object })
 const emit = defineEmits(['history','mine','trend','pair'])
 const trend = ref(null), mix = ref(null)
@@ -30,21 +31,27 @@ const common = {
 const axis = data => ({ type:'category', data, axisLabel:{ color:'#a6c4dd',fontSize:16,hideOverlap:true },axisTick:{show:false} })
 const trendChart = useChart(trend, () => {
   const {trend, hourly} = props.stats
-  return { ...common, xAxis:{...axis(trend.map(p => p.label)), axisLabel:{color:'#a6c4dd',fontSize:16,hideOverlap:true,formatter:v => hourly ? v.slice(6) : v}},
+  return { ...common, dataZoom: zoomControls(0), xAxis:{...axis(trend.map(p => p.label)), axisLabel:{color:'#a6c4dd',fontSize:16,hideOverlap:true,formatter:v => hourly ? v.slice(6) : v}},
     series:[['alarm','报警','#ff6279'],['fault','故障','#ffb657']].map(([key,name,color]) => ({type:'line',name,color,symbol:'circle',symbolSize:4,
       data:trend.map(p => p[key]),areaStyle:{color:{type:'linear',x:0,y:0,x2:0,y2:1,colorStops:[{offset:0,color:color+'42'},{offset:1,color:color+'00'}]}},lineStyle:{width:2.6}})) }
-}, () => props.stats, chart => chart.on('click', p => props.stats.trend[p.dataIndex] && emit('trend', props.stats.trend[p.dataIndex])))
+}, () => props.stats, chart => {
+  chart.on('click', p => props.stats.trend[p.dataIndex] && emit('trend', props.stats.trend[p.dataIndex]))
+  chart.getZr().on('dblclick', () => resetZoom(chart))
+})
 const mixChart = useChart(mix, () => {
   const rows = props.stats.mix
-  return { ...common, grid:{ ...common.grid, bottom:54 },
+  return { ...common, dataZoom: zoomControls(0), grid:{ ...common.grid, bottom:74 },
     xAxis:{ ...axis(rows.map(m => m.name)), axisLabel:{ interval:0, color:'#a6c4dd', fontSize:16, lineHeight:20,
       formatter:name => name.length>3 ? `${name.slice(0,2)}\n${name.slice(2)}` : name } },
     series:[['gas','甲烷 / CO 超限','#ff5776'],['sw','开关量报警','#3ccfee'],['fault','设备故障','#ffb657'],['other','其他报警','#929eff']]
       .map(([key,name,color]) => ({ name,color,type:'bar',stack:'mine',barMaxWidth:26,data:rows.map(r => r[key]) })) }
-}, () => props.stats, chart => chart.on('click', p => {
+}, () => props.stats, chart => {
+  chart.on('click', p => {
   const row = props.stats.mix[p.dataIndex]
   if (row) emit('mine', row)
-}))
+  })
+  chart.getZr().on('dblclick', () => resetZoom(chart))
+})
 
 // 展开简报或简报迟到时图表容器会变高或变矮，窗口本身的宽高不变。
 let observer
