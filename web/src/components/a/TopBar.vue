@@ -13,7 +13,7 @@
            点变成靛紫空心脉冲，时间后面挂一个靛紫虚线胶囊（悬停列出各库的实时、报警、曲线），全恢复了就收起 -->
       <!-- 各库详情卡挂在"数据更新"和胶囊两处的悬停下（第十三轮 #14：全都正常时也能看，对账久未成功的灰注才看得到） -->
       <span class="dqbox" :tabindex="dbs.length ? 0 : null">
-        <span class="upd" :class="dotCls"><i class="dot" />数据更新 <b class="num">{{ updateTime ? updateTime.slice(11) : '--:--:--' }}</b><template v-if="!health && !link"> · 每 {{ refreshSeconds }} 秒刷新</template></span>
+        <span class="upd" :class="dotCls" :title="`每 ${refreshSeconds} 秒自动刷新，悬停查看各库连接状态`"><i class="dot" />数据更新 <b class="num">{{ updateTime ? updateTime.slice(11) : '--:--:--' }}</b></span>
         <span v-if="health && health.state === 'loading' && !link" class="loading">{{ health.text }}</span>
         <span v-else-if="health && !link" class="dq">{{ health.text }}</span>
         <span v-if="dbs.length" class="dcard">
@@ -25,7 +25,7 @@
             <!-- 对账久没成功：只在这个库别的都正常时提一句（库已经断了就不用再说） -->
             <span v-if="d.recon && d.state === 'ok'" class="r note">报警对账久未成功（不影响页面上的数）</span>
           </span>
-          <span class="foot">时间按平台服务的时钟 · 滞后 90 秒起、中断 5 分钟起</span>
+          <span class="foot">每 {{ refreshSeconds }} 秒自动刷新 · 时间按平台时钟 · 滞后 90 秒起、中断 5 分钟起</span>
         </span>
       </span>
       <!-- 账号（A1a）：放左边——右边日期、时钟、声音提示已经快挤到标题了。点开看账号、退出登录 -->
@@ -182,8 +182,10 @@ const timeText = computed(() => {
   left: 50%;
   top: 8px;
   transform: translateX(-50%);
-  width: 900px;
+  width: 660px;
   text-align: center;
+  pointer-events: none;
+  z-index: 1;
 }
 h1 {
   font-family: var(--title);
@@ -198,7 +200,7 @@ h1 {
   color: transparent;
   filter: drop-shadow(0 2px 4px rgba(0, 10, 30, 0.8));
 }
-.side { display: flex; align-items: center; gap: 14px; font-size: 14px; color: #8fb0d2; }
+.side { position: relative; z-index: 2; display: flex; align-items: center; gap: 14px; font-size: 14px; color: #8fb0d2; }
 .side.left { gap: 10px; }
 /* "演示数据"保留框：那是声明，要看得见 */
 .demo {

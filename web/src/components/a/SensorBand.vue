@@ -98,7 +98,8 @@ const groups = (k) => Object.entries(REGIONS).map(([key, r]) => {
 .cell.clickable { cursor: pointer; }
 .cell.clickable:hover { background: rgba(79, 216, 255, 0.12); }
 .lb { font-size: 14px; letter-spacing: 1px; color: #8fb0d2; white-space: nowrap; display: flex; align-items: center; }
-.fan-go { margin-left: auto; font-style: normal; font-size: 11px; letter-spacing: 0; color: #4fd8ff; opacity: 0.78; }
+.cell.clickable .lb { letter-spacing: 0; font-size: 13.5px; }
+.fan-go { margin-left: auto; padding-left: 3px; font-style: normal; font-size: 11px; letter-spacing: 0; color: #4fd8ff; opacity: 0.82; }
 .cell.clickable:hover .fan-go { opacity: 1; color: #b5f4ff; }
 .v { display: flex; align-items: baseline; height: 32px; }
 .v b { font-family: var(--num); font-size: 28px; font-weight: 600; color: #f4faff; font-variant-numeric: tabular-nums; }
