@@ -20,6 +20,7 @@ final class GasScreening {
     private final int end;
     private final double jumpLine, stepLine;
     private final TreeMap<Integer,Double> raw = new TreeMap<>();
+    private final TreeMap<Integer,Integer> rawStatus = new TreeMap<>();
     private final TreeMap<Integer,Band> stats = new TreeMap<>();
     private final TreeMap<Integer,Integer> blocked = new TreeMap<>();
     private final TreeMap<Integer,Integer> alarmed = new TreeMap<>();
@@ -85,9 +86,31 @@ final class GasScreening {
     }
 
     void sample(int t, int status, Double value) {
-        if (status >= 0 && (status & 252) != 0) block(t,t);
+        rawStatus.put(t, status);
+        if (status >= 0 && (status & (Codes.ST_OVER | Codes.ST_CUTOFF | Codes.ST_CALIBRATE | Codes.ST_NOT_REAL)) != 0) block(t,t);
         double v = status == 0 && valid(value) ? value : Double.NaN;
         raw.merge(t,v,(a,b) -> a.equals(b) ? a : Double.NaN);
+    }
+
+    private boolean rawOver(int from, int until) {
+        for (var e : rawStatus.subMap(from, true, until, true).entrySet()) {
+            if (e.getValue() >= 0 && (e.getValue() & Codes.ST_OVER) != 0) return true;
+            var v = raw.get(e.getKey());
+            if (point.limit() != null && valid(v) && v >= point.limit()) return true;
+        }
+        return false;
+    }
+
+    private boolean statOver(int from, int until) {
+        return stats.subMap(from, true, until, true).values().stream()
+                .anyMatch(b -> b != INVALID && point.limit() != null && b.high() >= point.limit());
+    }
+
+    private double noiseIqr(int at) {
+        var values = raw.subMap(at - 1800, true, at, false).values().stream()
+                .filter(GasScreening::valid).sorted().toList();
+        if (values.size() < 30) return Double.NaN;
+        return values.get((values.size() - 1) * 3 / 4) - values.get((values.size() - 1) / 4);
     }
 
     void statistic(int from, int duration, Double low, Double avg, Double high, Integer peak, String original) {
@@ -121,7 +144,11 @@ final class GasScreening {
                 if (from >= 0 && from < end && !Double.isNaN(prev) && t-last <= 90 && !hits(last,t)) {
                     pairs++;
                     double d = round(value-prev);
-                    if (d >= jumpLine && point.limit()!=null && value < point.limit() && !alarmNear(last,t))
+                    double iqr = noiseIqr(t);
+                    // 窗口尚未积满时不擅自判为噪声；有足够正常样本后才启用 3×IQR。
+                    boolean noise = Double.isFinite(iqr) && (iqr == 0 ? d >= jumpLine : d >= 3 * iqr);
+                    boolean clean = !rawOver(last - 600, t + 900) && !alarmNear(last - 600, t + 900);
+                    if (d >= jumpLine && noise && point.limit()!=null && value < point.limit() && clean)
                         rows.add(new Row(point.code(),point.address(),point.gas(),"A",stamp(t),stamp(last),stamp(t),round(prev),round(value),null,
                                 d,d,jumpLine,d==jumpLine,point.limit(),null,null,point.asOf()));
                 }
@@ -144,7 +171,8 @@ final class GasScreening {
         }
         // C 类“前 6 小时 vs 后 2 小时均值”已下线，不再生成持续变化候选。
         hours.headMap(hour-6,false).clear();
-        raw.headMap(to-90,false).clear();
+        raw.headMap(to-1800,false).clear();
+        rawStatus.headMap(to-900,false).clear();
         stats.headMap(to-900,false).clear();
         while (!blocked.isEmpty() && blocked.firstEntry().getValue()<to-900) blocked.pollFirstEntry();
         nextHour++;
@@ -157,7 +185,8 @@ final class GasScreening {
                 var a = left.getValue(); var b = middle.getValue(); var c = right.getValue();
                 int x = left.getKey(), y = middle.getKey(), z = right.getKey();
                 if (a != INVALID && b != INVALID && c != INVALID && b.peak()>=from && b.peak()<to
-                        && Math.abs(y-x-300)<=30 && Math.abs(z-y-300)<=30 && !hits(x,z+299) && !alarmNear(x,z+299)) {
+                        && Math.abs(y-x-300)<=30 && Math.abs(z-y-300)<=30 && !hits(x,z+299) && !alarmNear(x,z+299)
+                        && (point.limit() == null || b.high() < point.limit()) && !statOver(x - 900, z + 900)) {
                     triples++;
                     double diff = round(b.high()-Math.max(a.average(),c.average()));
                     if (diff >= jumpLine && b.high()>Math.max(a.high(),c.high()))

@@ -44,8 +44,9 @@
     <AlarmAnalysis v-else-if="analysis && !paused && visible" :stats="stats" @history="history" @trend="analysisTrend" @mine="analysisMine" @pair="analysisPair"/>
     <div class="records" v-else-if="!analysis" :style="{ '--rows': pageSize }">
       <div class="line headings"><span>矿井</span><span>测点位置 / 传感器</span><span>报警类型</span><span>开始时间</span><span>状态 / 时长</span><span>矿方原因 / 处置</span><span>曲线</span></div>
-      <div v-for="(r,i) in pageRows" :key="i" class="line" :class="{ current:r.ongoing, fault:r.level==='FAULT' }">
-        <span>{{ r.mine }}</span>
+      <template v-for="(r,i) in pageRows" :key="i">
+      <div class="line" :class="{ current:r.ongoing, fault:r.level==='FAULT', expanded: expandedRow === rowKey(r) }" @click="toggleRow(r)">
+        <button class="mine-link" @click.stop="emit('mine', r.mineCode)">{{ r.mine }}</button>
         <div :title="`${r.address || ''}\n${r.sensorCode}`"><span>{{ r.address || '位置未提供' }}</span><small>{{ r.sensorName }}<template v-if="!mock"> · {{ r.sensorCode }}</template></small></div>
         <div :class="r.level" :title="r.types.join('、')"><span><em v-for="name in r.types" :key="name">{{ name }}</em></span><small v-if="r.items.some(a=>a.source!=='MINE')">含平台补判</small></div>
         <div :title="r.start"><time>{{ r.start.slice(5) }}</time><small v-if="r.carried">时段前开始</small></div>
@@ -56,6 +57,17 @@
         <div :title="`原因：${r.reason || '未填'}\n处置：${r.handle || '未填'}`"><span :class="{muted:!r.reason}">{{ r.reason || '—' }}</span><small v-if="r.handle">{{ r.handle }}</small></div>
         <button class="trace" @click="history(r)" title="查看测点曲线"><svg viewBox="0 0 24 24"><path d="M1 13h5l4-9 4 16 4-9h5"/></svg>查曲线</button>
       </div>
+      <div v-if="expandedRow === rowKey(r)" class="row-detail">
+        <div><b>完整测点</b><span>{{ r.sensorCode || '—' }}</span></div>
+        <div><b>首次触发</b><span>{{ r.firstStart || r.start || '—' }}</span></div>
+        <div><b>结束时间</b><span>{{ r.end || (r.ongoing ? '进行中' : '未收结束') }}</span></div>
+        <div><b>伴随报警</b><span>{{ r.types?.join('、') || '—' }}</span></div>
+        <div><b>矿方原因</b><span>{{ r.reason || '未填' }}</span></div>
+        <div><b>处置措施</b><span>{{ r.handle || '未填' }}</span></div>
+        <div><b>填报人</b><span>{{ reports(r, 'reporter') || reports(r, 'user') || '未填' }}</span></div>
+        <div><b>填报时间</b><span>{{ reports(r, 'time') || reports(r, 'reportedAt') || '未填' }}</span></div>
+      </div>
+      </template>
       <div v-if="!detail.length" class="empty">所选条件下暂无记录</div>
     </div>
     <footer>
@@ -71,10 +83,10 @@ import { inject, ref, computed, reactive, shallowRef, onBeforeUnmount, watch } f
 import { REGIONS } from '../../config/mines'
 import { fetchAlarms, AuthLost } from '../../api'
 import { HOUR, tick, stamp } from '../../utils/history'
-import { states, levels, prepare, selectRows, summary, analyze, duration, rowDuration, statOnly, state } from '../../utils/alarmCenter'
+import { states, levels, prepare, selectRows, summary, analyze, duration, rowDuration, statOnly, state, reports, periodStart } from '../../utils/alarmCenter'
 import AlarmAnalysis from './AlarmAnalysis.vue'
 const props = defineProps({ data:Object, mock:Boolean, link:Object, mode:String, paused:Boolean, hourTarget:Object })
-const emit = defineEmits(['lost','history'])
+const emit = defineEmits(['lost','history','mine'])
 const brief = inject('brief')
 const expanded = ref(false)
 const briefReport = computed(() => {
@@ -92,6 +104,7 @@ const filter = reactive(defaults())
 const visible = ref(!props.paused)
 watch(()=>props.paused, paused=>{ visible.value=!paused }, {flush:'post'})
 const analysis = ref(false), raw = ref(false), page = ref(1), hours = ref(24), level = ref('ALARM')
+const expandedRow = ref(null)
 const hourApplied = ref(false)
 const a = ref(''), b = ref(''), failure = ref(''), busy = ref(false), view = shallowRef(null), rows = shallowRef([])
 const regions = computed(() => [...new Set(props.data.mines.map(m => m.region))])
@@ -115,6 +128,8 @@ const hasFilters = computed(() => level.value !== 'ALARM' || Object.values(filte
 watch([filter,level], () => page.value=1)
 watch(pages, n => page.value=Math.min(n,page.value))
 function reset() { Object.assign(filter,defaults());level.value='ALARM' }
+function rowKey(r) { return `${r.mineCode}|${r.sensorCode}|${r.firstStart || r.start}` }
+function toggleRow(r) { expandedRow.value = expandedRow.value === rowKey(r) ? null : rowKey(r) }
 function choose(n) { hours.value=n; if(n!==-1) load() }
 let job
 function cancel() { job?.abort(); job=null }
@@ -148,7 +163,12 @@ async function load(auto=false) {
     if(job===task){ busy.value=false;job=null }
   }
 }
-watch(()=>props.mode, mode=>{reset();filter.state=mode==='live'?'live':'';choose(mode==='today'?0:24)}, {immediate:true})
+watch(()=>props.mode, mode=>{
+  reset()
+  analysis.value = mode === 'analytics'
+  filter.state = mode === 'live' ? 'live' : ''
+  choose(mode === 'today' ? 0 : 24)
+}, {immediate:true})
 watch(()=>props.data.updateTime,()=>{ if (!job) load(true) })
 watch(()=>props.paused, paused=>{ if(!paused)load(true) })
 function history(r) {
@@ -160,7 +180,7 @@ function analysisTrend(p) {
   if (!p) return
   level.value = p.fault > p.alarm ? 'FAULT' : 'ALARM'
   filter.state = ''
-  const base = tick(view.value.from)
+  const base = periodStart(view.value.from, stats.value.hourly)
   const step = stats.value.hourly ? HOUR : 24 * HOUR
   const i = stats.value.trend.indexOf(p)
   if (i < 0) return
@@ -172,8 +192,8 @@ function analysisTrend(p) {
 }
 function applyHourTarget(target) {
   if (!target || !view.value || !Number.isInteger(target.index)) return
-  const base = tick(view.value.from)
-  const step = HOUR
+  const base = periodStart(view.value.from, stats.value.hourly)
+  const step = stats.value.hourly ? HOUR : 24 * HOUR
   hours.value = -1
   a.value = stamp(base + target.index * step).slice(0,16).replace(' ','T')
   b.value = stamp(base + (target.index + 1) * step).slice(0,16).replace(' ','T')
@@ -245,6 +265,11 @@ nav button[aria-pressed=true] {color:#edfcff;box-shadow:0 3px #57dcff}
 footer { font-size:16px; color:var(--secondary); }
 .records {display:grid;grid-template-rows:44px repeat(var(--rows),minmax(0,1fr));min-height:0}
 .line {display:grid;align-items:center;grid-template-columns:110px minmax(0,1.42fr) 155px 155px 130px minmax(0,1fr) 94px;gap:14px;padding:0 14px;border-bottom:1px solid #142e45;font-size:18px;min-height:0}
+.mine-link { justify-content:flex-start; padding:7px 0; color:#bfeaff; background:none; border:0; }
+.row-detail { grid-column: 1/-1; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 26px; padding:12px 28px 16px 124px; border-bottom:1px solid #28506e; background:#081d31; }
+.row-detail div { display:grid; grid-template-columns:88px minmax(0,1fr); gap:10px; min-width:0; }
+.row-detail b { color:#8eb1cf; font-weight:400; }
+.row-detail span { overflow-wrap:anywhere; white-space:normal; color:#e2f3ff; }
 .line span,.line small {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.line div{min-width:0}.line small {margin-top:3px;color:#8eacc9;font-size:16px}.line time{font:500 21px var(--num);letter-spacing:.5px;color:#b5cde4}
 .line button {font-size:17px;background:none;color:#60dcff;border:none;padding:7px 0}.line:not(.headings):hover{background:#102c47}
 .line em{font-weight:500;line-height:1.6;font-style:normal;font-size:17px;color:#b1c9df;padding:0;margin-right:5px;display:inline-block}.ALARM em{color:#ff94a2}.FAULT em{color:#ffbd71}

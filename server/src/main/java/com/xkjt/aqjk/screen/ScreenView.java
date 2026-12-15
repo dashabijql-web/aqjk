@@ -46,7 +46,7 @@ public record ScreenView(String updateTime, String serverTime, String startedAt,
     public record GasRemovedRow(String removedAt, AlarmRow alarm) {}
 
     /** 甲烷 / CO 最高值：读数、那个测点自己的报警值、位置（读数是 0 时没有位置）。 */
-    public record GasNow(double value, Double alarm, String address) {}
+    public record GasNow(double value, Double alarm, String address, String sensorCode) {}
 
     public record GasPeak(int hour, String time, double value, String sensorCode, String address) {}
 

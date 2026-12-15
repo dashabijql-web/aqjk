@@ -50,7 +50,7 @@ final class GasDailyJob {
         this.detect = detect;
     }
 
-    @Scheduled(fixedDelay = 900000, initialDelay = 60000)
+    @Scheduled(fixedDelay = 7200000, initialDelay = 40000)
     void check() {
         if (!trial.daily() || !collect.enabled() || oracle.all().isEmpty() || !running.compareAndSet(false,true)) return;
         worker.execute(() -> {

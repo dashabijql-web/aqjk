@@ -304,7 +304,7 @@ public class ScreenProjector {
     }
 
     private static GasNow gasNow(GasAt g) {
-        return g == null ? null : new GasNow(g.value(), g.alarm(), g.address());
+        return g == null ? null : new GasNow(g.value(), g.alarm(), g.address(), g.sensor());
     }
 
     private static ScreenView.GasPeak gasPeak(GasPeak p) {

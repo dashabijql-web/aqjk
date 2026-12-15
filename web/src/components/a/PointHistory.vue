@@ -74,6 +74,7 @@
               <small v-if="gaps[tab]?.includes(a)" class="gap">矿上上报 · 报警期间无有效原始读数</small>
               <small v-else-if="a.source !== 'MINE'">{{ a.source === 'STAT' ? '平台统计补检' : '平台实时判定' }}</small>
               <p v-if="a.report?.reason">原因 {{ a.report.reason }}</p><p v-if="a.report?.handle">处置 {{ a.report.handle }}</p>
+              <button class="focus-event" @click="focusEvent(a)">聚焦 ±30m ›</button>
             </article>
             <p v-if="!table.events.length" class="empty">{{ table.alarmsLoaded ? '所选时段没有记录' : '报警快照尚未载入' }}</p>
           </div>
@@ -86,7 +87,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { AuthLost, fetchHistory, fetchPoints } from '../../api'
 import { unitText } from '../../utils/alarmText'
-import { loadHistoryPoints, canAdd, canZoomHistory, unsampledAlarms, historyPlot, mergeHistorySpans, downloadCsv, period, reviewPeriod, reviewSegments, rangeError, ranges, statusText, tick, HOUR, appendLive, updateEvents } from '../../utils/history'
+import { loadHistoryPoints, canAdd, canZoomHistory, unsampledAlarms, historyPlot, mergeHistorySpans, downloadCsv, period, reviewPeriod, reviewSegments, rangeError, ranges, statusText, tick, stamp, HOUR, appendLive, updateEvents } from '../../utils/history'
 import HistoryChart from './HistoryChart.vue'
 const props = defineProps({ target: Object, data: Object, mine: Object, mock: Boolean, link: Object })
 const emit = defineEmits(['lost'])
@@ -95,7 +96,9 @@ const hours = ref(props.target.review ? -2 : props.target.alarm ? 0 : 24)
 const offset = ref(0)
 const segments = computed(() => hours.value === -2 ? reviewSegments(props.target.review) : 0)
 const trial = computed(()=>hours.value===-2 && props.target.review?.rule==='GAS_TRIAL' ? props.target.review : null)
+const eventMarker = ref(null)
 const marker = computed(() => {
+  if (eventMarker.value) return eventMarker.value
   const r = props.target.review
   if (hours.value === -2 && r?.rule === 'FAN_GAS') return {sensorCode:r.sensorCode, time:r.start, kind:r.rule}
   if (hours.value === 0 && main.value) {
@@ -146,6 +149,19 @@ function backToLatest() {
   hoveredTime.value = null
   page.value = 1
   nextTick(() => rowRefs.get(table.value?.series.rows.at(-1)?.time)?.scrollIntoView({ block:'start', behavior:'smooth' }))
+}
+function focusEvent(event) {
+  const start = tick(event.start)
+  const end = tick(event.end || event.start)
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return
+  const a = stamp(start - 30 * 60 * 1000)
+  const b = stamp(end + 30 * 60 * 1000)
+  hours.value = -1
+  custom.value = false
+  from.value = a; to.value = b
+  begin.value = a.replace(' ', 'T'); finish.value = b.replace(' ', 'T')
+  eventMarker.value = { sensorCode: main.value?.point.code, time: event.start, kind: event.type === '007' ? 'STAT' : 'EVENT' }
+  load()
 }
 watch(tab, () => { page.value = 1 })
 watch(pages, n => { if (page.value > n) page.value = n })
@@ -275,6 +291,7 @@ watch(() => props.data, async data => {
 </script>
 <style scoped>
 .history-page { grid-column: 1/-1; min-height:0; display:grid; grid-template-rows: 74px 78px 414px minmax(0,1fr); gap: 9px; color:#c0d9f1; font-size:17px; }
+.focus-event { color: #7be6ff; background: transparent; border: 0; padding: 4px 0; cursor: pointer; }
 .heading,.keyline,.ranges,.checks,.key,.foot,.legend,h3,article div,.options button,.custom {display:flex;align-items:center}
 .heading,.foot,.options button {justify-content:space-between}
 .identity,.key,.key span,.options button span,.panels section {min-width:0}

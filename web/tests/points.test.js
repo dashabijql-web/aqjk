@@ -55,3 +55,14 @@ test('通讯与供电均已知且正常才显示正常；一项异常不被另�
   expect(stationLevel({ ...ok, power: '直流供电' })).toBe('warn')
   expect(stationLevel({ communication: '通讯中断', power: '未知' })).toBe('warn')
 })
+
+test('同状态同组模拟量按当前读数降序，开关量仍按编码稳定排序', () => {
+  const rows = pointRows([
+    { code: 'MN03', type: '0004', kind: 'co', analog: true, value: 3.2 },
+    { code: 'MN01', type: '0004', kind: 'co', analog: true, value: 8.1 },
+    { code: 'MN02', type: '0004', kind: 'co', analog: true, value: 0 },
+    { code: 'KG02', type: '1004', kind: 'onoff', analog: false, value: 1 },
+    { code: 'KG01', type: '1004', kind: 'onoff', analog: false, value: 2 },
+  ], '', '', '')
+  expect(rows.map(p => p.code)).toEqual(['MN01', 'MN03', 'MN02', 'KG01', 'KG02'])
+})

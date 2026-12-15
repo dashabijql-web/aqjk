@@ -5,6 +5,10 @@ export const states = { live: '进行中', done: '已恢复', missing: '未闭�
 export const names = r => [...new Set(r.items.map(i => i.name))]
 export const reports = (r, key) => [...new Set(r.items.map(i => i.report?.[key]).filter(Boolean))].join(' / ')
 export const statOnly = r => !!r.items?.length && r.items.every(item => item.estimated)
+export function periodStart(value, hourly) {
+  const text = String(value || '').replace('T', ' ')
+  return tick(hourly ? `${text.slice(0, 13)}:00:00` : `${text.slice(0, 10)} 00:00:00`)
+}
 export const seconds = r => r.end && !r.missingEnd && !r.ongoing && !r.items?.some(item => item.estimated) ? (tick(r.end) - tick(r.start)) / 1000 : null
 export const state = r => [r.ongoing && '进行中', r.missingEnd && '未收结束', r.end && (statOnly(r) ? '统计补检' : '已恢复')].filter(Boolean).join(' · ')
 export function duration(s) {

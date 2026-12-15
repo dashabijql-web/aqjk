@@ -77,7 +77,7 @@
     </div>
 
     <DrillFrame v-if="drilling" :center="center" :alarm-hour="alarmHourTarget" :target="historyTarget" @alarm="alarmHistory" @history="pointHistory" @back="historyTarget = null" @overview="historyTarget = null; pointsKind = null" :mine="detailMine" :data="data" :link="link" :db="H.byDb.value[detailMine?.db]"
-      :mock="mock" :points-kind="pointsKind" @points="pointsKind = $event" @lost="$emit('lost', $event)"
+      :mock="mock" :points-kind="pointsKind" @points="pointsKind = $event" @mine="openAlarmMine" @back-center="detailCode = null" @lost="$emit('lost', $event)"
       @change="changeMine" @close="closeMine" />
 
     <!-- 报警时刻（④）：四边红晕 + 横幅（只给甲烷、CO 超限） -->
@@ -268,6 +268,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onVis)
 })
 
+
 // ---- 自动巡视：按名册顺序轮流看；鼠标放在名册、巡视卡、地图矿点上时暂停；点哪个矿就看哪个 ----
 // 停多久（2026-12-09，第四轮评审方案 B）：有进行中报警的矿 20 秒，其余 12 秒（原来一律 15 秒）；手动点选后至少 30 秒。
 // 每换一个矿（或暂停结束）按这个矿重新计时，巡视卡底下的进度条用同一个数，切换的时刻和进度条走满对得上
@@ -297,6 +298,13 @@ function openCenter(mode = 'default') {
 const historyTarget = ref(null)
 watch(detailMine, m => { if (!m) { detailCode.value = null; historyTarget.value = null } })
 function pointHistory(p) {
+  const mineCode = p.mineCode || detailCode.value || focus.value
+  if (!mineCode || !data.value?.mines.some(m => m.code === mineCode) || !p.code) return
+  if (detailCode.value !== mineCode) {
+    center.value = null
+    pointsKind.value = null
+    detailCode.value = mineCode
+  }
   historyTarget.value = { code: p.code, address: p.address, at: p.at, key: `${p.code}|${p.at || ''}`, review: p.review }
 }
 function alarmHistory(a) {
@@ -308,6 +316,13 @@ function alarmHistory(a) {
   popClose()
   am.close()
   historyTarget.value = { code:a.sensorCode, address:a.address, alarm:a, key:`${a.mineCode}-${a.id}` }
+}
+function openAlarmMine(target) {
+  const code = typeof target === 'string' ? target : target?.mineCode || data.value?.mines.find(m => m.name === target?.name)?.code
+  if (!center.value || !data.value?.mines.some(m => m.code === code)) return
+  historyTarget.value = null
+  pointsKind.value = null
+  detailCode.value = code
 }
 function alarmHour(hour) {
   if (!hour || hour.alarm == null && hour.fault == null) return
@@ -350,6 +365,24 @@ const hovering = computed(() => brief.open.value || drilling.value || hoverMap.v
 const paused = computed(() => hovering.value || userPaused.value)
 const focusIndex = computed(() => Math.max(0, data.value?.mines.findIndex((m) => m.code === focus.value) ?? 0))
 const focusMine = computed(() => data.value?.mines.find((m) => m.code === focus.value) || null)
+
+const drillDone = ref(false)
+watch(data, current => {
+  if (drillDone.value || !current) return
+  const raw = Q.get('drill')
+  drillDone.value = true
+  if (!raw) return
+  const [kind, value = ''] = raw.split(':', 2)
+  const mine = value && current.mines.find(m => m.code === value || m.name === value || m.fullName === value || m.name?.includes(value))
+  if (kind === 'mine' && mine) openMine(mine.code)
+  else if (kind === 'points' && mine) openPoints(mine.code)
+  else if (kind === 'alarms') openCenter(value === 'analytics' ? 'analytics' : 'default')
+  else if (kind === 'brief') openBrief()
+  else if (kind === 'history' && value) {
+    const owner = current.mines.find(m => value.startsWith(m.code))
+    if (owner) { openMine(owner.code); historyTarget.value = { code: value, address: '书签测点', key: `url:${value}` } }
+  }
+}, { immediate: true })
 
 // 截图用：?focus=矿名或编码 指定先看哪个矿；?still=1 不自动轮换；?popover=all 一打开就钉住全集团的报警浮框，?popover=矿名 钉住这个矿的（从巡视卡打开的位置）
 const STILL = Q.has('still')

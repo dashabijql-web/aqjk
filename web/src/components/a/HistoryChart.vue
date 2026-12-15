@@ -72,7 +72,7 @@ function option() {
       const trial = props.trial
       if (trial && trial.sensorCode === point.code && tick(trial.time) >= lo && tick(trial.time) < hi) {
         line.markLine ??= { symbol:'none', silent:true, data:[] }
-        const label = { A:'读数突升', STAT:'统计极值时刻', B:'5分钟尖峰', FAN_GAS:'局扇矿报', PEAK:'小时峰值' }[trial.kind]
+        const label = { A:'读数突升', B:'5分钟尖峰', FAN_GAS:'局扇矿报', PEAK:'小时峰值', EVENT:'事件起点', STAT:'统计极值时刻' }[trial.kind]
         line.markLine.data.push({ xAxis:tick(trial.time), lineStyle:{color:'#96c7ff',type:'dashed',width:1.5},
           label:{formatter:`${label}  ${trial.time.slice(11)}`,position:'end',fontSize:15,color:'#b4d9ff'} })
       }

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, test, expect } from 'vitest'
 import { unzipSync, strFromU8 } from 'fflate'
 import { workbook } from '../src/utils/alarmExcel'
 import { prepare, selectRows, summary, analyze, seconds, state, rowDuration } from '../src/utils/alarmCenter'
@@ -81,4 +81,10 @@ it('非整点起始时刻之前的报警不混入第一小时，排名跳到时�
   expect(stats.trend[0].alarm).toBe(2)
   expect(stats.points[0].count).toBe(2)
   expect(stats.points[0].row.start).toBe(recent.start)
+})
+
+test('统计下钻按小时或自然日整点截断', async () => {
+  const { periodStart } = await import('../src/utils/alarmCenter')
+  expect(periodStart('2026-12-10 16:42:18', true)).toBe(periodStart('2026-12-10 16:00:00', true))
+  expect(periodStart('2026-12-10 16:42:18', false)).toBe(periodStart('2026-12-10 00:00:00', false))
 })

@@ -19,7 +19,20 @@ export function pointRows(points, kind, status, input, station = '') {
   return points.filter(p => (!kind || groupOf(p) === kind) && (!station || station === p.station)
     && (!status || (status === 'event' ? p.level : status === 'missing' ? p.unavailable : p.calibrationWindow))
     && (!q || [p.code, p.address, p.name, p.type, p.station].some(v => v?.toLowerCase().includes(q))))
-    .sort((a, b) => rank(a) - rank(b) || a.code.localeCompare(b.code))
+    .sort((a, b) => {
+      const byStatus = rank(a) - rank(b)
+      if (byStatus) return byStatus
+      if (groupOf(a) === groupOf(b)) {
+        const av = a.analog && Number.isFinite(Number(a.value)) ? Number(a.value) : null
+        const bv = b.analog && Number.isFinite(Number(b.value)) ? Number(b.value) : null
+        if (av != null && bv != null && av !== bv) return bv - av
+        if (av != null && bv == null) return -1
+        if (av == null && bv != null) return 1
+      }
+      // 模拟量优先于同一状态下的开关量，便于先找到有浓度读数的测点。
+      if (Boolean(a.analog) !== Boolean(b.analog)) return a.analog ? -1 : 1
+      return a.code.localeCompare(b.code) || String(a.address || '').localeCompare(String(b.address || ''))
+    })
 }
 
 export function pointLimit(p) {

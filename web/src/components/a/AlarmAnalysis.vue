@@ -35,7 +35,14 @@ const trendChart = useChart(trend, () => {
     series:[['alarm','报警','#ff6279'],['fault','故障','#ffb657']].map(([key,name,color]) => ({type:'line',name,color,symbol:'circle',symbolSize:4,
       data:trend.map(p => p[key]),areaStyle:{color:{type:'linear',x:0,y:0,x2:0,y2:1,colorStops:[{offset:0,color:color+'42'},{offset:1,color:color+'00'}]}},lineStyle:{width:2.6}})) }
 }, () => props.stats, chart => {
-  chart.on('click', p => props.stats.trend[p.dataIndex] && emit('trend', props.stats.trend[p.dataIndex]))
+  chart.getZr().on('click', event => {
+    const point = [event.offsetX, event.offsetY]
+    if (!chart.containPixel({ gridIndex: 0 }, point)) return
+    const converted = chart.convertFromPixel({ xAxisIndex: 0 }, point)
+    const raw = Array.isArray(converted) ? converted[0] : converted
+    const index = Number(raw)
+    if (Number.isFinite(index)) { const row = props.stats.trend[Math.max(0, Math.min(props.stats.trend.length - 1, Math.round(index)))] ; if (row) emit('trend', row) }
+  })
   chart.getZr().on('dblclick', () => resetZoom(chart))
 })
 const mixChart = useChart(mix, () => {

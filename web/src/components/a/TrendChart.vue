@@ -82,9 +82,18 @@ const { replay } = useChart(el, () => ({
     },
   ],
 }), () => props.trend, chart => {
-  chart.on('click', p => {
-    const point = props.trend[p.dataIndex]
-    if (point) emit('hour', { ...point, index: p.dataIndex })
+  const indexAt = event => {
+    const point = [event.offsetX, event.offsetY]
+    if (!chart.containPixel({ gridIndex: 0 }, point)) return -1
+    const converted = chart.convertFromPixel({ xAxisIndex: 0 }, point)
+    const raw = Array.isArray(converted) ? converted[0] : converted
+    const index = Number(raw)
+    return Number.isFinite(index) ? Math.max(0, Math.min(props.trend.length - 1, Math.round(index))) : -1
+  }
+  chart.getZr().on('click', event => {
+    const index = indexAt(event)
+    const point = props.trend[index]
+    if (point) emit('hour', { ...point, index })
   })
   chart.getZr().on('dblclick', () => resetZoom(chart))
 })

@@ -49,7 +49,7 @@ public class GasTrial {
     @Autowired
     public GasTrial(LocalDb local, JsonMapper json, AqjkProperties props, @Value("${aqjk.review.trial-file:}") String file,
             @Value("${aqjk.review.trial-archive:}") String archive,
-            @Value("${aqjk.review.trial-daily:false}") boolean daily) {
+            @Value("${aqjk.review.trial-daily:true}") boolean daily) {
         this.daily = daily;
         table = daily ? "gas_trial_daily" : "gas_trial";
         this.local = local;

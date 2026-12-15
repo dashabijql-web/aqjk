@@ -3,10 +3,11 @@
     <header v-if="target || center" class="trail">
       <button @click="$emit('close')"><svg viewBox="0 0 24 24"><path d="m11 5-7 7 7 7m-7-7h16" /></svg>全国大屏</button><i/>
       <button v-if="center && target" @click="$emit('back')">报警中心</button>
+      <button v-else-if="center && mine" @click="$emit('back-center')">报警中心</button>
       <strong v-else-if="center">报警中心</strong>
       <button v-else @click="$emit('overview')">{{ mine.fullName }}</button>
       <template v-if="pointsKind !== null"><i/><button @click="$emit('back')">全矿测点</button></template><template v-if="target"><i/><strong>测点历史</strong></template>
-      <button class="prev" @click="$emit(target ? 'back' : 'close')"><svg viewBox="0 0 24 24"><path d="m9 5-6 6 6 6m-6-6h12q6 0 6 8"/></svg>返回</button>
+      <button class="prev" @click="$emit(target ? 'back' : center && mine ? 'back-center' : 'close')"><svg viewBox="0 0 24 24"><path d="m9 5-6 6 6 6m-6-6h12q6 0 6 8"/></svg>返回</button>
       <button class="close" :aria-label="target ? '关闭测点历史' : '关闭报警中心'" @click="$emit('close')"><svg viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></svg></button>
     </header>
     <header v-else>
@@ -20,8 +21,8 @@
     </header>
 
     <PointHistory v-if="target" :key="target.key" :target="target" :mine="mine" :data="data" :link="link" :mock="mock" @lost="$emit('lost',$event)" />
-    <AlarmCenter v-if="center" v-show="!target" :paused="!!target" :mode="center" :hour-target="alarmHour" :data="data" :link="link" :mock="mock"
-      @history="$emit('alarm', $event)" @lost="$emit('lost', $event)" />
+    <AlarmCenter v-if="center" v-show="!target && !mine" :paused="!!target || !!mine" :mode="center" :hour-target="alarmHour" :data="data" :link="link" :mock="mock"
+      @history="$emit('alarm', $event)" @mine="$emit('mine', $event)" @lost="$emit('lost', $event)" />
     <MineOverview v-else :target="target" :mock="mock" :points-kind="pointsKind" :mine="mine" :data="data" :link="link" :db="db"
       @alarm="$emit('alarm', $event)" @history="$emit('history', $event)" @points="$emit('points', $event)" @lost="$emit('lost', $event)" />
   </section>
@@ -33,7 +34,7 @@ import MineOverview from './MineOverview.vue'
 import AlarmCenter from './AlarmCenter.vue'
 defineProps({ target: Object, alarmHour: Object, mock: Boolean, mine: Object, data: Object, db: Object, link: Object,
   center: String, pointsKind: { type: String, default: null } })
-defineEmits(['change', 'close', 'points', 'lost', 'history', 'alarm', 'back', 'overview'])
+defineEmits(['change', 'close', 'points', 'lost', 'history', 'alarm', 'mine', 'back', 'back-center', 'overview'])
 const dialog = ref(null)
 onMounted(() => dialog.value.focus({ preventScroll: true }))
 </script>

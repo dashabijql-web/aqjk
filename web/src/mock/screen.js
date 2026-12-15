@@ -532,10 +532,10 @@ function snapshot() {
     // CO：有进行中的 CO 超限就取它，否则平时是 0，个别矿偶尔有一点
     const coLive = mineLive.find((e) => e.gas)
     let co = { value: 0, alarm: null, address: null }
-    if (coLive) co = { value: coValue(coLive, now), alarm: coLive.alarmValue, address: coLive.address }
+    if (coLive) co = { value: coValue(coLive, now), alarm: coLive.alarmValue, address: coLive.address, sensorCode: coLive.sensorCode || mockGasPoint(m, 'co')?.sensorCode }
     else if (CO_BLIP[m.code] && rand() < 0.3) {
       const [addr, am, mx] = CO_BLIP[m.code]
-      co = { value: 1 + Math.floor(rand() * mx), alarm: am, address: addr }
+      co = { value: 1 + Math.floor(rand() * mx), alarm: am, address: addr, sensorCode: mockGasPoint(m, 'co')?.sensorCode }
     }
     const [sensors, sensorsOnline] = SENSORS[m.code]
     const al = !d.alNever // 报警载入了
@@ -557,7 +557,7 @@ function snapshot() {
       alarmToday: al ? today.filter((r) => r.level === 'alarm').length : null,
       faultToday: al ? today.filter((r) => r.level === 'fault').length : null,
       // 最高值所在测点和它自己的报警值（读数是 0 时不写位置）
-      ch4At: offline ? null : { value: ch4, alarm: ch4Alarm, address: ch4 > 0 ? ch4Addr : null },
+      ch4At: offline ? null : { value: ch4, alarm: ch4Alarm, address: ch4 > 0 ? ch4Addr : null, sensorCode: ch4 > 0 ? mockGasPoint(m, 'ch4')?.sensorCode : null },
       coAt: offline ? null : co,
       ch4Trend: d.statsNever ? NULLS24 : state.ch4Trend[m.code],
       coTrend: d.statsNever ? NULLS24 : coTrendOf(m.code, now),

@@ -110,6 +110,7 @@ class GasTrialTest {
     @Test void 单日未知状态断开_前后沿不算覆盖_跨日突升算当日() {
         var window = new GasWindow(LocalDate.parse("2026-12-13"),1,props.mines());
         for (var m : List.of(A,B)) window.point(m,m+"A","CO","回风",24d,"ppm",AS_OF);
+        for (int i=0; i<30; i++) window.sample(A+"A",-1800 + i * 60,"0",1d);
         window.sample(A+"A",-60,"0",1d);
         window.sample(A+"A",0,"0",6d);
         window.sample(A+"A",20,null,0d);

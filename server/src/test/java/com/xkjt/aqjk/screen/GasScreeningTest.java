@@ -23,12 +23,13 @@ class GasScreeningTest {
         for(int h=-7;h<=24;h++) engine.closeHour(h);
         return engine.finish();
     }
-    @Test void 突升跨日间隔恰好90秒_冲突断开_到报警上限不列() {
+    @Test void 突升跨日间隔恰好90秒_冲突断开_前后十五分钟触及报警线不列() {
         var p=engine();
+        for (int i=0; i<30; i++) p.sample(-1800 + i * 60, 0, .1);
         p.sample(-90,0,.1);p.sample(0,0,.3);p.sample(0,0,.3);
         p.sample(30,0,.4);p.sample(30,0,.7);p.sample(90,0,.8);p.sample(150,0,1d);
         p.sample(200,0,.1);p.sample(291,0,.6);
-        assertThat(finish(p)).singleElement().matches(r->r.kind().equals("A") && r.equal() && r.start().equals("2026-12-11 23:58:30"));
+        assertThat(finish(p)).isEmpty();
         assertThat(p.pairs).isEqualTo(3);
     }
     @Test void 尖峰按校正时刻归日_相邻段和前后遮挡() {

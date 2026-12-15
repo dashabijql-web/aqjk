@@ -345,3 +345,12 @@ test('长曲线保留孤立的零值，断口及连续线段不加点', async ()
   const marks = historySymbols(mixed)
   expect(mixed.map((p,i)=>marks.symbol(p.value,{dataIndex:i})).filter(s=>s==='circle')).toHaveLength(1)
 })
+
+test('B.4 状态位显示中文徽标', async () => {
+  const { statusText } = await import('../src/utils/history')
+  expect(statusText({ status: 1 })).toBe('超限')
+  expect(statusText({ status: 2 })).toBe('断电')
+  expect(statusText({ status: 3 })).toBe('超限 · 断电')
+  expect(statusText({ status: 128 })).toBe('故障')
+  expect(statusText({ status: 4 })).toBe('标校')
+})

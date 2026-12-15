@@ -29,12 +29,12 @@
           <template #sub><span v-if="db && db.stats !== 'ok'" class="unknown">统计{{ db.statsText }}</span><span v-else>近 24 小时 · 每小时最高值</span></template>
         </WingTitle>
         <h3>
-          <button v-for="g in gases" :key="g.key" :aria-label="g.name" :aria-pressed="g.key === 'ch4'" :class="{ dim: link || mine.dq?.rtFrozen }">
+          <button v-for="g in gases" :key="g.key" :aria-label="g.name" :disabled="!g.at?.sensorCode" :class="{ dim: link || mine.dq?.rtFrozen, clickable: !!g.at?.sensorCode }" @click="g.at?.sensorCode && $emit('history', { mineCode: mine.code, code: g.at.sensorCode, address: g.at.address })">
             <SensorIcon class="sensor" :kind="g.key" />
             <span class="gas-info">{{ g.name }}最高值<span v-if="g.at?.value > 0 && g.at.alarm > 0"> · 报警值 {{ g.at.alarm }} {{ g.unit }}</span>
               <strong :class="{ alarm: g.at?.alarm > 0 && g.at.value >= g.at.alarm }">{{ g.at?.value ?? '—' }} <small>{{ g.unit }}</small></strong>
             </span>
-            <span class="where" :title="g.at?.address">{{ g.at?.address }}</span>
+            <span class="where" :title="g.at?.address">{{ g.at?.address }}<small v-if="g.at?.sensorCode">查曲线 ›</small></span>
           </button>
         </h3>
         <div class="gas-charts">
@@ -222,11 +222,12 @@ strong small { color: #94b4d3; font-size: 24px; }
 :is(.main, .events) :deep(.wt .s) { font-size: 16px; color: #8baaca; }
 h3 { display: flex; gap: 26px; font: 18px var(--cn); }
 h3 button { flex: 1; min-width: 0; justify-content: flex-start; gap: 16px; text-align: left; padding: 10px 18px; border-bottom: 1px solid #18304b; }
-h3 button[aria-pressed=true] { background: linear-gradient(100deg, #0a2846b3, #091c3644); border-color: #2bbde0; color: #c3f5ff; }
+h3 button.clickable { background: linear-gradient(100deg, #0a2846b3, #091c3644); border-color: #2bbde0; color: #c3f5ff; }
 h3 button svg { width: 46px; height: 46px; flex: none; color: #77dfff; }
 .gas-info { flex: none; }
 .gas-info > span { color: #8cabc9; font-size: 16px; }
 .gas-info strong { font-size: 40px; }
+.where small { display:block; color:#61defb; margin-top:3px; }
 .where { margin-left: auto; max-width: 246px; font-size: 16px; line-height: 1.6; color: #98b2d0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .gas-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
 .chart { height: 270px; min-width: 0; }
@@ -300,6 +301,6 @@ article::before { content:''; position:absolute; left:0; top:13px; height:25px; 
 .trend :deep(.wt)::before,.trend :deep(.wt)::after,.trend :deep(.wt .mark) { display:none; }
 .trend :deep(.wt) { margin-bottom:2px; }
 .trend h3 button { padding-block:7px; }
-.trend h3 button[aria-pressed=true] { background:linear-gradient(90deg,#0e304d,#0b223930); }
+.trend h3 button.clickable { background:linear-gradient(90deg,#0e304d,#0b223930); }
 .coverage strong { font-size:49px; }
 </style>
