@@ -55,7 +55,7 @@ class AnomalyEngineTest {
         String sPairCh4 = XINAN + "01MN000103";
 
         AnomalyProperties props = new AnomalyProperties(true, 120, 5, 5, 120,
-                List.of(new AnomalyProperties.FanGasPair(XINAN, sFan, sPairCh4, 0.15, 15)));
+                List.of(new AnomalyProperties.FanGasPair(XINAN, sFan, sPairCh4, 0.15, 15)), 30);
         AnomalyEngine engine = new AnomalyEngine(props, rules());
 
         // T = 11:00：死数测点报 0.37%，正常零基线甲烷报 0.00%，局扇刚停、关联甲烷 0.10%

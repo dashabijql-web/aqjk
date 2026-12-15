@@ -7,6 +7,7 @@ describe('alarmBaseline 与静音升级判定', () => {
     expect(sensorOf('62082300920101MN00040039|001|2026-12-12 10:00:00')).toBe('62082300920101MN00040039')
     expect(sensorOf('RT|62082300920101MN00040039|HIGH|2026-12-12 10:00:00')).toBe('62082300920101MN00040039')
     expect(sensorOf('STAT|62082300920101MN00040039|HIGH|2026-12-12 10:00:00')).toBe('62082300920101MN00040039')
+    expect(sensorOf('PAIR|652923021507|LOCAL|110505材料巷掘进面|2026-12-15 11:20:00')).toBe('652923021507|LOCAL|110505材料巷掘进面')
     expect(sensorOf('demo-1')).toBeNull()
 
     expect(keyOf({ id: 'RT|S1|HIGH|t1', mineCode: 'm1', address: 'a', type: '001' })).toBe('S1|001')

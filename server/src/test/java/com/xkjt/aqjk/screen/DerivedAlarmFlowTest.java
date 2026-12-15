@@ -215,7 +215,7 @@ class DerivedAlarmFlowTest {
     void 没开就不判() {
         DetectProperties off = new DetectProperties(false, Duration.ofSeconds(90), Duration.ofMinutes(3), Duration.ofMinutes(30),
                 Duration.ofMinutes(6), Duration.ofMinutes(2), Duration.ofSeconds(90), Duration.ofSeconds(60), "R1", Duration.ofMinutes(2),
-                Duration.ofHours(48), Duration.ofMinutes(5), Duration.ofSeconds(60), Map.of());
+                Duration.ofHours(48), Duration.ofMinutes(5), Duration.ofSeconds(60), Map.of(), true, Duration.ofSeconds(15));
         DbCollector c = new DbCollector("sg", "陕甘库", Fx.SG_MINES, src, Fx.rules(), CollectProperties.defaults(), off, store, clock,
                 Runnable::run, snap::set);
         reading(1.5, 0);

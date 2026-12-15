@@ -28,6 +28,8 @@ import com.xkjt.aqjk.screen.AlarmTally.Merge;
 import com.xkjt.aqjk.screen.Codes;
 import com.xkjt.aqjk.screen.CollectProperties;
 import com.xkjt.aqjk.screen.DbSnapshot;
+import com.xkjt.aqjk.screen.DetectProperties;
+import com.xkjt.aqjk.screen.FanGroups;
 import com.xkjt.aqjk.screen.MineFacts;
 import com.xkjt.aqjk.screen.MineFacts.LiveAlarm;
 import com.xkjt.aqjk.screen.Rows;
@@ -61,14 +63,16 @@ public class AlarmCenterService {
     private final DrillOraclePort port;
     private final CollectProperties collectProps;
     private final TallyProperties tallyProps;
+    private final DetectProperties detectProps;
     private final Map<String, Mine> mineMeta;
 
     public AlarmCenterService(ScreenCache cache, DrillOraclePort port, CollectProperties collectProps,
-            TallyProperties tallyProps, AqjkProperties props) {
+            TallyProperties tallyProps, DetectProperties detectProps, AqjkProperties props) {
         this.cache = cache;
         this.port = port;
         this.collectProps = collectProps;
         this.tallyProps = tallyProps;
+        this.detectProps = detectProps;
         Map<String, Mine> m = new LinkedHashMap<>();
         if (props.mines() != null) props.mines().forEach(x -> m.put(x.code(), x));
         this.mineMeta = m;
@@ -115,6 +119,7 @@ public class AlarmCenterService {
         Map<String, Sensor> sensorByCode = new HashMap<>();
         Set<String> liveKeys = new HashSet<>();
         Map<String, LiveAlarm> liveByKey = new HashMap<>();
+        Set<String> offlineMines = new HashSet<>();
         boolean cacheCoversAll = !snaps.isEmpty();
 
         for (DbSnapshot s : snaps) {
@@ -122,11 +127,20 @@ public class AlarmCenterService {
                 cacheCoversAll = false;
             }
             for (MineFacts mf : s.mines().values()) {
+                if (mf.offline()) offlineMines.add(mf.code());
                 for (Sensor pt : mf.pointRows()) sensorByCode.put(pt.code(), pt);
                 if (mf.ongoing() != null) {
                     for (LiveAlarm la : mf.ongoing()) {
                         liveKeys.add(la.event().key());
                         liveByKey.put(la.event().key(), la);
+                    }
+                }
+                if (q.raw() && !mf.offline() && mf.suppressedEvents() != null) {
+                    for (AlarmEvent se : mf.suppressedEvents()) {
+                        if (!se.ended()) {
+                            Sensor pt = sensorByCode.get(se.sensor());
+                            if (pt != null && Codes.T_OVER.equals(pt.warn())) liveKeys.add(se.key());
+                        }
                     }
                 }
             }
@@ -136,8 +150,8 @@ public class AlarmCenterService {
         LocalDateTime chainFrom = q.from().toLocalDate().atStartOfDay();
         boolean fromCache = cacheCoversAll && !chainFrom.isBefore(refNow.minusHours(collectProps.eventHours()));
         List<AlarmEvent> events = fromCache
-                ? collectFromCache(snaps)
-                : collectFromOracleAndSqlite(scope, chainFrom, q.to(), sensorByCode, cache.rules());
+                ? collectFromCache(snaps, q.raw())
+                : collectFromOracleAndSqlite(scope, chainFrom, q.to(), sensorByCode, liveKeys, offlineMines, refNow, q.raw(), cache.rules());
 
         return assemble(scope, events, liveKeys, liveByKey, refNow, q, page, pageSize, fromCache);
     }
@@ -182,8 +196,10 @@ public class AlarmCenterService {
                     durSum += r.durationSeconds();
                     durCnt++;
                 }
-                String catKey = r.type() + "|" + r.sensorTypeName();
-                catMap.computeIfAbsent(catKey, k -> new CategoryAcc(r.typeName() + " · " + r.sensorTypeName(), r.type(), r.sensorTypeName())).count++;
+                String catKey = r.type() + "|" + r.typeName() + "|" + r.sensorTypeName();
+                String catLabel = ("局扇同停".equals(r.typeName()) || "主扇同停".equals(r.typeName()))
+                        ? r.typeName() : (r.typeName() + " · " + r.sensorTypeName());
+                catMap.computeIfAbsent(catKey, k -> new CategoryAcc(catLabel, r.type(), r.sensorTypeName())).count++;
                 SensorAcc sa = sensorMap.computeIfAbsent(r.sensor(), k -> new SensorAcc(r.mine(), r.mineName(), r.sensor(), r.address(), r.sensorTypeName()));
                 sa.alarmCount++;
                 if (sa.lastStart == null || r.start().compareTo(sa.lastStart) > 0) sa.lastStart = r.start();
@@ -277,9 +293,10 @@ public class AlarmCenterService {
             List<AlarmEvent> members = run.members();
             AlarmEvent first = members.get(0);
             AlarmEvent last = members.get(members.size() - 1);
-            // 挑主报警：优先进行中，其次超限(001) < 断电(002) < 馈电(003)
+            // 挑主报警：优先进行中，其次同停事件，再次超限(001) < 断电(002) < 馈电(003)
             AlarmEvent main = members.stream()
                     .min(Comparator.comparing((AlarmEvent e) -> !liveKeys.contains(e.key()))
+                            .thenComparing(e -> !e.isPairFan())
                             .thenComparing(AlarmEvent::type)
                             .thenComparing(AlarmEvent::start, Comparator.reverseOrder()))
                     .orElse(last);
@@ -315,7 +332,7 @@ public class AlarmCenterService {
             out.add(new AlarmRow(
                     main.key(), main.mine(), mine == null ? main.mine() : mine.name(), mine == null ? "" : mine.region(),
                     main.sensor(), main.sensorType(), SensorTypes.name(main.sensorType(), main.gas()),
-                    main.address(), main.type(), SensorTypes.eventTypeName(main.type(), main.sensorType()), companions, main.level().name(),
+                    main.address(), main.type(), SensorTypes.eventTypeName(main), companions, main.level().name(),
                     DbTime.fmt(main.start()), maxEnd == null ? null : DbTime.fmt(maxEnd), DbTime.fmt(first.start()),
                     ended, ongoing, carried, missingEnd, dur, displayVal, main.alarmValue(),
                     SensorTypes.unit(main.unit(), main.sensorType(), main.gas()), main.low(),
@@ -341,18 +358,20 @@ public class AlarmCenterService {
         return out;
     }
 
-    private List<AlarmEvent> collectFromCache(List<DbSnapshot> snaps) {
+    private List<AlarmEvent> collectFromCache(List<DbSnapshot> snaps, boolean raw) {
         List<AlarmEvent> out = new ArrayList<>();
         for (DbSnapshot s : snaps) {
             for (MineFacts mf : s.mines().values()) {
                 if (mf.events() != null) out.addAll(mf.events());
+                if (raw && mf.suppressedEvents() != null) out.addAll(mf.suppressedEvents());
             }
         }
         return out;
     }
 
     private List<AlarmEvent> collectFromOracleAndSqlite(AuthorizedMines scope, LocalDateTime from, LocalDateTime to,
-            Map<String, Sensor> sensorByCode, SensorRules rules) {
+            Map<String, Sensor> sensorByCode, Set<String> liveKeys, Set<String> offlineMines, LocalDateTime refNow,
+            boolean raw, SensorRules rules) {
         Map<String, List<Rows.Alarm>> grouped = new HashMap<>();
         for (Map.Entry<String, List<String>> entry : scope.byDb().entrySet()) {
             List<Rows.Alarm> rows = port.loadMinesAlarms(entry.getKey(), entry.getValue(), from, to);
@@ -392,8 +411,12 @@ public class AlarmCenterService {
                     best.ended(), address, unit, max, s == null ? null : s.alarmMax(), AlarmEvent.MINE, null, 1, false,
                     false, null, false, rep));
         }
-        // 并入本机库平台判出且未对上矿上记录的报警
+        // 并入本机库平台判出且未对上矿上记录（含同停 NOT_APPLICABLE）的报警
         out.addAll(cache.loadDerivedEvents(scope, from, to));
+        if (!raw && detectProps != null && detectProps.enabled() && detectProps.fanDualStopEnabled() && !sensorByCode.isEmpty()) {
+            FanGroups.Index fanIndex = FanGroups.build(sensorByCode.values(), rules);
+            return FanGroups.filterEvents(out, fanIndex, sensorByCode, liveKeys, Set.of(), offlineMines, refNow, rules).formal();
+        }
         return out;
     }
 

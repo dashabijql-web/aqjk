@@ -9,6 +9,8 @@ export function what(a) {
   return whatMain(a) + (a.companions || []).map((t) => '·' + (ALARM_TYPES[t]?.name || t)).join('') // 一起报的："CO超限·断电"
 }
 function whatMain(a) {
+  if (a.source === 'PAIR_LOCAL_FAN') return '局扇同停'
+  if (a.source === 'PAIR_MAIN_FAN') return '主扇同停'
   if (a.type === '001' && typeof a.value === 'string') return a.sensorName === '烟雾' ? '有烟雾' : (SHORT[a.sensorName] || a.sensorName) + a.value
   if (a.sensorName === '分站') return a.typeName // "基站不通""基站断电"本身就是说分站
   return (SHORT[a.sensorName] || a.sensorName) + a.typeName
@@ -21,6 +23,9 @@ export const valueText = (a) => (a.value == null ? '' : typeof a.value === 'numb
 // ---- 3.11：平台判的、反复报的、读数不可信的怎么写（第十四轮第 6 题的标法，字照用户 12-11 改过的） ----
 // 来源小标：看 unreported（等够 90 秒矿上还没有记录），不看 source——等的时候什么都不加（用户定）
 export function srcTag(a) {
+  if (a.source === 'PAIR_LOCAL_FAN' || a.source === 'PAIR_MAIN_FAN') {
+    return { text: '主备同停', title: '该掘进面/风井的主备通风机全部停止运行超过 15 秒，由平台按成对规则实时判出' }
+  }
   if (!a.unreported) return null
   return a.source === 'STAT'
     ? { text: '统计', title: '由 5 分钟统计的最大、最小值判出，暂未收到矿上的报警记录' }
@@ -53,7 +58,10 @@ export function notRecovered(a) {
 }
 // 完整说法（鼠标悬停时看），一行一件事
 export function full(a) {
-  const out = [`${a.sensorName}${a.typeName}${typeof a.value === 'string' ? `（${a.value}）` : ''} · ${a.address}`]
+  const head = (a.source === 'PAIR_LOCAL_FAN' || a.source === 'PAIR_MAIN_FAN')
+    ? `${a.typeName} · ${a.address}`
+    : `${a.sensorName}${a.typeName}${typeof a.value === 'string' ? `（${a.value}）` : ''} · ${a.address}`
+  const out = [head]
   if (limitText(a)) out.push(`${isLost(a) ? '断线前峰值' : a.ongoing ? '读数' : a.low ? '最低' : '最高'} ${valueText(a)} · ${limitText(a)}`)
   if (a.repeatCount > 1) {
     out.push(a.ongoing ? `短时间内反复报，这是第 ${a.repeatCount} 次，第一次 ${hhmmss(a.firstStart)} 开始`

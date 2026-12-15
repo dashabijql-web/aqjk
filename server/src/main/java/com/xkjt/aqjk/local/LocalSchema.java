@@ -306,8 +306,43 @@ final class LocalSchema {
               created_at    INTEGER NOT NULL
             )""");
 
+    /**
+     * 第 7 版（局扇 / 主扇单机长停异常线索）：
+     * 扩展 anomaly_finding.rule_code 约束，新增 {@code SINGLE_FAN_LONG_STOP}（成对风机单台停机超 30 分钟且备机运行中），
+     * 迁移在同一事务内原子重建表并保留全部既有线索。
+     */
+    private static final List<String> V7 = List.of(
+            """
+            CREATE TABLE anomaly_finding_v7 (
+              id           INTEGER PRIMARY KEY AUTOINCREMENT,
+              finding_uid  TEXT    NOT NULL UNIQUE,
+              mine_code    TEXT    NOT NULL CHECK (length(mine_code) = 12),
+              sensor_code  TEXT,
+              address      TEXT    NOT NULL DEFAULT '',
+              rule_code    TEXT    NOT NULL CHECK (rule_code IN ('DEAD_VALUE', 'FREQUENT_BREAK', 'REPEATED_OVER', 'FAN_STOP_GAS_RISE', 'UPLOAD_BLACKOUT', 'SINGLE_FAN_LONG_STOP')),
+              severity     TEXT    NOT NULL CHECK (severity IN ('HIGH', 'MEDIUM', 'LOW')),
+              title        TEXT    NOT NULL,
+              detail       TEXT    NOT NULL,
+              metric_value REAL,
+              metric_unit  TEXT    NOT NULL DEFAULT '',
+              occurred_at  TEXT    NOT NULL CHECK (length(occurred_at) = 19),
+              detected_at  INTEGER NOT NULL,
+              active       INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+              meta_json    TEXT
+            )""",
+            """
+            INSERT INTO anomaly_finding_v7 (id, finding_uid, mine_code, sensor_code, address, rule_code, severity,
+              title, detail, metric_value, metric_unit, occurred_at, detected_at, active, meta_json)
+            SELECT id, finding_uid, mine_code, sensor_code, address, rule_code, severity,
+              title, detail, metric_value, metric_unit, occurred_at, detected_at, active, meta_json
+            FROM anomaly_finding""",
+            "DROP TABLE anomaly_finding",
+            "ALTER TABLE anomaly_finding_v7 RENAME TO anomaly_finding",
+            "CREATE INDEX ix_af_mine_active ON anomaly_finding(mine_code, active, detected_at)",
+            "CREATE INDEX ix_af_rule ON anomaly_finding(rule_code, active)");
+
     /** 现在的版本 */
-    static final int LATEST = 6;
+    static final int LATEST = 7;
 
     /** 每一版在一个事务里建完（SQLite 的建表也能回滚），半途出错不会留下半套表。 */
     static void apply(JdbcTemplate jdbc, TransactionTemplate tx) {
@@ -316,7 +351,7 @@ final class LocalSchema {
 
     /** 升到 target 版为止（测试用它先造一个旧版本的库，再看升级）。 */
     static void apply(JdbcTemplate jdbc, TransactionTemplate tx, int target) {
-        List<List<String>> all = List.of(V1, V2, V3, V4, V5, V6);
+        List<List<String>> all = List.of(V1, V2, V3, V4, V5, V6, V7);
         tx.executeWithoutResult(s -> {
             Integer v = jdbc.queryForObject("PRAGMA user_version", Integer.class);
             int version = v == null ? 0 : v;

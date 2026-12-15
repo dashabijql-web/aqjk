@@ -4,14 +4,18 @@ import { what, typeText, srcTag, limitText, repeatText, notRecovered, endedDur, 
 describe('alarmText 报警展示口径与排序', () => {
   it('what 与 typeText 正确拼接开关量状态和伴生类型', () => {
     expect(what({ sensorName: '局部通风机', type: '001', typeName: '超限', value: '停' })).toBe('局扇停')
+    expect(what({ sensorName: '局部通风机', type: '001', typeName: '局扇同停', value: '同停', source: 'PAIR_LOCAL_FAN' })).toBe('局扇同停')
+    expect(what({ sensorName: '主通风机', type: '001', typeName: '主扇同停', value: '同停', source: 'PAIR_MAIN_FAN', companions: ['002'] })).toBe('主扇同停·断电')
     expect(what({ sensorName: '一氧化碳', type: '001', typeName: '超限', value: 60, companions: ['002'] })).toBe('CO超限·断电')
     expect(typeText({ typeName: '超限', companions: ['002', '003'] })).toBe('超限·断电·馈电异常')
   })
 
-  it('srcTag 仅在 unreported 为真时显示小标', () => {
+  it('srcTag 仅在 unreported 为真或主备同停时显示小标', () => {
     expect(srcTag({ source: 'REALTIME', unreported: false })).toBeNull()
     expect(srcTag({ source: 'REALTIME', unreported: true })?.text).toBe('实时值')
     expect(srcTag({ source: 'STAT', unreported: true })?.text).toBe('统计')
+    expect(srcTag({ source: 'PAIR_LOCAL_FAN', unreported: false })?.text).toBe('主备同停')
+    expect(srcTag({ source: 'PAIR_MAIN_FAN', unreported: false })?.text).toBe('主备同停')
   })
 
   it('limitText、repeatText、notRecovered、endedDur 口径正确', () => {

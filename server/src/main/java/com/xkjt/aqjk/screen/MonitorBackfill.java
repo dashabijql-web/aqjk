@@ -45,6 +45,8 @@ final class MonitorBackfill {
     int extended;
 
     private final RealtimeDetector detector;
+    private final FanDualStopDetector fanDetector;
+    private final FanGroups.Index fanIndex;
     private final SensorRules rules;
     private final Map<String, Sensor> meta;
     private final Set<String> mineCodes = new HashSet<>();
@@ -66,7 +68,14 @@ final class MonitorBackfill {
      */
     MonitorBackfill(RealtimeDetector detector, SensorRules rules, List<Mine> mines, List<Sensor> sensors, LocalDateTime from,
             LocalDateTime to, Duration warmup) {
+        this(detector, null, rules, mines, sensors, from, to, warmup);
+    }
+
+    MonitorBackfill(RealtimeDetector detector, FanDualStopDetector fanDetector, SensorRules rules, List<Mine> mines, List<Sensor> sensors,
+            LocalDateTime from, LocalDateTime to, Duration warmup) {
         this.detector = detector;
+        this.fanDetector = fanDetector;
+        this.fanIndex = fanDetector == null ? null : FanGroups.build(sensors, rules);
         this.rules = rules;
         this.from = from;
         this.to = to;
@@ -113,7 +122,7 @@ final class MonitorBackfill {
         Double v = analog ? number(r.value()) : null;
         Sensor s = new Sensor(m.code(), m.mine(), m.station(), m.type(), m.address(), m.alarmMax(), m.unit(), v, analog ? null : r.value(),
                 null, r.status(), r.time(), m.onDes(), m.offDes(), m.alarmMin(), m.disAlarmMax(), m.disAlarmMin(), m.cutoffMax(),
-                m.valueType());
+                m.valueType(), m.recoverMax(), m.relate());
         Sensor prev = latest.get(m.code());
         if (prev == null || !r.time().isBefore(prev.valueTime())) latest.put(m.code(), s);
         mineSeen.merge(m.mine(), r.time(), (a, b) -> b.isAfter(a) ? b : a);
@@ -131,8 +140,11 @@ final class MonitorBackfill {
             LocalDateTime seen = mineSeen.get(c);
             if (seen == null || seen.isBefore(now.minusMinutes(rules.mineOfflineMinutes()))) offline.add(c);
         }
-        List<Derived> out = detector.replay(now, changed, latest::get, offline, code -> asOf(ycbjOf.get(code), now),
-                s -> calRun.get(s.code()), sweep);
+        List<Derived> out = new ArrayList<>(detector.replay(now, changed, latest::get, offline, code -> asOf(ycbjOf.get(code), now),
+                s -> calRun.get(s.code()), sweep));
+        if (fanDetector != null) {
+            out.addAll(fanDetector.replay(now, fanIndex, latest::get, offline, code -> asOf(ycbjOf.get(code), now)));
+        }
         for (Derived d : out) if (d.backfilled) found.add(d.uid);
         return out;
     }

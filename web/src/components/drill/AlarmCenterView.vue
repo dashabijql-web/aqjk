@@ -115,7 +115,7 @@
           v-model="rawMode"
           label="原始去重口径"
           tone="amber"
-          title="默认关闭（首页 180 秒同测点反复报警合并口径）；开启后改为仅去重同时刻重复记录"
+          title="默认关闭（首页 180 秒同点合并 + 成对风机单台正常切换静默口径）；开启后展示原始同时刻去重记录（含单台风机切换停机）"
           @update:model-value="onFilterChange"
         />
 
@@ -184,7 +184,8 @@
             <span class="c-tp">
               <b class="tp-name">{{ r.typeName }}</b>
               <span class="st-name">{{ r.sensorTypeName }}</span>
-              <span v-if="r.unreported" class="st-pill alarm dashed sm-p">{{ r.source === 'STAT' ? '统计' : '实时值' }}</span>
+              <span v-if="r.source === 'PAIR_LOCAL_FAN' || r.source === 'PAIR_MAIN_FAN'" class="st-pill alarm sm-p">主备同停</span>
+              <span v-else-if="r.unreported" class="st-pill alarm dashed sm-p">{{ r.source === 'STAT' ? '统计' : '实时值' }}</span>
               <span v-if="r.repeatCount > 1" class="tag-mini cyan num">反复{{ r.repeatCount }}次</span>
             </span>
 
@@ -662,7 +663,9 @@ async function exportExcel() {
       r.alarmValue,
       unitClean(r.unit),
       r.repeatCount,
-      r.unreported ? (r.source === 'STAT' ? '平台统计补检' : '平台实时值判定') : '矿上报警记录',
+      r.source === 'PAIR_LOCAL_FAN' || r.source === 'PAIR_MAIN_FAN'
+        ? '平台主备同停判定'
+        : r.unreported ? (r.source === 'STAT' ? '平台统计补检' : '平台实时值判定') : '矿上报警记录',
       r.report?.reason || '',
       r.report?.handle || '',
       r.report?.addPeople || '',

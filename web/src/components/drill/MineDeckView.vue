@@ -208,7 +208,8 @@
             >
               <div class="ac-r1">
                 <span class="st-pill" :class="a.level === 'FAULT' ? 'fault' : 'alarm'">{{ formatAlarmTag(a.sensorTypeName, a.typeName) }}</span>
-                <span v-if="a.unreported" class="st-pill alarm dashed">{{ a.source === 'STAT' ? '统计' : '实时值' }}</span>
+                <span v-if="a.source === 'PAIR_LOCAL_FAN' || a.source === 'PAIR_MAIN_FAN'" class="st-pill alarm">主备同停</span>
+                <span v-else-if="a.unreported" class="st-pill alarm dashed">{{ a.source === 'STAT' ? '统计' : '实时值' }}</span>
                 <span v-if="a.repeatCount > 1" class="st-pill cyan num">反复 {{ a.repeatCount }} 次</span>
                 <span class="ac-dur num">已持续 {{ formatDur(a.durationSeconds) }}</span>
               </div>
@@ -251,7 +252,8 @@
             <div v-for="e in payload.recentEnded" :key="e.key" class="end-row">
               <div class="er-r1">
                 <span class="st-pill" :class="e.level === 'FAULT' ? 'fault' : 'alarm'">{{ formatAlarmTag(e.sensorTypeName, e.typeName) }}</span>
-                <span v-if="e.unreported" class="st-pill alarm dashed">{{ e.source === 'STAT' ? '统计' : '实时值' }}</span>
+                <span v-if="e.source === 'PAIR_LOCAL_FAN' || e.source === 'PAIR_MAIN_FAN'" class="st-pill alarm">主备同停</span>
+                <span v-else-if="e.unreported" class="st-pill alarm dashed">{{ e.source === 'STAT' ? '统计' : '实时值' }}</span>
                 <span v-if="e.repeatCount > 1" class="rep-mini num">×{{ e.repeatCount }}</span>
                 <span class="er-addr" :title="e.address">{{ e.address }}</span>
                 <span v-if="e.value != null" class="er-val num">{{ e.value }}{{ unitClean(e.unit) }}</span>
@@ -305,6 +307,10 @@
               <div class="rd-item">
                 <b>数据停传</b>
                 <span>整矿上传中断，或矿井在线但单个测点超过 <em>120 分钟</em>无新读数。</span>
+              </div>
+              <div class="rd-item">
+                <b>单机长停</b>
+                <span>成对局扇/主扇中单台风机停机并报警超过 <em>30 分钟</em>，而同组备机正在运行（已静默未触发同停报警），提醒安排检修。</span>
               </div>
             </div>
             <EmptyState v-if="!filteredAnomalies.length" kind="calm" compact title="当前无待核查异常线索" sub="死数、频繁断线、反复越限与静默扫描均正常" />
@@ -556,6 +562,7 @@ const KIND_META = [
 
 const ruleFilters = [
   { value: 'ALL', label: '全部线索' },
+  { value: 'SINGLE_FAN_LONG_STOP', label: '单机长停' },
   { value: 'REPEATED_OVER', label: '反复越限' },
   { value: 'FREQUENT_BREAK', label: '频繁断线' },
   { value: 'DEAD_VALUE', label: '读数死数' },

@@ -24,16 +24,25 @@ public final class Rows {
      * @param cutoffMax   断电值（CUTOFF_MAX）
      * @param valueType   测点值类型（SENSOR_VALUE_TYPE：MN 模拟量、KG 开关量…）
      * @param recoverMax  复电值（RECOVER_MAX，B 测点历史曲线开关可选叠加）
+     * @param relate      关联关系（RELATE：含局扇/主扇主备关联 Z-测点编码、断电关联 D-测点编码等）
      */
     public record Sensor(String code, String mine, String station, String type, String address, Double alarmMax, String unit,
             Double value, String other, String warn, int status, LocalDateTime valueTime, String onDes, String offDes,
-            Double alarmMin, Double disAlarmMax, Double disAlarmMin, Double cutoffMax, String valueType, Double recoverMax) {
+            Double alarmMin, Double disAlarmMax, Double disAlarmMin, Double cutoffMax, String valueType, Double recoverMax,
+            String relate) {
 
         public Sensor(String code, String mine, String station, String type, String address, Double alarmMax, String unit,
                 Double value, String other, String warn, int status, LocalDateTime valueTime, String onDes, String offDes,
                 Double alarmMin, Double disAlarmMax, Double disAlarmMin, Double cutoffMax, String valueType) {
             this(code, mine, station, type, address, alarmMax, unit, value, other, warn, status, valueTime, onDes, offDes,
-                    alarmMin, disAlarmMax, disAlarmMin, cutoffMax, valueType, null);
+                    alarmMin, disAlarmMax, disAlarmMin, cutoffMax, valueType, null, null);
+        }
+
+        public Sensor(String code, String mine, String station, String type, String address, Double alarmMax, String unit,
+                Double value, String other, String warn, int status, LocalDateTime valueTime, String onDes, String offDes,
+                Double alarmMin, Double disAlarmMax, Double disAlarmMin, Double cutoffMax, String valueType, Double recoverMax) {
+            this(code, mine, station, type, address, alarmMax, unit, value, other, warn, status, valueTime, onDes, offDes,
+                    alarmMin, disAlarmMax, disAlarmMin, cutoffMax, valueType, recoverMax, null);
         }
     }
 

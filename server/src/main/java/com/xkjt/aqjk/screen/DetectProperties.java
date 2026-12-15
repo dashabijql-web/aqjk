@@ -27,6 +27,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *                       12-05 风速超限矿上报到 10:20:59，同一次 10:22:41～10:23:41 才在实时里出现，90 秒挡不住、平台又另开一条"矿上没传"。
  *                       用户 12-12 定哈密放宽到 4 分钟，矿上把延迟修好就从 application.yml 去掉。矿上的标校记录（007）结束后这么久以内的实时超限也不判（同一天定）：
  *                       12-09 CO 标校 11:11:52 结束，实时 11:15:36 标校位没了、读数还停在标气上
+ * @param fanDualStopEnabled true = 启用成对局扇/主扇同停判别与单机正常切换静默（用户 2026-12-15 确认）
+ * @param fanDualStopGrace   成对风机全部为停（0）持续满多久才判正式同停，防主备自动切换 2～3 秒瞬间全 0 误报（默认 15 秒）
  */
 @ConfigurationProperties("aqjk.detect")
 public record DetectProperties(
@@ -43,11 +45,15 @@ public record DetectProperties(
         @DefaultValue("48h") Duration gapMax,
         @DefaultValue("5m") Duration gapSlice,
         @DefaultValue("60s") Duration watermarkEvery,
-        @DefaultValue Map<String, Duration> mineEndSlack) {
+        @DefaultValue Map<String, Duration> mineEndSlack,
+        @DefaultValue("true") boolean fanDualStopEnabled,
+        @DefaultValue("15s") Duration fanDualStopGrace) {
 
     public DetectProperties {
         if (gapSlice.isZero() || gapSlice.isNegative()) throw new IllegalArgumentException("aqjk.detect.gap-slice 要大于 0");
         if (gapMax.compareTo(gapMin) < 0) throw new IllegalArgumentException("aqjk.detect.gap-max 不能比 gap-min 小");
+        if (fanDualStopGrace == null || fanDualStopGrace.isNegative() || fanDualStopGrace.compareTo(Duration.ofMinutes(5)) > 0)
+            throw new IllegalArgumentException("aqjk.detect.fan-dual-stop-grace 要在 0～5 分钟之间");
         mineEndSlack = Map.copyOf(mineEndSlack);
         mineEndSlack.forEach((mine, d) -> {
             if (d.isNegative() || d.compareTo(Duration.ofMinutes(30)) > 0)
@@ -64,6 +70,7 @@ public record DetectProperties(
     public static DetectProperties defaults() {
         return new DetectProperties(true, Duration.ofSeconds(90), Duration.ofMinutes(3), Duration.ofMinutes(30), Duration.ofMinutes(6),
                 Duration.ofMinutes(2), Duration.ofSeconds(90), Duration.ofSeconds(60), "2026-12-11", Duration.ofMinutes(2), Duration.ofHours(48),
-                Duration.ofMinutes(5), Duration.ofSeconds(60), Map.of("652201028630", Duration.ofMinutes(4)));
+                Duration.ofMinutes(5), Duration.ofSeconds(60), Map.of("652201028630", Duration.ofMinutes(4)),
+                true, Duration.ofSeconds(15));
     }
 }

@@ -26,7 +26,7 @@ class LocalSchemaTest {
     void 新库直接是最新版_全部表和索引都在() {
         try (LocalDb db = LocalDb.open(dir.resolve("aqjk.db"))) {
             JdbcTemplate j = db.jdbc();
-            assertThat(j.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(LocalSchema.LATEST).isEqualTo(6);
+            assertThat(j.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(LocalSchema.LATEST).isEqualTo(7);
             assertThat(names(j, "table")).contains("derived_alarm", "collect_watermark", "mine_recovery_task",
                     "anomaly_finding", "gas_mutation_batch", "gas_mutation_hit", "daily_brief", "sys_user", "sys_audit_log");
             assertThat(names(j, "index")).contains("ix_da_mine_start", "ix_da_state", "ix_da_sensor_start", "ix_da_end",
@@ -83,6 +83,29 @@ class LocalSchemaTest {
             j.update("INSERT INTO mine_recovery_task (db_key, mine_code, from_time, to_time, ready_at, created_at)"
                     + " VALUES ('sg', '620823009201', '2026-12-10 10:00:00', '2026-12-10 11:00:00', 1000, 1)");
             assertThat(j.queryForObject("SELECT COUNT(*) FROM mine_recovery_task", Integer.class)).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void 第6版的库升到第7版_保留已有异常线索并放行单机长停规则() {
+        Path file = dir.resolve("v6.db");
+        SingleConnectionDataSource ds = new SingleConnectionDataSource("jdbc:sqlite:" + file, true);
+        try {
+            JdbcTemplate j = new JdbcTemplate(ds);
+            LocalSchema.apply(j, new TransactionTemplate(new DataSourceTransactionManager(ds)), 6);
+            assertThat(j.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(6);
+            j.update("INSERT INTO anomaly_finding (finding_uid, mine_code, sensor_code, address, rule_code, severity, title, detail, occurred_at, detected_at, active)"
+                    + " VALUES ('DEAD|1', '620823009201', 'S1', '回风巷', 'DEAD_VALUE', 'MEDIUM', '死数', 'detail', '2026-12-15 10:00:00', 1, 1)");
+        } finally {
+            ds.destroy();
+        }
+        try (LocalDb db = LocalDb.open(file)) {
+            JdbcTemplate j = db.jdbc();
+            assertThat(j.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(7);
+            assertThat(j.queryForObject("SELECT COUNT(*) FROM anomaly_finding WHERE finding_uid = 'DEAD|1'", Integer.class)).isEqualTo(1);
+            j.update("INSERT INTO anomaly_finding (finding_uid, mine_code, sensor_code, address, rule_code, severity, title, detail, occurred_at, detected_at, active)"
+                    + " VALUES ('SF|1', '654226009814', 'F1', 'A4303回风巷掘面', 'SINGLE_FAN_LONG_STOP', 'MEDIUM', '单台局扇停机超30分钟', 'detail', '2026-12-15 10:30:00', 2, 1)");
+            assertThat(j.queryForObject("SELECT COUNT(*) FROM anomaly_finding", Integer.class)).isEqualTo(2);
         }
     }
 

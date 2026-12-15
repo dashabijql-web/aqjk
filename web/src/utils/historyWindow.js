@@ -160,6 +160,7 @@ export function switchStateLabel(sensorType, v) {
 export function formatAlarmTag(sensorTypeName, typeName) {
   const st = (sensorTypeName || '').trim()
   const tp = (typeName || '').trim()
+  if (tp === '局扇同停' || tp === '主扇同停') return tp
   if (!st) return tp
   if (!tp) return st
   if (tp.includes(st)) return tp

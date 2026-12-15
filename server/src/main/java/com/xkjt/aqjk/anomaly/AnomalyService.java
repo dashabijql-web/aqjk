@@ -273,6 +273,7 @@ public class AnomalyService {
             case REPEATED_OVER -> "反复越限";
             case FAN_STOP_GAS_RISE -> "停扇瓦斯上升";
             case UPLOAD_BLACKOUT -> "数据停传";
+            case SINGLE_FAN_LONG_STOP -> "单机长停";
         };
     }
 

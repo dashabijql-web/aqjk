@@ -77,6 +77,7 @@ final class DbCollector {
     /** 实时值判报警（没开是 null）、判出来的写本机库（null = 只在内存里） */
     private final RealtimeDetector detector;
     private final StatDetector statDetector;
+    private final FanDualStopDetector fanDetector;
     private final DetectProperties detectProps;
     private final DerivedAlarmStore store;
     /** 单矿离线恢复补算任务持久化（null = 仅内存，测试用） */
@@ -190,6 +191,7 @@ final class DbCollector {
             DerivedAlarmStore store, MineRecoveryStore recoveryStore, Clock clock, Executor next, Consumer<DbSnapshot> publish) {
         this.detector = detect != null && detect.enabled() ? new RealtimeDetector(db, rules, detect) : null;
         this.statDetector = detector == null ? null : new StatDetector(db, rules, detect);
+        this.fanDetector = detector != null && detect.fanDualStopEnabled() ? new FanDualStopDetector(db, rules, detect) : null;
         this.detectProps = detect;
         this.store = store;
         this.recoveryStore = recoveryStore;
@@ -208,6 +210,11 @@ final class DbCollector {
     /** 实时值判报警（没开是 null；测试、连真库测试看内存里判出了什么）。 */
     RealtimeDetector detector() {
         return detector;
+    }
+
+    /** 成对风机同停判定器（没开是 null；测试看内存里判出了什么）。 */
+    FanDualStopDetector fanDetector() {
+        return fanDetector;
     }
 
     /** 给平台判定看的矿上报警（孤儿已当它在开始那一刻结束，3.9d；连真库测试看收了多少）。只在采集线程上用。 */
@@ -302,6 +309,12 @@ final class DbCollector {
                 detector.restore(back);
                 if (!back.isEmpty()) log.info("{} 接回本机库里平台判出的报警 {} 条，其中没结束的 {} 条", name, back.size(),
                         back.stream().filter(d -> d.active).count());
+                if (fanDetector != null) {
+                    List<Derived> backPair = store.loadOpenPair(db, mark.minus(detectProps.mergeGap()).minusMinutes(5), rules);
+                    fanDetector.restore(backPair);
+                    if (!backPair.isEmpty()) log.info("{} 接回本机库里同停报警 {} 条，其中没结束的 {} 条", name, backPair.size(),
+                            backPair.stream().filter(d -> d.active).count());
+                }
                 loadDerived(now);
                 statDetector.restore(recentDerived.values(), now);
                 covered = mark;
@@ -317,9 +330,11 @@ final class DbCollector {
             Map<String, Sensor> byCode = new HashMap<>();
             for (Sensor s : sensors) byCode.put(s.code(), s);
             List<AlarmEvent> events = forDetectors(alarms.events(byCode::get, rules), now);
+            Set<String> offline = offlineMines(now);
             // 报警增量取不到的时候实时照判（读数超着就要看得见），只是先不说"矿上没传"
             detector.alarmsAsOf(alarmsAt);
-            List<Derived> dirty = detector.cycle(now, sensors, offlineMines(now), events, this::calibrationSince);
+            List<Derived> dirty = new ArrayList<>(detector.cycle(now, sensors, offline, events, this::calibrationSince));
+            if (fanDetector != null) dirty.addAll(fanDetector.cycle(now, sensors, offline, events));
             covered = now; // 判过了；写不写得成另说（没写成的下一轮接着写），别因为本机库写不进去就当判定停了、去补算（3.12a）
             calSince.keySet().removeIf(this::calibrationOff);
             calMiss.keySet().removeIf(this::calibrationOff);
@@ -346,7 +361,7 @@ final class DbCollector {
                     detectProps.gapMax().toHours());
             from = now.minus(detectProps.gapMax());
         }
-        gap = new MonitorBackfill(detector, rules, mines, sensors, from, now, detectProps.calibrateStuck().plusMinutes(5));
+        gap = new MonitorBackfill(detector, fanDetector, rules, mines, sensors, from, now, detectProps.calibrateStuck().plusMinutes(5));
         if (gapFrom == null) gapFrom = from;
         // 统计从缺口前一个回看（60 分钟）开始：停机前那会儿的可能停机以后才到（郭家河晚 10～18 分钟），停得久了平时的回看够不着（3.12a）
         LocalDateTime statsFrom = from.minus(p.statsLookback());
@@ -789,7 +804,8 @@ final class DbCollector {
             int restoredDerived = 0;
             if (detector != null && detectProps != null) {
                 RealtimeDetector isolated = new RealtimeDetector(db, rules, detectProps);
-                MonitorBackfill mf = new MonitorBackfill(isolated, rules, List.of(target), mineSensors, task.from(), task.to(),
+                FanDualStopDetector isolatedFan = fanDetector != null ? new FanDualStopDetector(db, rules, detectProps) : null;
+                MonitorBackfill mf = new MonitorBackfill(isolated, isolatedFan, rules, List.of(target), mineSensors, task.from(), task.to(),
                         detectProps.calibrateStuck().plusMinutes(5));
                 List<AlarmEvent> ycbj = eventsForDetectors();
                 LocalDateTime sliceCursor = mf.warmFrom;
@@ -805,8 +821,10 @@ final class DbCollector {
                 // 过滤掉与在线主判定器/本地库重叠的进行中条目，防止覆盖主判定器实时接管的状态
                 Set<String> liveActiveSensors = new HashSet<>();
                 for (Derived d : detector.current()) if (d.active) liveActiveSensors.add(d.sensor);
+                Set<String> liveActiveGroups = new HashSet<>();
+                if (fanDetector != null) for (Derived d : fanDetector.current()) if (d.active && d.groupId != null) liveActiveGroups.add(d.groupId);
                 for (Derived d : unique.values()) {
-                    if (d.active && liveActiveSensors.contains(d.sensor)) continue;
+                    if (d.active && (d.groupId != null ? liveActiveGroups.contains(d.groupId) : liveActiveSensors.contains(d.sensor))) continue;
                     if (d.active) {
                         // 离线恢复补算窗口已止于 task.to()，当时仍未收尾且此刻主判定器未接管的按 MINE_OFFLINE 收口，不让旧窗口永久挂红
                         d.active = false;
@@ -970,6 +988,7 @@ final class DbCollector {
         Map<String, Derived> all = new HashMap<>(recentDerived);
         for (Derived d : detector.current()) all.put(d.uid, d);
         for (Derived d : statDetector.recent()) all.put(d.uid, d);
+        if (fanDetector != null) for (Derived d : fanDetector.current()) all.put(d.uid, d);
         LocalDateTime from = now.minusHours(p.eventHours());
         Map<String, Derived> matched = new HashMap<>();
         List<AlarmEvent> out = new ArrayList<>();
@@ -1096,10 +1115,20 @@ final class DbCollector {
         if (sensors != null) for (Sensor s : sensors) byCode.put(s.code(), s);
         List<AlarmEvent> events = alarms.loaded() ? alarms.events(byCode::get, rules) : null;
         if (events != null && detector != null) events = withDerived(events, now);
+        List<AlarmEvent> suppressed = List.of();
+        Set<String> confirmedKeys = detector == null ? Set.of() : detector.confirmedYcbj(d -> !replayed(d));
+        if (events != null && sensors != null && fanDetector != null) {
+            Set<String> liveMineKeys = builder.mineLive(sensors, events, now, prevLive, normalSince, confirmedKeys).keys();
+            FanGroups.Index fanIndex = FanGroups.build(sensors, rules);
+            FanGroups.SuppressionResult res = FanGroups.filterEvents(events, fanIndex, byCode, liveMineKeys,
+                    fanDetector.pendingGraceGroupIds(), offlineMines(now), now, rules);
+            events = res.formal();
+            suppressed = res.suppressed();
+        }
         if (events != null && sensors != null) trackRemoved(events, byCode.keySet(), now);
         SnapshotBuilder.Built b = builder.buildWithKeys(new SnapshotBuilder.Input(db, name, ++version, t, now, mines, sensors, stations, lastUpload,
                 Map.copyOf(lastSeen), events, stats, pReal, pAlarm, pReconcile, pStats, prevLive, Map.copyOf(normalSince),
-                detector == null ? Set.of() : detector.confirmedYcbj(d -> !replayed(d)), List.copyOf(removed.values())));
+                confirmedKeys, List.copyOf(removed.values()), suppressed));
         if (b.liveKeys() != null) prevLive = b.liveKeys();
         return b.snapshot();
     }

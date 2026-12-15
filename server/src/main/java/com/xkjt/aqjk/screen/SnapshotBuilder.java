@@ -71,21 +71,30 @@ final class SnapshotBuilder {
     record Input(String db, String name, long version, Instant builtAt, LocalDateTime now, List<Mine> mines,
             List<Sensor> sensors, List<Station> stations, Map<String, LocalDateTime> lastUpload, Map<String, LocalDateTime> lastSeen,
             List<AlarmEvent> events, StatBook stats, Part realtime, Part alarms, Part reconcile, Part statsPart, Set<String> prevLive,
-            Map<String, LocalDateTime> normalSince, Set<String> confirmed, List<GasRemoved> gasRemoved) {
+            Map<String, LocalDateTime> normalSince, Set<String> confirmed, List<GasRemoved> gasRemoved,
+            List<AlarmEvent> suppressedEvents) {
+
+        Input(String db, String name, long version, Instant builtAt, LocalDateTime now, List<Mine> mines,
+                List<Sensor> sensors, List<Station> stations, Map<String, LocalDateTime> lastUpload, Map<String, LocalDateTime> lastSeen,
+                List<AlarmEvent> events, StatBook stats, Part realtime, Part alarms, Part reconcile, Part statsPart, Set<String> prevLive,
+                Map<String, LocalDateTime> normalSince, Set<String> confirmed, List<GasRemoved> gasRemoved) {
+            this(db, name, version, builtAt, now, mines, sensors, stations, lastUpload, lastSeen, events, stats, realtime, alarms, reconcile,
+                    statsPart, prevLive, normalSince, confirmed, gasRemoved, List.of());
+        }
 
         Input(String db, String name, long version, Instant builtAt, LocalDateTime now, List<Mine> mines, List<Sensor> sensors,
                 Map<String, LocalDateTime> lastUpload, Map<String, LocalDateTime> lastSeen, List<AlarmEvent> events, StatBook stats,
                 Part realtime, Part alarms, Part reconcile, Part statsPart, Set<String> prevLive,
                 Map<String, LocalDateTime> normalSince, Set<String> confirmed, List<GasRemoved> gasRemoved) {
             this(db, name, version, builtAt, now, mines, sensors, List.of(), lastUpload, lastSeen, events, stats, realtime, alarms, reconcile,
-                    statsPart, prevLive, normalSince, confirmed, gasRemoved);
+                    statsPart, prevLive, normalSince, confirmed, gasRemoved, List.of());
         }
 
         Input(String db, String name, long version, Instant builtAt, LocalDateTime now, List<Mine> mines, List<Sensor> sensors,
                 Map<String, LocalDateTime> lastUpload, Map<String, LocalDateTime> lastSeen, List<AlarmEvent> events, StatBook stats,
                 Part realtime, Part alarms, Part reconcile, Part statsPart) {
             this(db, name, version, builtAt, now, mines, sensors, List.of(), lastUpload, lastSeen, events, stats, realtime, alarms, reconcile,
-                    statsPart, null, Map.of(), Set.of(), List.of());
+                    statsPart, null, Map.of(), Set.of(), List.of(), List.of());
         }
     }
 
@@ -123,6 +132,9 @@ final class SnapshotBuilder {
         Map<String, List<AlarmEvent>> eventsByMine = new HashMap<>();
         if (in.events() != null)
             for (AlarmEvent e : in.events()) eventsByMine.computeIfAbsent(e.mine(), k -> new ArrayList<>()).add(e);
+        Map<String, List<AlarmEvent>> suppressedByMine = new HashMap<>();
+        if (in.suppressedEvents() != null)
+            for (AlarmEvent e : in.suppressedEvents()) suppressedByMine.computeIfAbsent(e.mine(), k -> new ArrayList<>()).add(e);
         Map<String, Map<String, AlarmEvent>> latest = latest(in.events());
         MineLive ml = in.sensors() == null || in.events() == null ? null
                 : mineLive(in.sensors(), latest, in.now(), in.prevLive(), in.normalSince(), in.confirmed());
@@ -134,6 +146,7 @@ final class SnapshotBuilder {
             mines.put(m.code(), mine(m, in.now(), in.sensors() != null, in.events() != null,
                     sensorsByMine.getOrDefault(m.code(), List.of()), stationsByMine.getOrDefault(m.code(), List.of()),
                     up, seen, eventsByMine.getOrDefault(m.code(), List.of()),
+                    suppressedByMine.getOrDefault(m.code(), List.of()),
                     in.stats(), latest, ml == null ? Map.of() : ml.bySensor(),
                     in.gasRemoved().stream().filter(r -> r.alarm().event().mine().equals(m.code())).toList()));
         }
@@ -196,7 +209,7 @@ final class SnapshotBuilder {
     }
 
     private MineFacts mine(Mine m, LocalDateTime now, boolean rtLoaded, boolean alLoaded, List<Sensor> sensors, List<Station> stationRows,
-            LocalDateTime lastUpload, LocalDateTime lastSeen, List<AlarmEvent> events, StatBook stats,
+            LocalDateTime lastUpload, LocalDateTime lastSeen, List<AlarmEvent> events, List<AlarmEvent> suppressedEvents, StatBook stats,
             Map<String, Map<String, AlarmEvent>> latest, Map<String, LiveAlarm> mineLive, List<GasRemoved> removed) {
         // 离线：库连得上（now 是最后一次实时成功时库的时钟），但 mineOfflineMinutes 内没看到这个矿有新数据。
         // 实时一次都没取到时不算离线（不知道），A5 按库的状态标"连接中断"
@@ -204,18 +217,24 @@ final class SnapshotBuilder {
         Map<String, Sensor> byCode = new HashMap<>();
         for (Sensor s : sensors) byCode.put(s.code(), s);
 
-        // ---- 进行中（不管矿在不在线先算出来）：矿上报的，再并进平台判的（3.9a）----
+        // ---- 进行中（不管矿在不在线先算出来）：矿上报的，再并进平台判的（3.9a）；局扇/主扇同停按组独立占位 ----
         Map<String, LiveAlarm> bySensor = new LinkedHashMap<>();
         for (Sensor s : sensors) {
             LiveAlarm a = mineLive.get(s.code());
             if (a != null) bySensor.put(s.code(), a);
         }
+        List<LiveAlarm> pairLive = new ArrayList<>();
         for (AlarmEvent e : events) {
             if (e.fromMine() || e.ended()) continue;
+            if (e.isPairFan()) {
+                pairLive.add(new LiveAlarm(e, List.of(), null, "0", "同停", false, null, null));
+                continue;
+            }
             LiveAlarm a = platformLive(e, byCode.get(e.sensor()), bySensor.get(e.sensor()), now);
             if (a != null) bySensor.put(e.sensor(), a);
         }
         List<LiveAlarm> live = new ArrayList<>(bySensor.values());
+        live.addAll(pairLive);
         Set<String> overSensors = new HashSet<>(); // 正在超限的测点（标校刚结束时也照样算最高值；平台判的也算，第十四轮补问 P0-7）
         Set<String> breakSensors = new HashSet<>(); // 正在断线的测点（曲线遮到现在）
         for (LiveAlarm a : live) {
@@ -281,9 +300,21 @@ final class SnapshotBuilder {
             }
         }
 
+        List<AlarmEvent> recentSuppressed = List.of();
+        if (alLoaded && suppressedEvents != null && !suppressedEvents.isEmpty()) {
+            LocalDateTime eventsFrom = now.minusHours(p.eventHours());
+            List<AlarmEvent> tmp = new ArrayList<>();
+            for (AlarmEvent e : suppressedEvents) {
+                if (!e.start().isBefore(eventsFrom) || !e.ended()
+                        || (e.end() != null && !e.end().isBefore(eventsFrom))) tmp.add(e);
+            }
+            recentSuppressed = List.copyOf(tmp);
+        }
+
         return new MineFacts(m.code(), m.name(), m.fullName(), m.region(), rtLoaded, alLoaded, lastUpload, lastSeen, offline,
                 sensors.size(), online, stations.size(), List.copyOf(kinds), ch4At, coAt, ch4Trend.values(), coTrend.values(), recent, ongoing, gasBefore,
-                rtLoaded && alLoaded ? removed : null, List.copyOf(sensors), List.copyOf(stationRows), ch4Trend.peaks(), coTrend.peaks());
+                rtLoaded && alLoaded ? removed : null, List.copyOf(sensors), List.copyOf(stationRows), ch4Trend.peaks(), coTrend.peaks(),
+                recentSuppressed);
     }
 
     /**

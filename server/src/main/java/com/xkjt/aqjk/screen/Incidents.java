@@ -57,8 +57,8 @@ final class Incidents {
      * @param ongoing 进行中的（矿离线时是空的、实时没载入是 null）
      */
     Incidents(List<AlarmEvent> events, List<LiveAlarm> ongoing, LocalDateTime now, Merge merge) {
-        Map<String, LiveAlarm> liveOf = new HashMap<>();
-        if (ongoing != null) for (LiveAlarm a : ongoing) liveOf.put(a.event().sensor(), a);
+        Map<String, List<LiveAlarm>> liveOf = new HashMap<>();
+        if (ongoing != null) for (LiveAlarm a : ongoing) liveOf.computeIfAbsent(a.event().sensor(), k -> new ArrayList<>(1)).add(a);
 
         // 同一时刻开始、都结束了的不同档（超限 + 断线）：档低的并给档高的做伴生，不单独成行
         Map<At, Level> top = new HashMap<>();
@@ -79,14 +79,19 @@ final class Incidents {
         List<AlarmEvent> back = new ArrayList<>(); // 并给了超限的断线，超限自己又并进了正在报的那一行：断线单独给一行，别凭空没了（第十五轮 #25）
         for (Run r : runs) {
             List<AlarmEvent> done = r.members().stream().filter(AlarmEvent::ended).toList();
-            LiveAlarm a = liveOf.get(r.first().sensor());
-            if (a != null && r.members().stream().anyMatch(e -> e.key().equals(a.event().key()))) {
-                Set<String> types = new HashSet<>(a.companions());
-                types.add(a.event().type());
-                List<AlarmEvent> same = r.members().stream().filter(e -> types.contains(e.type())).toList();
-                live.put(a.event().key(), new Repeat(AlarmTally.times(same), same.get(0).start()));
-                for (AlarmEvent e : done) if (types.contains(e.type())) back.addAll(Optional.ofNullable(absorbed.remove(at(e))).orElse(List.of()));
-                done = done.stream().filter(e -> !types.contains(e.type())).toList();
+            List<LiveAlarm> matchedLive = liveOf.getOrDefault(r.first().sensor(), List.of()).stream()
+                    .filter(la -> r.members().stream().anyMatch(e -> e.key().equals(la.event().key()))).toList();
+            if (!matchedLive.isEmpty()) {
+                Set<String> allTypes = new HashSet<>();
+                for (LiveAlarm a : matchedLive) {
+                    Set<String> types = new HashSet<>(a.companions());
+                    types.add(a.event().type());
+                    allTypes.addAll(types);
+                    List<AlarmEvent> same = r.members().stream().filter(e -> types.contains(e.type())).toList();
+                    live.put(a.event().key(), new Repeat(AlarmTally.times(same), same.get(0).start()));
+                }
+                for (AlarmEvent e : done) if (allTypes.contains(e.type())) back.addAll(Optional.ofNullable(absorbed.remove(at(e))).orElse(List.of()));
+                done = done.stream().filter(e -> !allTypes.contains(e.type())).toList();
             }
             if (!done.isEmpty()) ended.add(endedOf(done, absorbed));
         }

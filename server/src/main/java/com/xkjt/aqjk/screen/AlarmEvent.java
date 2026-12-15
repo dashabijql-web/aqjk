@@ -27,7 +27,8 @@ public record AlarmEvent(String key, String mine, String sensor, String sensorTy
         String source, String closeReason, int repeat, boolean estimated, boolean unreported, String mergedFrom, boolean low,
         MineReport report) {
 
-    public static final String MINE = "MINE", REALTIME = "REALTIME", STAT = "STAT";
+    public static final String MINE = "MINE", REALTIME = "REALTIME", STAT = "STAT",
+            PAIR_LOCAL = "PAIR_LOCAL_FAN", PAIR_MAIN = "PAIR_MAIN_FAN";
 
     /** 矿上事后填报的报警原因与处置措施（来自 SENSOR_ALARM_yyyy 的 REASON / HANDLE / ADDTIME / ADDPEOPLE）。 */
     public record MineReport(String reason, String handle, LocalDateTime addTime, String addPeople) {
@@ -84,6 +85,21 @@ public record AlarmEvent(String key, String mine, String sensor, String sensorTy
     /** 矿上报的（不是平台判的） */
     public boolean fromMine() {
         return MINE.equals(source);
+    }
+
+    /** 平台判出的局扇主备同停。 */
+    public boolean isPairLocal() {
+        return PAIR_LOCAL.equals(source);
+    }
+
+    /** 平台判出的主通风机同停。 */
+    public boolean isPairMain() {
+        return PAIR_MAIN.equals(source);
+    }
+
+    /** 平台判出的局扇或主扇同停（按风机组输出）。 */
+    public boolean isPairFan() {
+        return isPairLocal() || isPairMain();
     }
 
     /** 报警档、故障档……（分站电源 4002 的"超限"算故障，见 {@link Codes#FAULT_SENSOR_TYPES}） */

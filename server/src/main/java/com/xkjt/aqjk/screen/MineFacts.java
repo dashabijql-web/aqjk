@@ -34,7 +34,8 @@ public record MineFacts(String code, String name, String fullName, String region
         List<KindCount> kinds, GasAt ch4At, GasAt coAt, List<Double> ch4Trend, List<Double> coTrend, List<AlarmEvent> events,
         List<LiveAlarm> ongoing, List<LiveAlarm> gasBeforeOffline, List<GasRemoved> gasRemoved,
         List<Rows.Sensor> pointRows, List<Rows.Station> stationRows,
-        List<TrendPeak> ch4TrendPeaks, List<TrendPeak> coTrendPeaks) {
+        List<TrendPeak> ch4TrendPeaks, List<TrendPeak> coTrendPeaks,
+        List<AlarmEvent> suppressedEvents) {
 
     /** 兼容旧 21 参数构造（测试里只关注汇总数时不填明细列表） */
     public MineFacts(String code, String name, String fullName, String region, boolean realtimeLoaded, boolean alarmsLoaded,
@@ -42,7 +43,8 @@ public record MineFacts(String code, String name, String fullName, String region
             List<KindCount> kinds, GasAt ch4At, GasAt coAt, List<Double> ch4Trend, List<Double> coTrend, List<AlarmEvent> events,
             List<LiveAlarm> ongoing, List<LiveAlarm> gasBeforeOffline, List<GasRemoved> gasRemoved) {
         this(code, name, fullName, region, realtimeLoaded, alarmsLoaded, lastUpload, lastSeen, offline, sensors, sensorsOnline, stations,
-                kinds, ch4At, coAt, ch4Trend, coTrend, events, ongoing, gasBeforeOffline, gasRemoved, List.of(), List.of(), List.of(), List.of());
+                kinds, ch4At, coAt, ch4Trend, coTrend, events, ongoing, gasBeforeOffline, gasRemoved, List.of(), List.of(), List.of(), List.of(),
+                List.of());
     }
 
     /** 兼容旧 23 参数构造（测试里不填逐小时峰值来源测点时默认空列表） */
@@ -52,7 +54,20 @@ public record MineFacts(String code, String name, String fullName, String region
             List<LiveAlarm> ongoing, List<LiveAlarm> gasBeforeOffline, List<GasRemoved> gasRemoved,
             List<Rows.Sensor> pointRows, List<Rows.Station> stationRows) {
         this(code, name, fullName, region, realtimeLoaded, alarmsLoaded, lastUpload, lastSeen, offline, sensors, sensorsOnline, stations,
-                kinds, ch4At, coAt, ch4Trend, coTrend, events, ongoing, gasBeforeOffline, gasRemoved, pointRows, stationRows, List.of(), List.of());
+                kinds, ch4At, coAt, ch4Trend, coTrend, events, ongoing, gasBeforeOffline, gasRemoved, pointRows, stationRows, List.of(), List.of(),
+                List.of());
+    }
+
+    /** 兼容旧 25 参数构造（测试里不填被静默的单台风机切换记录时默认空列表） */
+    public MineFacts(String code, String name, String fullName, String region, boolean realtimeLoaded, boolean alarmsLoaded,
+            LocalDateTime lastUpload, LocalDateTime lastSeen, boolean offline, int sensors, int sensorsOnline, int stations,
+            List<KindCount> kinds, GasAt ch4At, GasAt coAt, List<Double> ch4Trend, List<Double> coTrend, List<AlarmEvent> events,
+            List<LiveAlarm> ongoing, List<LiveAlarm> gasBeforeOffline, List<GasRemoved> gasRemoved,
+            List<Rows.Sensor> pointRows, List<Rows.Station> stationRows,
+            List<TrendPeak> ch4TrendPeaks, List<TrendPeak> coTrendPeaks) {
+        this(code, name, fullName, region, realtimeLoaded, alarmsLoaded, lastUpload, lastSeen, offline, sensors, sensorsOnline, stations,
+                kinds, ch4At, coAt, ch4Trend, coTrend, events, ongoing, gasBeforeOffline, gasRemoved, pointRows, stationRows,
+                ch4TrendPeaks, coTrendPeaks, List.of());
     }
 
     /** 24 小时气体浓度波形中某一小时最高值对应的来源测点与时刻（供悬停显示与点击直达曲线）。 */

@@ -425,7 +425,9 @@ public class ScreenProjector {
     private static AlarmRow liveRow(Mine m, LiveAlarm a, Incidents in) {
         AlarmEvent e = a.event();
         Object value = null;
-        if (VALUE_TYPES.contains(e.type())) {
+        if (e.isPairFan()) {
+            value = "同停";
+        } else if (VALUE_TYPES.contains(e.type())) {
             if (SensorTypes.analog(e.sensorType())) value = a.readingLost() || a.value() == null ? e.maxValue() : a.value();
             else value = a.text() != null && !a.readingLost() ? a.text() : SensorTypes.alarmText(e.sensorType());
         } else if (e.gas() != null && e.level() == Level.ALARM) {
@@ -441,7 +443,8 @@ public class ScreenProjector {
     private static AlarmRow endedRow(Mine m, Ended i) {
         AlarmEvent e = i.main();
         Object value = null;
-        if (VALUE_TYPES.contains(e.type())) value = SensorTypes.analog(e.sensorType()) ? i.peak() : SensorTypes.alarmText(e.sensorType());
+        if (e.isPairFan()) value = "同停";
+        else if (VALUE_TYPES.contains(e.type())) value = SensorTypes.analog(e.sensorType()) ? i.peak() : SensorTypes.alarmText(e.sensorType());
         return row(m, e, i.companions(), value, i.end() == null ? null : DbTime.fmt(i.end()), i.seconds(), false, i.times(), i.firstStart(),
                 i.estimated(), false, null, e.mergedFrom());
     }
@@ -449,7 +452,8 @@ public class ScreenProjector {
     private static AlarmRow row(Mine m, AlarmEvent e, List<String> companions, Object value, String end, Long seconds,
             boolean ongoing, int times, LocalDateTime firstStart, boolean estimated, boolean readingLost, String recoveredSince, String mergedFrom) {
         String st = e.sensorType();
-        return new AlarmRow(e.key(), m.code(), m.name(), e.type(), Codes.typeName(e.type(), st), level(e.level()),
+        String typeName = e.isPairLocal() ? "局扇同停" : e.isPairMain() ? "主扇同停" : Codes.typeName(e.type(), st);
+        return new AlarmRow(e.key(), m.code(), m.name(), e.type(), typeName, level(e.level()),
                 e.gas() == null ? null : e.gas().key, List.copyOf(companions), st, SensorTypes.name(st, e.gas()), e.address(),
                 value, SensorTypes.unit(e.unit(), st, e.gas()), SensorTypes.analog(st) ? e.alarmValue() : null, DbTime.fmt(e.start()), end,
                 seconds, ongoing, e.source(), e.unreported(), ongoing ? null : e.closeReason(), times, DbTime.fmt(firstStart), estimated, readingLost, recoveredSince, mergedFrom,

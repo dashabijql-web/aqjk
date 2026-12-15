@@ -5,14 +5,20 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 import com.xkjt.aqjk.oracle.DbTime;
 import com.xkjt.aqjk.screen.AlarmEvent;
 import com.xkjt.aqjk.screen.Codes;
+import com.xkjt.aqjk.screen.FanGroups;
+import com.xkjt.aqjk.screen.FanGroups.FanGroup;
 import com.xkjt.aqjk.screen.MineFacts;
+import com.xkjt.aqjk.screen.MineFacts.LiveAlarm;
 import com.xkjt.aqjk.screen.Rows.Sensor;
 import com.xkjt.aqjk.screen.SensorKind;
 import com.xkjt.aqjk.screen.SensorRules;
@@ -32,7 +38,7 @@ import com.xkjt.aqjk.screen.SensorTypes;
  */
 public final class AnomalyEngine {
 
-    public enum RuleCode { DEAD_VALUE, FREQUENT_BREAK, REPEATED_OVER, FAN_STOP_GAS_RISE, UPLOAD_BLACKOUT }
+    public enum RuleCode { DEAD_VALUE, FREQUENT_BREAK, REPEATED_OVER, FAN_STOP_GAS_RISE, UPLOAD_BLACKOUT, SINGLE_FAN_LONG_STOP }
     public enum Severity { HIGH, MEDIUM, LOW }
 
     public record Finding(String uid, String mineCode, String sensorCode, String address,
@@ -67,6 +73,7 @@ public final class AnomalyEngine {
     private final SensorRules rules;
     private final Map<String, ValueTracker> valueTrackers = new ConcurrentHashMap<>();
     private final Map<String, FanStopTracker> fanTrackers = new ConcurrentHashMap<>();
+    private final Map<String, LocalDateTime> singleFanTrackers = new ConcurrentHashMap<>();
 
     public AnomalyEngine(AnomalyProperties props, SensorRules rules) {
         this.props = props;
@@ -170,6 +177,9 @@ public final class AnomalyEngine {
         // 规则 4：局扇停后关联甲烷上升
         evaluateFanGasPairs(mf, sensorMap, now, dayKey, out);
 
+        // 规则 6：成对局扇/主扇单台停机超 30 分钟（备机运行顶班，橙色检修提示，不算正式报警）
+        evaluateSingleFanLongStop(mf, now, dayKey, out);
+
         out.sort(Comparator.comparing((Finding f) -> f.severity().ordinal())
                 .thenComparing(Finding::occurredAt, Comparator.reverseOrder()));
         return out;
@@ -238,6 +248,73 @@ public final class AnomalyEngine {
                         String.format("%s停机后 %d 分钟内，关联测点%s由 %.2f%% 升至 %.2f%%（增量 +%.2f%%），请立即关注迎头瓦斯积聚风险",
                                 safeAddr(fan), Math.max(1, elapsedMins), safeAddr(ch4), tr.baselineCh4, ch4.value(), delta),
                         delta, "%CH4", now));
+            }
+        }
+    }
+
+    private void evaluateSingleFanLongStop(MineFacts mf, LocalDateTime now, String dayKey, List<Finding> out) {
+        if (mf.offline() || props.singleFanTimeoutMinutes() <= 0 || mf.pointRows().isEmpty()) return;
+        FanGroups.Index idx = FanGroups.build(mf.pointRows(), rules);
+        if (idx.pairedGroups().isEmpty()) return;
+
+        Set<String> liveFaultSensors = new HashSet<>();
+        if (mf.ongoing() != null) {
+            for (LiveAlarm la : mf.ongoing()) {
+                if (la.event().level() == Codes.Level.FAULT) liveFaultSensors.add(la.event().sensor());
+            }
+        }
+        Map<String, AlarmEvent> openSuppressed = new HashMap<>();
+        if (mf.suppressedEvents() != null) {
+            for (AlarmEvent e : mf.suppressedEvents()) {
+                if (!e.ended()) {
+                    openSuppressed.merge(e.sensor(), e, (a, b) -> b.start().isAfter(a.start()) ? b : a);
+                }
+            }
+        }
+
+        for (FanGroup g : idx.pairedGroups()) {
+            List<Sensor> running = new ArrayList<>();
+            List<Sensor> stoppedAlarm = new ArrayList<>();
+            for (Sensor s : g.realMembers()) {
+                if (FanGroups.isReliablyRunning(s, now, rules, liveFaultSensors)) {
+                    running.add(s);
+                } else if (FanGroups.isReliablyStopped(s, now, rules, liveFaultSensors)) {
+                    boolean activeWarn = Codes.T_OVER.equals(s.warn());
+                    AlarmEvent sup = openSuppressed.get(s.code());
+                    if (activeWarn || (sup != null && !sup.start().isBefore(now.minusHours(24)))) {
+                        stoppedAlarm.add(s);
+                    }
+                }
+            }
+            if (running.isEmpty() || stoppedAlarm.isEmpty()) {
+                singleFanTrackers.remove(g.groupId());
+                continue;
+            }
+            LocalDateTime since = null;
+            for (Sensor s : stoppedAlarm) {
+                AlarmEvent sup = openSuppressed.get(s.code());
+                if (sup != null && !sup.start().isAfter(now)) {
+                    if (since == null || sup.start().isBefore(since)) since = sup.start();
+                }
+            }
+            if (since == null) {
+                since = singleFanTrackers.computeIfAbsent(g.groupId(), k -> now);
+            } else {
+                singleFanTrackers.put(g.groupId(), since);
+            }
+            long mins = Duration.between(since, now).toMinutes();
+            if (mins >= props.singleFanTimeoutMinutes()) {
+                Sensor primaryStopped = stoppedAlarm.get(0);
+                String fanKindLabel = g.kind() == SensorKind.FAN_MAIN ? "主扇" : "局扇";
+                String stoppedNames = stoppedAlarm.stream().map(AnomalyEngine::safeAddr).collect(Collectors.joining("、"));
+                String runningNames = running.stream().map(AnomalyEngine::safeAddr).collect(Collectors.joining("、"));
+                String uid = "SINGLE_FAN_LONG_STOP|" + g.groupId() + "|" + dayKey;
+                out.add(new Finding(uid, mf.code(), primaryStopped.code(), g.displayName(),
+                        RuleCode.SINGLE_FAN_LONG_STOP, Severity.MEDIUM,
+                        String.format("单台%s停机超 %d 分钟（备机运行中）", fanKindLabel, mins),
+                        String.format("%s：%s 已持续停机 %d 分钟（%s 起），同组 %s 正在正常运行，已按单机切换规则静默；请及时排查停机风机",
+                                g.displayName(), stoppedNames, mins, DbTime.fmt(since), runningNames),
+                        (double) mins, "分钟", since));
             }
         }
     }

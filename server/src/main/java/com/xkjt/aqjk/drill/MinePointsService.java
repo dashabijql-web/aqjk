@@ -94,7 +94,10 @@ public class MinePointsService {
         LocalDateTime now = snap.now();
         Map<String, LiveAlarm> liveBySensor = new HashMap<>();
         if (mf.ongoing() != null) {
-            for (LiveAlarm la : mf.ongoing()) liveBySensor.put(la.event().sensor(), la);
+            for (LiveAlarm la : mf.ongoing()) {
+                liveBySensor.merge(la.event().sensor(), la, (a, b) ->
+                        b.event().isPairFan() || (b.event().level() == Codes.Level.ALARM && a.event().level() != Codes.Level.ALARM) ? b : a);
+            }
         }
 
         // 构造全部有效测点列表与分组统计
@@ -122,10 +125,10 @@ public class MinePointsService {
             String statusLabel;
             if (alarming) {
                 statusState = "alarm";
-                statusLabel = SensorTypes.eventTypeName(la.event().type(), s.type());
+                statusLabel = SensorTypes.eventTypeName(la.event());
             } else if (liveFault || faulty) {
                 statusState = "fault";
-                statusLabel = liveFault ? SensorTypes.eventTypeName(la.event().type(), s.type()) : faultBitName(s.status());
+                statusLabel = liveFault ? SensorTypes.eventTypeName(la.event()) : faultBitName(s.status());
             } else if (calibrating) {
                 statusState = "calibrate";
                 statusLabel = "标校中";
@@ -142,7 +145,7 @@ public class MinePointsService {
                     s.code(), s.station(), s.type(), typeName, analog, s.address(), unit,
                     s.value(), s.other(), stateText, fmt(s.valueTime()), online,
                     s.status(), statusState, statusLabel, calibrating, faulty || liveFault, alarming,
-                    la != null ? la.event().type() : null, la != null ? SensorTypes.eventTypeName(la.event().type(), s.type()) : null,
+                    la != null ? la.event().type() : null, la != null ? SensorTypes.eventTypeName(la.event()) : null,
                     s.alarmMax(), s.alarmMin(), s.disAlarmMax(), s.cutoffMax(), s.recoverMax(), ongoingItem));
 
             String stKey = s.station() == null ? "UNKNOWN" : s.station();
@@ -257,7 +260,7 @@ public class MinePointsService {
         long sec = Math.max(0, Duration.between(e.start(), now).getSeconds());
         Double val = la.readingLost() ? e.maxValue() : (la.value() != null ? la.value() : e.maxValue());
         return new MineAlarmItem(e.key(), e.sensor(), e.sensorType(), SensorTypes.name(e.sensorType(), e.gas()),
-                e.address(), e.type(), SensorTypes.eventTypeName(e.type(), e.sensorType()), e.level().name(),
+                e.address(), e.type(), SensorTypes.eventTypeName(e), e.level().name(),
                 fmt(e.start()), null, false, sec, val, e.alarmValue(), SensorTypes.unit(e.unit(), e.sensorType(), e.gas()),
                 e.low(), e.source(), e.unreported(), e.repeat(), e.estimated(), la.readingLost(),
                 fmt(la.recoveredSince()), e.closeReason(), la.companions(), toReport(e.report()));
@@ -266,7 +269,7 @@ public class MinePointsService {
     private static MineAlarmItem toEventItem(AlarmEvent e, LocalDateTime now) {
         Long sec = e.end() == null ? null : Math.max(0, Duration.between(e.start(), e.end()).getSeconds());
         return new MineAlarmItem(e.key(), e.sensor(), e.sensorType(), SensorTypes.name(e.sensorType(), e.gas()),
-                e.address(), e.type(), SensorTypes.eventTypeName(e.type(), e.sensorType()), e.level().name(),
+                e.address(), e.type(), SensorTypes.eventTypeName(e), e.level().name(),
                 fmt(e.start()), fmt(e.end()), e.ended(), sec, e.maxValue(), e.alarmValue(),
                 SensorTypes.unit(e.unit(), e.sensorType(), e.gas()),
                 e.low(), e.source(), e.unreported(), e.repeat(), e.estimated(), false, null, e.closeReason(),

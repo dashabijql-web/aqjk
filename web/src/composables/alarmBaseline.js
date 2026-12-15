@@ -11,6 +11,7 @@ export const keyOf = (a) => `${sensorOf(a.id) || `${a.mineCode}|${a.address}`}|$
 export function sensorOf(id) {
   if (!id || !id.includes('|')) return null
   const p = id.split('|')
+  if (p[0] === 'PAIR') return p.length > 2 ? p.slice(1, -1).join('|') : p[1]
   return p[0] === 'RT' || p[0] === 'STAT' ? p[1] : p[0]
 }
 

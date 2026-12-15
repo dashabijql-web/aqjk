@@ -29,16 +29,17 @@ import com.xkjt.aqjk.screen.RealtimeDetector.Ycbj;
 final class DerivedAlarmStore {
 
     private static final String UPSERT = """
-            INSERT INTO derived_alarm (event_uid, db_key, mine_code, source_kind, target_kind, sensor_code, sensor_type, address, unit,
-              alarm_type, level, limit_dir, threshold_val, dis_threshold, peak_value, peak_time, last_value, start_time, end_time,
-              last_seen_time, start_ms, end_ms, repeat_count, state, close_reason, ycbj_match_state, matched_ycbj_key, matched_at,
-              rule_version, backfilled, slot_start, slot_end, duration_estimated, meta_json, created_at, updated_at)
-            VALUES (?, ?, ?, ?, 'SENSOR', ?, ?, ?, ?, ?, 'ALARM', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO derived_alarm (event_uid, db_key, mine_code, source_kind, target_kind, sensor_code, group_id, member_codes,
+              sensor_type, address, unit, alarm_type, level, limit_dir, threshold_val, dis_threshold, peak_value, peak_time, last_value,
+              start_time, end_time, last_seen_time, start_ms, end_ms, repeat_count, state, close_reason, ycbj_match_state,
+              matched_ycbj_key, matched_at, rule_version, backfilled, slot_start, slot_end, duration_estimated, meta_json, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ALARM', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(event_uid) DO UPDATE SET
-              address = excluded.address, unit = excluded.unit, peak_value = excluded.peak_value, peak_time = excluded.peak_time,
-              last_value = excluded.last_value, end_time = excluded.end_time, last_seen_time = excluded.last_seen_time,
-              end_ms = excluded.end_ms, repeat_count = excluded.repeat_count, state = excluded.state, close_reason = excluded.close_reason,
-              ycbj_match_state = %s, matched_ycbj_key = %s, matched_at = %s, updated_at = excluded.updated_at"""
+              group_id = excluded.group_id, member_codes = excluded.member_codes, address = excluded.address, unit = excluded.unit,
+              peak_value = excluded.peak_value, peak_time = excluded.peak_time, last_value = excluded.last_value,
+              end_time = excluded.end_time, last_seen_time = excluded.last_seen_time, end_ms = excluded.end_ms,
+              repeat_count = excluded.repeat_count, state = excluded.state, close_reason = excluded.close_reason,
+              ycbj_match_state = %s, matched_ycbj_key = %s, matched_at = %s, meta_json = excluded.meta_json, updated_at = excluded.updated_at"""
             .formatted(keepMatched("ycbj_match_state"), keepMatched("matched_ycbj_key"), keepMatched("matched_at"));
 
     /** 库里已经对上矿上记录的，晚写回来的旧对象（补峰值那次没写成的）不能把它改回没对上（第十五轮 #15） */
@@ -95,7 +96,9 @@ final class DerivedAlarmStore {
         Map<Derived, Long> ids = new IdentityHashMap<>(); // 事务成了才补到对象上（没成的话库里没有这一行）
         db.tx().executeWithoutResult(st -> {
             for (Derived d : ds) {
-                jdbc.update(UPSERT, d.uid, d.db, d.mine, d.sourceKind(), d.sensor, d.sensorType, nz(d.address), nz(d.unit), d.alarmType,
+                String targetKind = d.targetKind != null ? d.targetKind : "SENSOR";
+                jdbc.update(UPSERT, d.uid, d.db, d.mine, d.sourceKind(), targetKind, d.sensor, d.groupId, d.memberCodes,
+                        d.sensorType, nz(d.address), nz(d.unit), d.alarmType,
                         d.dir.name(), d.threshold, d.disThreshold, d.peak, fmt(d.peakTime), d.lastValue, DbTime.fmt(d.start), fmt(d.end),
                         fmt(d.lastSeen), ms(d.start), d.end == null ? null : ms(d.end), d.repeat, d.active ? "ACTIVE" : "ENDED",
                         d.closeReason, d.ycbj.name(), d.matchedKey, d.matchedAt == null ? null : ms(d.matchedAt), ruleVersion,
@@ -127,7 +130,7 @@ final class DerivedAlarmStore {
         params.add(ms(to));
         params.add(ms(from));
         return jdbc.query("SELECT * FROM derived_alarm WHERE mine_code IN (" + marks + ")"
-                + " AND ycbj_match_state IN ('PENDING', 'UNREPORTED')"
+                + " AND ycbj_match_state IN ('PENDING', 'UNREPORTED', 'NOT_APPLICABLE')"
                 + " AND start_ms <= ? AND (end_ms IS NULL OR end_ms >= ?) ORDER BY start_ms DESC",
                 (rs, i) -> row(rs, rules), params.toArray());
     }
@@ -136,6 +139,12 @@ final class DerivedAlarmStore {
     List<Derived> loadOpen(String dbKey, LocalDateTime endedSince, SensorRules rules) {
         return jdbc.query("SELECT * FROM derived_alarm WHERE db_key = ? AND source_kind IN ('REALTIME_VALUE', 'REALTIME_STATUS')"
                 + " AND (state = 'ACTIVE' OR ycbj_match_state = 'PENDING' OR end_ms >= ?)", (rs, i) -> row(rs, rules), dbKey, ms(endedSince));
+    }
+
+    /** 重启时接回局扇/主扇同停记录：未结束的与 endedSince 以后才结束的（3 分钟内再次同停续接同一次）。 */
+    List<Derived> loadOpenPair(String dbKey, LocalDateTime endedSince, SensorRules rules) {
+        return jdbc.query("SELECT * FROM derived_alarm WHERE db_key = ? AND source_kind IN ('PAIR_LOCAL_FAN', 'PAIR_MAIN_FAN')"
+                + " AND (state = 'ACTIVE' OR end_ms >= ?)", (rs, i) -> row(rs, rules), dbKey, ms(endedSince));
     }
 
     private static Derived row(ResultSet rs, SensorRules rules) throws SQLException {
@@ -163,7 +172,10 @@ final class DerivedAlarmStore {
         if (!rs.wasNull()) d.matchedAt = LocalDateTime.ofInstant(Instant.ofEpochMilli(at), DbTime.ZONE); // 不读回来的话，重启后再写一次就把它清空了
         d.backfilled = rs.getInt("backfilled") == 1;
         String src = rs.getString("source_kind");
-        if ("STAT_EXTREME".equals(src)) d.source = src;
+        if ("STAT_EXTREME".equals(src) || "PAIR_LOCAL_FAN".equals(src) || "PAIR_MAIN_FAN".equals(src)) d.source = src;
+        d.targetKind = rs.getString("target_kind");
+        d.groupId = rs.getString("group_id");
+        d.memberCodes = rs.getString("member_codes");
         d.slotStart = DbTime.parse(rs.getString("slot_start"));
         d.slotEnd = DbTime.parse(rs.getString("slot_end"));
         d.estimated = rs.getInt("duration_estimated") == 1;

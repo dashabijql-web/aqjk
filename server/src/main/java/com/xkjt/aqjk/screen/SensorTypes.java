@@ -170,4 +170,11 @@ public final class SensorTypes {
         }
         return Codes.typeName(alarmType, sensorType);
     }
+
+    /** 按事件对象取显示名：局扇/主扇同停直接标“局扇同停”“主扇同停”，其余走 {@link #eventTypeName(String, String)}。 */
+    public static String eventTypeName(AlarmEvent e) {
+        if (e.isPairLocal()) return "局扇同停";
+        if (e.isPairMain()) return "主扇同停";
+        return eventTypeName(e.type(), e.sensorType());
+    }
 }

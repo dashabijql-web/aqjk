@@ -39,7 +39,7 @@ import com.xkjt.aqjk.screen.Rows.Sensor;
  */
 final class RealtimeDetector {
 
-    enum Dir { HIGH, LOW, STATUS }
+    enum Dir { HIGH, LOW, STATUS, PAIR }
 
     /** 有下限报警的几类（12-11 查三个库：ALARM_MIN &gt; 0 的只有风速 0002、温度 0003、负压 0006、水位 0007 / 0049、氧气 0012） */
     static final Set<String> LOW_TYPES = Set.of("0002", "0003", "0006", "0007", "0012", "0049");
@@ -61,7 +61,9 @@ final class RealtimeDetector {
         /** 对上了：以矿上那条为准 */
         MERGED,
         /** 先记了"矿上没传"，后来又补来了 */
-        LATE_MERGED;
+        LATE_MERGED,
+        /** 不需要拿单个矿上报来对（如局扇/主扇同停这类按组研判的报警） */
+        NOT_APPLICABLE;
 
         boolean matched() {
             return this == MERGED || this == LATE_MERGED;
@@ -89,8 +91,12 @@ final class RealtimeDetector {
         /** 判出来时库的时钟（等矿上的报警记录从这算） */
         final LocalDateTime detectedAt;
         boolean backfilled;
-        /** 来源：null = 实时（按 dir 是 REALTIME_VALUE / REALTIME_STATUS）；STAT_EXTREME = 5 分钟统计判的 */
+        /** 来源：null = 实时（按 dir 是 REALTIME_VALUE / REALTIME_STATUS）；STAT_EXTREME = 5 分钟统计判的；PAIR_LOCAL_FAN / PAIR_MAIN_FAN = 局扇/主扇同停 */
         String source;
+        /** 按组判定的报警（局扇/主扇同停）使用 GROUP，并记录组 ID 与成员编码 JSON；单测点默认 SENSOR */
+        String targetKind = "SENSOR";
+        String groupId;
+        String memberCodes;
         /** 统计判的：矿上标的统计时段（原样）、起止都取极值时刻（页面写"<1分"）、备注（如"极值时刻加了 100 万秒"） */
         LocalDateTime slotStart, slotEnd;
         boolean estimated;
@@ -141,9 +147,14 @@ final class RealtimeDetector {
 
         /** 转成报警事件（并进今日报警等计数；key 用 event_uid，和矿上的不会重） */
         AlarmEvent toEvent() {
+            String src = switch (sourceKind()) {
+                case "STAT_EXTREME" -> AlarmEvent.STAT;
+                case "PAIR_LOCAL_FAN" -> AlarmEvent.PAIR_LOCAL;
+                case "PAIR_MAIN_FAN" -> AlarmEvent.PAIR_MAIN;
+                default -> AlarmEvent.REALTIME;
+            };
             return new AlarmEvent(uid, mine, sensor, sensorType, gas, alarmType, start, end, !active, address, unit, peak, threshold,
-                    "STAT_EXTREME".equals(sourceKind()) ? AlarmEvent.STAT : AlarmEvent.REALTIME, active ? null : closeReason, repeat, estimated,
-                    ycbj == Ycbj.UNREPORTED, null, dir == Dir.LOW);
+                    src, active ? null : closeReason, repeat, estimated, ycbj == Ycbj.UNREPORTED, null, dir == Dir.LOW);
         }
 
         /** [start, until(now)] 和 [from, to] 有没有重叠 */
@@ -424,6 +435,7 @@ final class RealtimeDetector {
                     if (bits == 0) close(d, t, "VALUE_RECOVERED");
                     else touch(d, s);
                 }
+                case PAIR -> {}
             }
             return;
         }

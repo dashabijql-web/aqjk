@@ -21,12 +21,14 @@ public record AnomalyProperties(
         /** 矿井正常在线前提下，单个测点超过多少分钟无新读数判"测点停传"；默认 120 分钟。 */
         @DefaultValue("120") int stalePointMinutes,
         /** 局扇停机后关联甲烷上升联动判定配置（默认空，待现场确认对应关系后配置）。 */
-        @DefaultValue List<FanGasPair> fanGasPairs) {
+        @DefaultValue List<FanGasPair> fanGasPairs,
+        /** 成对局扇/主扇中单台停机并报警且备机持续顶班满多少分钟后，在异常线索中给出橙色检修提示；默认 30 分钟。 */
+        @DefaultValue("30") int singleFanTimeoutMinutes) {
 
     public record FanGasPair(String mineCode, String fanSensorCode, String ch4SensorCode,
             @DefaultValue("0.15") double riseDelta, @DefaultValue("15") int windowMinutes) {}
 
     public static AnomalyProperties defaults() {
-        return new AnomalyProperties(true, 120, 5, 5, 120, List.of());
+        return new AnomalyProperties(true, 120, 5, 5, 120, List.of(), 30);
     }
 }
